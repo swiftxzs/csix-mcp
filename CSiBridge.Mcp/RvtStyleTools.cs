@@ -87,7 +87,7 @@ public static class RvtStyleTools
             {
                 ["pid"] = Int("Target CSiBridge process ID (omit to attach to active instance)"),
                 ["expected_model"] = Str("Optional expected full .bdb model path; fails if active model differs"),
-                ["verify"] = Bool("Verify host and active model for write operations", true),
+                ["verify"] = Bool("False restricts the target to inspection until verified with switch_target", true),
                 ["rebind"] = Bool("Explicitly accept switching from an already-pinned instance or model", false)
             }),
             Handler = args => com.Sta.RunAsync<object?>(() => safety.SwitchTarget(
@@ -142,7 +142,9 @@ public static class RvtStyleTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var action = RequireStr(args, "action");
-                var modelFile = com.Status().GetValueOrDefault("model_file")?.ToString();
+                var target = com.Status();
+                var modelFile = target.GetValueOrDefault("model_file")?.ToString();
+                if (action != "list") safety.RequireWriteTarget(modelFile, target.GetValueOrDefault("pid") as int?);
                 if (action != "list" && string.IsNullOrWhiteSpace(modelFile))
                     throw new CsiError("Select a saved model first", CsiErrorCode.MODEL_CHANGED);
 
@@ -197,7 +199,7 @@ public static class RvtStyleTools
                         ["intent"] = intent,
                         ["can_proceed"] = false,
                         ["preflight"] = new Dictionary<string, object?> { ["model_connected"] = false },
-                        ["warnings"] = new[] { "Not connected to CSiBridge. Call connect() first." }
+                        ["warnings"] = new[] { $"Not connected to {com.Product}. Call connect() first." }
                     };
                 }
 
@@ -217,14 +219,19 @@ public static class RvtStyleTools
                 var patterns = Engineering.Names(com, "LoadPatterns.GetNameList");
                 var combos = Engineering.Names(com, "RespCombo.GetNameList");
                 var statusOut = com.Checked("Analyze.GetCaseStatus").Outputs;
-                var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
-                Verification.Cases(statusOut);
+                var cCodes = Verification.Cases(statusOut).Values;
                 bool anyFinished = cCodes.Any(c => c == 4);
                 bool anyFailed = cCodes.Any(c => c is 2 or 3);
 
+                bool targetReady = safety.Pin.VerifiedAtUtc == null || safety.Pin.VerifiedForWrite &&
+                    safety.MatchesPin(modelFile, st.GetValueOrDefault("pid") as int?);
+                if (!targetReady && intent != "results") warnings.Add("Verify the active model and PID using switch_target.");
                 if (intent == "edit" && locked) warnings.Add("Model is locked; call set_model_locked(locked=false) before editing.");
                 if (intent == "analysis" && !File.Exists(modelFile)) warnings.Add("Model must be saved to a model file before running analysis.");
                 if (intent == "analysis" && pending.Count > 0) warnings.Add($"Bridge object(s) have pending updates: [{string.Join(", ", pending)}]. Run update_bridge_object first.");
+                if (string.IsNullOrEmpty(units)) warnings.Add("Cannot determine the current units.");
+                if (intent == "analysis" && cCodes.Count == 0) warnings.Add("No analysis cases available.");
+                if (intent == "results" && pending.Count > 0) warnings.Add("Bridge updates are pending. Recheck the linked model before reviewing results.");
                 if (intent == "results" && !anyFinished) warnings.Add("No load cases have finished analysis yet.");
                 if (anyFailed) warnings.Add("One or more load cases failed or did not finish.");
 
@@ -232,11 +239,11 @@ public static class RvtStyleTools
                 {
                     "edit" => !locked,
                     "analysis" => File.Exists(modelFile) && pending.Count == 0 && cCodes.Count > 0,
-                    "results" => anyFinished,
+                    "results" => anyFinished && pending.Count == 0,
                     _ => true
                 };
 
-                canProceed &= !string.IsNullOrEmpty(units) && (intent != "results" || !anyFailed);
+                canProceed &= !string.IsNullOrEmpty(units) && (intent == "results" ? !anyFailed : targetReady);
                 return new Dictionary<string, object?>
                 {
                     ["intent"] = intent,
@@ -246,6 +253,7 @@ public static class RvtStyleTools
                         ["model_connected"] = true,
                         ["model_file"] = modelFile,
                         ["model_revision"] = com.ModelRevision,
+                        ["write_target_allowed"] = targetReady,
                         ["units_verified"] = !string.IsNullOrEmpty(units),
                         ["present_units"] = units,
                         ["model_locked"] = locked,
@@ -258,7 +266,7 @@ public static class RvtStyleTools
                         ["solver_warnings_checked"] = false,
                         ["bridge_objects"] = com.ProductCfg.IsBridge ? Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetNameList") : null,
                         ["load_definitions_valid"] = null,
-                        ["analysis_current"] = com.AnalyzedRevision == com.ModelRevision && anyFinished && !anyFailed
+                        ["analysis_current"] = com.AnalyzedRevision == com.ModelRevision && anyFinished && !anyFailed && pending.Count == 0
                     },
                     ["warnings"] = warnings
                 };
@@ -326,28 +334,38 @@ public static class RvtStyleTools
 
         Dictionary<string, object?> CaptureModelSnapshot()
         {
-            int SafeCount(string p) { try { return Convert.ToInt32(com.Invoke(p).Ret ?? 0); } catch { return -1; } }
-            return new Dictionary<string, object?>
+            var st = com.Status();
+            if (!com.IsConnected) throw new CsiError("Connect first", CsiErrorCode.CONNECTION_LOST);
+            int Count(string path) => com.Invoke(path).Ret is int n && n >= 0 ? n :
+                throw new CsiError("Invalid object count", CsiErrorCode.VERIFICATION_FAILED);
+            List<string> BridgeNames(string path) => com.ProductCfg.IsBridge ?
+                Engineering.Names(com, "BridgeModeler_1." + path) : [];
+            var snapshot = new Dictionary<string, object?>
             {
                 ["captured_at_utc"] = DateTimeOffset.UtcNow.ToString("O"),
                 ["model_revision"] = com.ModelRevision,
-                ["model_file"] = com.Status().GetValueOrDefault("model_file"),
-                ["present_units"] = com.GetPresentUnitsName(),
-                ["model_locked"] = com.IsModelLocked(),
-                ["bridge_objects"] = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetNameList"),
-                ["pending_bridge_updates"] = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges"),
-                ["layout_lines"] = SafeNameList(com, "BridgeModeler_1.LayoutLine.GetNameList"),
-                ["deck_sections"] = SafeNameList(com, "BridgeModeler_1.DeckSection.GetNameList"),
-                ["lanes"] = SafeNameList(com, "BridgeModeler_1.Lane.GetNameList"),
+                ["model_session"] = com.ModelSession,
+                ["model_file"] = st["model_file"],
+                ["present_units"] = st["present_units"],
+                ["model_locked"] = st["model_locked"],
+                ["bridge_objects"] = BridgeNames("BridgeObject.GetNameList"),
+                ["pending_bridge_updates"] = BridgeNames("BridgeObject.GetBridgeObjectsWithPendingChanges"),
+                ["layout_lines"] = BridgeNames("LayoutLine.GetNameList"),
+                ["deck_sections"] = BridgeNames("DeckSection.GetNameList"),
+                ["lanes"] = BridgeNames("Lane.GetNameList"),
                 ["materials"] = Engineering.Names(com, "PropMaterial.GetNameList"),
                 ["frame_sections"] = Engineering.Names(com, "PropFrame.GetNameList"),
                 ["load_patterns"] = Engineering.Names(com, "LoadPatterns.GetNameList"),
                 ["load_cases"] = Engineering.Names(com, "LoadCases.GetNameList"),
                 ["load_combos"] = Engineering.Names(com, "RespCombo.GetNameList"),
-                ["points_count"] = SafeCount("PointObj.Count"),
-                ["frames_count"] = SafeCount("FrameObj.Count"),
-                ["areas_count"] = SafeCount("AreaObj.Count")
+                ["points_count"] = Count("PointObj.Count"),
+                ["frames_count"] = Count("FrameObj.Count"),
+                ["areas_count"] = Count("AreaObj.Count")
             };
+            if (!Equals(st["model_file"], com.Invoke("GetModelFilename").Ret) ||
+                !Equals(st["present_units"], com.GetPresentUnitsName()) || !Equals(st["model_locked"], com.IsModelLocked()))
+                throw new CsiError("Model changed during snapshot", CsiErrorCode.MODEL_CHANGED);
+            return snapshot;
         }
 
         server.AddTool(new McpToolDef
@@ -360,6 +378,7 @@ public static class RvtStyleTools
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => com.Sta.RunAsync<object?>(() =>
             {
+                lastSnapshot = null;
                 lastSnapshot = CaptureModelSnapshot();
                 return lastSnapshot;
             })
@@ -379,7 +398,8 @@ public static class RvtStyleTools
                     throw new CsiError("No baseline snapshot found. Call snapshot_model_state before editing.", CsiErrorCode.INVALID_ARGUMENT);
 
                 var current = CaptureModelSnapshot();
-                if (!Equals(current["model_file"], lastSnapshot["model_file"]))
+                if (!Equals(current["model_session"], lastSnapshot["model_session"]) ||
+                    !Equals(current["model_file"], lastSnapshot["model_file"]))
                     throw new CsiError("Snapshot belongs to a different model", CsiErrorCode.MODEL_CHANGED);
                 var changed = new Dictionary<string, object?>();
                 var unchanged = new List<string>();
@@ -387,6 +407,7 @@ public static class RvtStyleTools
 
                 foreach (var k in listKeys)
                 {
+                    if (!com.ProductCfg.IsBridge && k is "bridge_objects" or "pending_bridge_updates" or "layout_lines" or "deck_sections" or "lanes") continue;
                     var before = (lastSnapshot[k] as List<string>) ?? [];
                     var after = (current[k] as List<string>) ?? [];
                     var added = after.Except(before, StringComparer.OrdinalIgnoreCase).ToList();
@@ -636,7 +657,7 @@ public static class RvtStyleTools
             {
                 ["plan_only"] = Bool("Validate all steps without execution"),
                 ["steps"] = ArrayOf("object", "Ordered list of {tool: string, args: object} steps"),
-                ["stop_on_error"] = Bool("Stop executing remaining steps after the first error", true),
+                ["stop_on_error"] = Bool("False permits independent reads after read errors. Failed prerequisites and writes always stop.", true),
                 ["checkpoint_before"] = Bool("Save a local .bdb checkpoint before running the batch", false),
                 ["checkpoint_label"] = Str("Optional checkpoint label", null, "before_batch")
             }, ["steps"]),
@@ -660,60 +681,9 @@ public static class RvtStyleTools
                         new() { ["label"] = GetStr(args, "checkpoint_label", "before_batch") });
 
                 bool stopOnError = GetBool(args, "stop_on_error", true);
-                var results = new List<Dictionary<string, object?>>();
-                int succeeded = 0;
-
-                for (int i = 0; i < stepsArr.Count; i++)
-                {
-                    StaExecutor.Token.ThrowIfCancellationRequested();
-                    if (stepsArr[i] is not JsonObject stepObj)
-                        throw new CsiError($"Step {i + 1} must be an object with 'tool' and optional 'args'");
-
-                    var toolName = stepObj["tool"]?.GetValue<string>()
-                        ?? throw new CsiError($"Step {i + 1} is missing 'tool'");
-                    if (toolName == "batch_execute")
-                        throw new CsiError("Nested batch_execute is not allowed");
-
-                    var stepArgs = stepObj["args"] as JsonObject ?? new JsonObject();
-                    var sw = Stopwatch.StartNew();
-                    try
-                    {
-                        var outVal = await server.InvokeToolInternalAsync(toolName, stepArgs);
-                        sw.Stop();
-                        succeeded++;
-                        results.Add(new Dictionary<string, object?>
-                        {
-                            ["step"] = i + 1,
-                            ["tool"] = toolName,
-                            ["ok"] = true,
-                            ["elapsed_ms"] = sw.ElapsedMilliseconds,
-                            ["result"] = outVal
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        sw.Stop();
-                        results.Add(new Dictionary<string, object?>
-                        {
-                            ["step"] = i + 1,
-                            ["tool"] = toolName,
-                            ["ok"] = false,
-                            ["elapsed_ms"] = sw.ElapsedMilliseconds,
-                            ["error"] = McpServer.SafeMessage(ex)
-                        });
-                        if (stopOnError || validated[i].risk > Access.Read)
-                            break;
-                    }
-                }
-
-                return new Dictionary<string, object?>
-                {
-                    ["checkpoint"] = cp,
-                    ["ok"] = succeeded == stepsArr.Count,
-                    ["steps_total"] = stepsArr.Count,
-                    ["steps_succeeded"] = succeeded,
-                    ["results"] = results
-                };
+                var outcome = await ToolBaker.ExecutePlan(server, validated, 1, _ => !stopOnError);
+                outcome["checkpoint"] = cp;
+                return outcome;
             }
         });
 

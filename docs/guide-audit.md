@@ -25,6 +25,20 @@ Baseline [4d726e9](https://github.com/swiftxzs/csix-mcp/tree/4d726e947198a1b90e7
 | 18 · Performance | `--benchmark` measured one live method. | Headless regression measures JSON and ping percentiles and allocations. Real transport, cold start and solver comparisons remain unmeasured. |
 | 20 · Releases | Windows CI, manual packaging with local SDKs and a SHA-256 file. | CI checks offline contracts. Release workflow verifies the uploaded ZIP and signs a verification statement via GitHub OIDC. This covers the published digest and package checks only. Authenticode and hosted compilation against proprietary SDKs remain outside this workflow. |
 
+## Follow-up audit
+
+The following changes are in the source checkout after the v2.3.0 tag. The published v2.3.0 archive predates them.
+
+| Finding | Change and offline evidence |
+| --- | --- |
+| A preflight refusal was counted as success. Failed reads could be followed by writes. | Batch and ToolBaker use the same step runner. A failed preflight keeps its warnings and stops the workflow. A failed prerequisite stops later writes even when continuation is enabled. Independent reads still report partial results. Resume cannot skip a preflight, verification or target selection. |
+| A pin could be lost after a save, and target reporting ignored the process ID. | Preflight, model changes and checkpoints check the pin. A target selected with `verify:false` must be verified before a write. An explicit target mismatch disconnects the rejected application. The tests simulate a different PID and model path. |
+| A snapshot could compare two different sessions at one path and count failed reads as unchanged. | A session identifier changes on disconnect or model replacement. Snapshot capture rejects inconsistent reads, and a failed refresh invalidates the old baseline. Tests invalidate a same-path snapshot. External changes invisible to CSI still require manual review. |
+| Analysis cleared every run flag and trusted setter success. | The gateway updates only differing flags and checks the selected set before execution. The fake application can ignore a requested change. The regression then requires zero calls to the simulated solver. A partial failure can leave modified flags. Inspect them before retrying. |
+| Malformed reference data could change the output selection. Extra case rows and numeric strings could pass. | Validate case names, units, finite targets and tolerances before selecting output. Require exactly the requested case set. Treat `MY` and `ParamMy` as aliases and reject ambiguous rows. Successful comparisons expose actual values, targets, absolute errors and tolerances. |
+
+Run `dotnet run --project RegressionTests -c Release` without arguments to reproduce the checks. The fixtures implement the gateway's reflection contracts in memory. These checks provide no native solver or structural design evidence.
+
 ## Compatibility inventory
 
 | Product | API file version inspected offline | Registry entries |

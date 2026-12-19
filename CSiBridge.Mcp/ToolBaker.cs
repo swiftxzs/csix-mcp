@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -139,50 +140,57 @@ public sealed class ToolBaker
             Args = (JsonObject)Interpolate(step.Args, values)!, ContinueOnError = step.ContinueOnError }).ToList();
         var plan = Plan(server, steps, preview);
         if (start < 1 || start > plan.Count || plan.Take(start - 1).Any(s => s.risk > Access.Read ||
-            s.tool is "connect" or "disconnect" or "switch_target" or "snapshot_model_state" or "report_task_result"))
-            throw new ArgumentException("Resume may only skip read steps");
+            IsGate(s.tool) || s.tool == "report_task_result"))
+            throw new ArgumentException("Resume may only skip independent read steps");
         if (preview) return new() { ["plan"] = plan, ["start_step"] = start, ["product"] = def.Product };
-        var stepResults = new List<Dictionary<string, object?>>();
+        var result = await ExecutePlan(server, plan, start, i => steps[i].ContinueOnError);
+        result["baked_tool"] = def.Name;
+        return result;
+    }
+
+    internal static bool IsGate(string name) => name is "preflight_check" or "verify_analysis" or
+        "connect" or "disconnect" or "switch_target" or "snapshot_model_state" or "diff_model_state";
+
+    internal static async Task<Dictionary<string, object?>> ExecutePlan(
+        McpServer server, List<Planned> plan, int start, Func<int, bool> continueAfterError)
+    {
+        var results = new List<Dictionary<string, object?>>();
         int succeeded = 0;
-
-        for (int i = start - 1; i < steps.Count; i++)
+        int lastWrite = plan.FindLastIndex(step => step.risk > Access.Read);
+        for (int i = start - 1; i < plan.Count; i++)
         {
-            var step = steps[i];
-            var resolvedArgs = step.Args;
-
+            StaExecutor.Token.ThrowIfCancellationRequested();
+            var step = plan[i];
+            var item = new Dictionary<string, object?> { ["step"] = i + 1, ["tool"] = step.tool, ["ok"] = false };
+            results.Add(item);
+            var sw = Stopwatch.StartNew();
             try
             {
-                var output = await server.InvokeToolInternalAsync(step.Tool, resolvedArgs);
+                var output = await server.InvokeToolInternalAsync(step.tool, step.args);
+                item["result"] = output;
+                if (step.tool == "preflight_check" &&
+                    (output is not Dictionary<string, object?> check || check.GetValueOrDefault("can_proceed") is not true))
+                    throw new CsiError("Preflight blocked the workflow. Review the warnings.", CsiErrorCode.VERIFICATION_FAILED);
+                item["ok"] = true;
                 succeeded++;
-                stepResults.Add(new Dictionary<string, object?>
-                {
-                    ["step"] = i + 1,
-                    ["tool"] = step.Tool,
-                    ["ok"] = true,
-                    ["result"] = output
-                });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!StaExecutor.Token.IsCancellationRequested)
             {
-                stepResults.Add(new Dictionary<string, object?>
-                {
-                    ["step"] = i + 1,
-                    ["tool"] = step.Tool,
-                    ["ok"] = false,
-                    ["error"] = McpServer.SafeMessage(ex)
-                });
-                if (!step.ContinueOnError || plan[i].risk > Access.Read)
-                    break;
+                item["error"] = McpServer.SafeMessage(ex);
+                item["error_code"] = ex is CsiError ce ? ce.Code.ToString() :
+                    ex is ArgumentException ? "INVALID_ARGUMENT" : "INTERNAL_ERROR";
+                // A failed prerequisite must never be followed by a mutation.
+                if (i <= lastWrite || IsGate(step.tool) || !continueAfterError(i)) break;
             }
+            finally { item["elapsed_ms"] = sw.ElapsedMilliseconds; }
         }
-
-        return new Dictionary<string, object?>
+        return new()
         {
-            ["ok"] = succeeded == steps.Count - start + 1,
-            ["baked_tool"] = def.Name,
-            ["steps_total"] = def.Steps.Count,
+            ["ok"] = succeeded == plan.Count - start + 1,
+            ["steps_total"] = plan.Count,
             ["steps_succeeded"] = succeeded,
-            ["results"] = stepResults
+            ["steps_skipped"] = plan.Count - results.Count,
+            ["results"] = results
         };
     }
 

@@ -65,6 +65,8 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
 
     internal Access Authorize(McpToolDef tool, JsonObject a, bool planning = false)
     {
+        if (tool.Name == "verify_analysis") Verification.ValidateVerification(a);
+        if (tool.Name == "run_analysis") Verification.ValidateCases(a);
         if (tool.Name == "open_model" && !planning && !File.Exists((string?)a["path"]))
             throw new ArgumentException("Select an existing model file");
         if (tool.Name == "new_blank_model" && a["grid"] is JsonObject grid)
@@ -124,15 +126,6 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
     {
         var role = Authorize(tool, a);
         string name = tool.Name;
-        if (name == "save_checkpoint" && safety.Pin.VerifiedForWrite)
-            await com.Sta.RunAsync(() =>
-            {
-                var target = com.Status();
-                if (!string.Equals(safety.Pin.ModelPath, (string?)target["model_file"], StringComparison.OrdinalIgnoreCase) ||
-                    safety.Pin.Pid.HasValue && !Equals(safety.Pin.Pid, target["pid"]))
-                    throw new CsiError("Checkpoint target changed", CsiErrorCode.MODEL_CHANGED);
-                return true;
-            });
         if (role <= Access.Read || name is "batch_execute" or "run_baked_tool" or "record_change"
             or "save_baked_tool" or "delete_baked_tool" or "connect" or "save_checkpoint"
             || name == "manage_checkpoints" && role != Access.Replace)
@@ -154,10 +147,9 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
         await com.Sta.RunAsync(() =>
         {
             if (!com.IsConnected) throw new CsiError("Connect first", CsiErrorCode.CONNECTION_LOST);
+            safety.RequireWriteTarget(model, (int?)before["pid"]);
             if (a["expected_revision"] is JsonNode revision && (long)revision != com.ModelRevision ||
-                a["expected_model"] is JsonNode target && !string.Equals(model, (string?)target, StringComparison.OrdinalIgnoreCase) ||
-                safety.Pin.VerifiedForWrite && (!string.Equals(safety.Pin.ModelPath, model, StringComparison.OrdinalIgnoreCase) ||
-                    safety.Pin.Pid.HasValue && !Equals(safety.Pin.Pid, com.Status().GetValueOrDefault("pid"))))
+                a["expected_model"] is JsonNode target && !string.Equals(model, (string?)target, StringComparison.OrdinalIgnoreCase))
                 throw new CsiError("Target or revision changed", CsiErrorCode.MODEL_CHANGED);
             if (before["present_units"] == null || a["expected_units"] is JsonNode u && !JsonNode.DeepEquals(u, before["present_units"]))
                 throw new CsiError("Unknown or unexpected units", CsiErrorCode.UNIT_MISMATCH);
@@ -205,6 +197,10 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
                     throw new CsiError("Target or units changed before execution", CsiErrorCode.MODEL_CHANGED);
                 return true;
             });
+            // An open, restore or initialization can replace a model even when the
+            // filename stays the same, and even if a later operation fails.
+            if (role == Access.Replace && name != "disconnect")
+                await com.Sta.RunAsync(() => { com.ResetModelSession(); return true; });
             var result = await tool.Handler(a);
             after = await com.Sta.RunAsync(() =>
             {
@@ -232,8 +228,12 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
                 if (name is not ("save_model" or "disconnect") && role != Access.Replace && !JsonNode.DeepEquals(before["model_file"], state["model_file"]))
                     throw new CsiError("Model changed during operation", CsiErrorCode.MODEL_CHANGED);
                 if (a["expect_after"] is JsonObject expected) CheckExpected(state, expected);
-                if (safety.Pin.VerifiedForWrite && (role == Access.Replace || name == "save_model"))
-                    safety.Pin.VerifiedForWrite = false;
+                if (safety.Pin.VerifiedForWrite && (role == Access.Replace || name == "save_model") && name != "disconnect")
+                {
+                    if ((int?)state["pid"] != (int?)before["pid"])
+                        throw new CsiError("Application PID changed", CsiErrorCode.MODEL_CHANGED);
+                    safety.UpdatePinFromStatus(new() { ["model_file"] = (string?)state["model_file"] }, (int?)state["pid"]);
+                }
                 return state;
             });
             Record("observed");

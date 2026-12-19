@@ -220,6 +220,14 @@ public sealed class CsiBridgeCom : IDisposable
 
     public bool IsConnected => _activePlugin is not null || _model is not null;
     public string TransportMode => _activePlugin is not null ? "in-process-pipe" : (_model is not null ? "out-of-proc-com" : "disconnected");
+    internal Guid ModelSession { get; private set; } = Guid.NewGuid();
+    internal void ResetModelSession()
+    {
+        ModelSession = Guid.NewGuid();
+        AnalyzedRevision = null;
+        BumpModelRevision();
+    }
+
     internal long? AnalyzedRevision { get; set; }
     private long _successTicks;
     internal DateTimeOffset? LastSuccess => Interlocked.Read(ref _successTicks) is long ticks && ticks > 0
@@ -243,6 +251,8 @@ public sealed class CsiBridgeCom : IDisposable
         return new Dictionary<string, object?>
         {
             ["model_file"] = st.GetValueOrDefault("model_file"),
+            ["model_session"] = ModelSession,
+            ["pid"] = st.GetValueOrDefault("pid"),
             ["model_revision"] = ModelRevision,
             ["product"] = ProductCfg.Key,
             ["analysis_revision"] = AnalyzedRevision,
@@ -911,10 +921,9 @@ public sealed class CsiBridgeCom : IDisposable
         ReleaseComObjectSafe(ref _model);
         ReleaseComObjectSafe(ref _program);
         _activePlugin = null;
-        AnalyzedRevision = null;
         _startedHere = false;
         _pid = null;
-        InvalidateMetadataCache();
+        ResetModelSession();
 
         return new Dictionary<string, object?>
         {

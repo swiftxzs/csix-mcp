@@ -7,19 +7,42 @@ internal static class Verification
 {
     internal static Dictionary<string, int> Cases(Dictionary<string, object?> outputs)
     {
-        var names = CsiBridgeCom.Pick(outputs, "name") as List<object?> ?? [];
-        var statuses = CsiBridgeCom.Pick(outputs, "status") as List<object?> ?? [];
-        if (names.Count != statuses.Count || names.Count != Convert.ToInt32(CsiBridgeCom.Pick(outputs, "number") ?? names.Count))
+        if (CsiBridgeCom.Pick(outputs, "name") is not List<object?> names ||
+            CsiBridgeCom.Pick(outputs, "status") is not List<object?> statuses ||
+            CsiBridgeCom.Pick(outputs, "number") is not int count || names.Count != count || statuses.Count != count)
             throw new CsiError("Inconsistent case status dimensions", CsiErrorCode.VERIFICATION_FAILED);
         var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < names.Count; i++)
         {
-            string name = names[i]?.ToString() ?? "";
-            int code = Convert.ToInt32(statuses[i]);
-            if (string.IsNullOrWhiteSpace(name) || code is < 1 or > 4 || !result.TryAdd(name, code))
+            if (names[i] is not string name || string.IsNullOrWhiteSpace(name) ||
+                statuses[i] is not int code || code is < 1 or > 4 || !result.TryAdd(name, code))
                 throw new CsiError("Invalid or duplicate case status", CsiErrorCode.VERIFICATION_FAILED);
         }
         return result;
+    }
+
+    internal static Dictionary<string, bool> RunFlags(Dictionary<string, object?> outputs)
+    {
+        if (CsiBridgeCom.Pick(outputs, "name") is not List<object?> names ||
+            CsiBridgeCom.Pick(outputs, "run") is not List<object?> flags ||
+            CsiBridgeCom.Pick(outputs, "number") is not int count || count != names.Count || count != flags.Count)
+            throw new CsiError("Invalid analysis run flag dimensions", CsiErrorCode.VERIFICATION_FAILED);
+        var result = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < count; i++)
+            if (names[i] is not string name || string.IsNullOrWhiteSpace(name) ||
+                flags[i] is not bool enabled || !result.TryAdd(name, enabled))
+                throw new CsiError("Invalid analysis run flags", CsiErrorCode.VERIFICATION_FAILED);
+        return result;
+    }
+
+    internal static List<string> SelectCases(Dictionary<string, bool> flags, List<string>? requested)
+    {
+        var selected = requested?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (selected != null && (selected.Count != requested!.Count || selected.Any(c => !flags.ContainsKey(c))))
+            throw new ArgumentException("Invalid analysis case selection.");
+        var names = flags.Where(pair => selected?.Contains(pair.Key) ?? pair.Value).Select(pair => pair.Key).ToList();
+        if (names.Count == 0) throw new ArgumentException("Select at least one analysis case.");
+        return names;
     }
 
     internal static void RequireFinished(Dictionary<string, int> statuses, IEnumerable<string> requested)
@@ -34,6 +57,89 @@ internal static class Verification
         if (!double.IsFinite(value) || !double.IsFinite(expected) || !double.IsFinite(tolerance) || tolerance < 0 ||
             Math.Abs(value - expected) > tolerance)
             throw new CsiError("Result outside the specified absolute tolerance", CsiErrorCode.VERIFICATION_FAILED);
+    }
+
+    private sealed record Reference(string Case, string Column, double Expected, double Tolerance);
+
+    private static string MomentKey(string key) => key == "ParamMy" ? "MY" : key;
+
+    internal static void ValidateCases(JsonObject args)
+    {
+        if (args["cases"] is not JsonArray cases) return;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (cases.Count == 0 || cases.Any(x => (string?)x is not string name ||
+            string.IsNullOrWhiteSpace(name) || !seen.Add(name)))
+            throw new ArgumentException("Specify unique nonblank cases or omit cases.");
+    }
+
+    internal static void ValidateVerification(JsonObject args)
+    {
+        ValidateCases(args);
+        if (args.ContainsKey("units") && !CsiBridgeCom.Units.ContainsKey((string)args["units"]!))
+            throw new ArgumentException("Unknown result units.");
+        if (args["references"] is not JsonArray refs) return;
+        if (refs.Count == 0 || args["units"] == null)
+            throw new ArgumentException("Provide units and at least one reference.");
+        var selected = args["cases"]?.AsArray().Select(x => (string)x!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in refs)
+        {
+            var r = ParseReference(entry);
+            if (selected != null && !selected.Contains(r.Case))
+                throw new ArgumentException("Reference case is outside the requested selection.");
+            if (!seen.Add(r.Case + "|" + r.Column))
+                throw new ArgumentException("Duplicate reference for the same case and component.");
+        }
+    }
+
+    private static Reference ParseReference(JsonNode? entry)
+    {
+        if (entry is not JsonObject obj || obj.Count != 4 ||
+            obj["case"] is not JsonValue name || !name.TryGetValue<string>(out var c) || string.IsNullOrWhiteSpace(c) ||
+            obj["column"] is not JsonValue column || !column.TryGetValue<string>(out var key) ||
+            key is not ("FX" or "FY" or "FZ" or "MX" or "MY" or "ParamMy" or "MZ") ||
+            obj["expected"] is not JsonValue expected || !expected.TryGetValue<double>(out var target) || !double.IsFinite(target) ||
+            obj["tolerance"] is not JsonValue tolerance || !tolerance.TryGetValue<double>(out var limit) ||
+            !double.IsFinite(limit) || limit < 0)
+            throw new ArgumentException("Each reference requires case, reaction column, finite expected value and nonnegative absolute tolerance.");
+        return new(c, MomentKey(key), target, limit);
+    }
+
+    internal static List<object> CheckReactions(List<Dictionary<string, object?>> rows, string[] requested, JsonArray? references)
+    {
+        var groups = new Dictionary<string, List<Dictionary<string, double>>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in requested) groups.Add(c, []);
+        foreach (var row in rows)
+        {
+            if (row.GetValueOrDefault("LoadCase") is not string name || !groups.TryGetValue(name, out var group))
+                throw new CsiError("Unexpected case in base reactions", CsiErrorCode.VERIFICATION_FAILED);
+            var values = new Dictionary<string, double>();
+            foreach (var (key, raw) in row)
+            {
+                if (key is not ("FX" or "FY" or "FZ" or "MX" or "MY" or "ParamMy" or "MZ")) continue;
+                if (raw is not (double or int or long) || !double.IsFinite(Convert.ToDouble(raw)) ||
+                    !values.TryAdd(MomentKey(key), Convert.ToDouble(raw)))
+                    throw new CsiError("Invalid or ambiguous reaction component", CsiErrorCode.VERIFICATION_FAILED);
+            }
+            if (!values.ContainsKey("FX") && !values.ContainsKey("FY") && !values.ContainsKey("FZ"))
+                throw new CsiError("Missing base reaction forces", CsiErrorCode.VERIFICATION_FAILED);
+            group.Add(values);
+        }
+        if (groups.Values.Any(group => group.Count == 0))
+            throw new CsiError("Missing requested reaction case", CsiErrorCode.VERIFICATION_FAILED);
+
+        var comparisons = new List<object>();
+        foreach (var entry in references ?? [])
+        {
+            var r = ParseReference(entry);
+            if (!groups.TryGetValue(r.Case, out var group) || group.Count != 1 ||
+                !group[0].TryGetValue(r.Column, out double value))
+                throw new CsiError("Reference needs exactly one result row and a matching component", CsiErrorCode.VERIFICATION_FAILED);
+            Compare(value, r.Expected, r.Tolerance);
+            comparisons.Add(new { @case = r.Case, column = r.Column, expected = r.Expected, actual = value,
+                absolute_error = Math.Abs(value - r.Expected), tolerance = r.Tolerance });
+        }
+        return comparisons;
     }
 
     internal static void Register(McpServer server, CsiBridgeCom com)
@@ -98,36 +204,26 @@ internal static class Verification
             }),
             Handler = a => com.Sta.RunAsync<object?>(() =>
             {
-                var statuses = Cases(com.Checked("Analyze.GetCaseStatus").Outputs);
-                var requested = a["cases"]?.AsArray().Select(x => (string)x!).ToArray() ?? statuses.Keys.ToArray();
-                RequireFinished(statuses, requested);
                 var provenance = com.BuildProvenance();
-                if (a["references"] != null && ((string?)a["units"] is not string units || units != (string?)provenance["present_units"]))
+                var statuses = Cases(com.Checked("Analyze.GetCaseStatus").Outputs);
+                var selected = a["cases"]?.AsArray().Select(x => (string)x!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                RequireFinished(statuses, selected is null ? statuses.Keys : selected);
+                var requested = statuses.Keys.Where(c => selected == null || selected.Contains(c)).ToArray();
+                if (provenance["present_units"] is not string actualUnits ||
+                    (a["units"] is JsonNode units && !string.Equals((string?)units, actualUnits, StringComparison.OrdinalIgnoreCase)))
                     throw new CsiError("Specify matching result units", CsiErrorCode.UNIT_MISMATCH);
                 com.Checked("Results.Setup.DeselectAllCasesAndCombosForOutput");
                 foreach (var c in requested)
                     com.Checked("Results.Setup.SetCaseSelectedForOutput", new Dictionary<string, object?> { ["Name"] = c });
                 var data = com.Checked("Results.BaseReact").Outputs;
                 var rows = CsiBridgeCom.RowsFromColumns(data, CsiBridgeCom.CountKey(data));
-                string Case(Dictionary<string, object?> row) => row.GetValueOrDefault("LoadCase")?.ToString() ?? "";
-                if (requested.Except(rows.Select(Case), StringComparer.OrdinalIgnoreCase).Any() ||
-                    rows.Any(row => !new[] { "FX", "FY", "FZ" }.Any(k => row.GetValueOrDefault(k) is double or int or long)))
-                    throw new CsiError("Missing base reaction results", CsiErrorCode.VERIFICATION_FAILED);
-                foreach (var r in a["references"]?.AsArray() ?? [])
-                {
-                    var match = rows.Where(row => string.Equals(Case(row), (string?)r!["case"], StringComparison.OrdinalIgnoreCase)).ToArray();
-                    if ((string?)r!["column"] is not ("FX" or "FY" or "FZ" or "MX" or "MY" or "ParamMy" or "MZ"))
-                        throw new ArgumentException("Specify a reaction force or moment column");
-                    if (match.Length != 1 || match[0].GetValueOrDefault((string)r!["column"]!) is not IConvertible v ||
-                        r["expected"] == null || r["tolerance"] == null)
-                        throw new ArgumentException("Each reference needs one case row, numeric column, expected and tolerance");
-                    Compare(Convert.ToDouble(v), (double)r["expected"]!, (double)r["tolerance"]!);
-                }
+                var comparisons = CheckReactions(rows, requested, a["references"] as JsonArray);
                 var current = com.BuildProvenance();
-                if (!Equals(current["model_file"], provenance["model_file"]) || !Equals(current["present_units"], provenance["present_units"]))
+                if (new[] { "model_file", "model_session", "pid", "model_revision", "present_units", "model_locked" }
+                    .Any(key => !Equals(current[key], provenance[key])))
                     throw new CsiError("Result source changed", CsiErrorCode.MODEL_CHANGED);
                 provenance = current;
-                return new { verified_cases = requested, reaction_rows = rows.Count, references_checked = a["references"]?.AsArray().Count ?? 0,
+                return new { verified_cases = requested, reaction_rows = rows.Count, references_checked = comparisons.Count, comparisons,
                     solver_warnings = "not checked", provenance, rows = (string?)a["detail"] == "full" ? rows : null };
             })
         });

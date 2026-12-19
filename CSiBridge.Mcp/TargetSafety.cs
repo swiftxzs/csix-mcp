@@ -123,60 +123,80 @@ public sealed class TargetSafety
 
     public Dictionary<string, object?> SwitchTarget(CsiBridgeCom com, int? pid, string? expectedModel, bool verify = true, bool rebind = false)
     {
-        if (Pin.VerifiedForWrite && pid.HasValue && Pin.Pid.HasValue && pid.Value != Pin.Pid.Value && !rebind)
-            throw new CsiError($"Already pinned to PID {Pin.Pid.Value}; pass rebind=true to switch to PID {pid.Value}");
+        if (Pin.VerifiedAtUtc.HasValue && !rebind)
+        {
+            if (pid.HasValue && Pin.Pid.HasValue && pid != Pin.Pid)
+                throw new CsiError("Explicit rebind required to change PID", CsiErrorCode.MODEL_CHANGED);
+            pid ??= Pin.Pid;
+        }
 
-        var status = com.Connect("attach", pid: pid);
+        bool enforcePin = Pin.VerifiedAtUtc.HasValue && !rebind;
+        // An interrupted attach can leave a partially connected model. Block writes
+        // until this switch or a subsequent explicit verification succeeds.
+        Pin.VerifiedForWrite = false;
+        Dictionary<string, object?> status;
+        try { status = com.Connect("attach", pid: pid); }
+        catch
+        {
+            Pin.VerifiedAtUtc ??= DateTimeOffset.UtcNow;
+            throw;
+        }
         var currentModel = status.GetValueOrDefault("model_file")?.ToString();
-
-        if (!string.IsNullOrWhiteSpace(expectedModel) &&
-            !string.Equals(currentModel, expectedModel, StringComparison.OrdinalIgnoreCase))
+        if ((!string.IsNullOrWhiteSpace(expectedModel) &&
+             !string.Equals(currentModel, expectedModel, StringComparison.OrdinalIgnoreCase)) ||
+            (enforcePin && !MatchesPin(currentModel, status.GetValueOrDefault("pid") as int?)))
         {
-            throw new CsiError($"Active model '{currentModel}' does not match expected_model '{expectedModel}'");
+            Pin.VerifiedAtUtc ??= DateTimeOffset.UtcNow;
+            com.Disconnect(false);
+            throw new CsiError("Active model or PID does not match the requested target", CsiErrorCode.MODEL_CHANGED);
         }
 
-        if (Pin.VerifiedForWrite && !rebind && !string.IsNullOrWhiteSpace(Pin.ModelPath) &&
-            !string.Equals(Pin.ModelPath, currentModel, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new CsiError($"Active model changed from '{Pin.ModelPath}' to '{currentModel}'; pass rebind=true to accept new model pin");
-        }
-
-        Pin.Pid = pid ?? status.GetValueOrDefault("pid") as int?;
-        Pin.ModelPath = currentModel;
-        Pin.VerifiedAtUtc = DateTimeOffset.UtcNow;
+        UpdatePinFromStatus(status, pid);
         Pin.VerifiedForWrite = verify;
-
         return new Dictionary<string, object?>
         {
-            ["target_id"] = pid.HasValue ? $"{com.ProductCfg.Key}-{pid.Value}" : $"{com.ProductCfg.Key}-active",
-            ["pid"] = pid,
+            ["target_id"] = Pin.Pid.HasValue ? $"{com.ProductCfg.Key}-{Pin.Pid.Value}" : $"{com.ProductCfg.Key}-active",
+            ["pid"] = Pin.Pid,
             ["pinned_model"] = currentModel,
             ["verified_for_write"] = verify,
             ["status"] = status
         };
     }
 
+    internal bool MatchesPin(string? currentModel, int? pid) =>
+        (!Pin.Pid.HasValue || pid == Pin.Pid) &&
+        string.Equals(currentModel, Pin.ModelPath, StringComparison.OrdinalIgnoreCase);
+
+    internal void RequireWriteTarget(string? currentModel, int? pid)
+    {
+        if (Pin.VerifiedAtUtc == null) return;
+        if (!Pin.VerifiedForWrite)
+            throw new CsiError("Verify the selected target with switch_target before editing.", CsiErrorCode.PERMISSION_DENIED);
+        if (!MatchesPin(currentModel, pid))
+            throw new CsiError("Pinned model or PID changed", CsiErrorCode.MODEL_CHANGED);
+    }
+
     public Dictionary<string, object?> GetCurrentTarget(CsiBridgeCom com)
     {
         var status = com.Status();
         var currentModel = status.GetValueOrDefault("model_file")?.ToString();
-        bool modelMatchesPin = string.IsNullOrWhiteSpace(Pin.ModelPath) ||
-                               string.Equals(Pin.ModelPath, currentModel, StringComparison.OrdinalIgnoreCase);
+        bool matches = status["connected"] is true && Pin.VerifiedAtUtc.HasValue &&
+            MatchesPin(currentModel, status.GetValueOrDefault("pid") as int?);
         return new Dictionary<string, object?>
         {
             ["connected"] = status["connected"],
             ["pinned_pid"] = Pin.Pid,
             ["pinned_model"] = Pin.ModelPath,
             ["active_model"] = currentModel,
-            ["model_matches_pin"] = modelMatchesPin,
-            ["verified_for_write"] = Pin.VerifiedForWrite,
+            ["model_matches_pin"] = matches,
+            ["verified_for_write"] = matches && Pin.VerifiedForWrite,
             ["verified_at_utc"] = Pin.VerifiedAtUtc?.ToString("O")
         };
     }
 
     public void UpdatePinFromStatus(Dictionary<string, object?> status, int? pid = null)
     {
-        Pin.Pid = pid ?? Pin.Pid;
+        Pin.Pid = pid ?? status.GetValueOrDefault("pid") as int?;
         Pin.ModelPath = status.GetValueOrDefault("model_file")?.ToString();
         Pin.VerifiedAtUtc = DateTimeOffset.UtcNow;
         Pin.VerifiedForWrite = true;
@@ -189,6 +209,7 @@ public sealed class TargetSafety
             throw new CsiError("Not connected to CSiBridge : call connect first");
 
         var modelFile = status.GetValueOrDefault("model_file")?.ToString();
+        RequireWriteTarget(modelFile, status.GetValueOrDefault("pid") as int?);
         if (string.IsNullOrWhiteSpace(modelFile))
             throw new CsiError("Current model has not been saved to disk yet; call save_model first before creating a checkpoint");
 

@@ -10,6 +10,9 @@ internal static class EngineeringChecks
     // No vendor helper, process, model file or license. Exercise the same reflection and STA path.
     private interface IAnalysis
     {
+        int GetRunCaseFlag(ref int NumberItems, ref string[] CaseName, ref bool[] Run);
+        int SetRunCaseFlag(string Name, bool Run, bool All = false);
+        int RunAnalysis();
         int GetCaseStatus(ref int NumberItems, ref string[] CaseName, ref int[] Status);
     }
 
@@ -25,12 +28,50 @@ internal static class EngineeringChecks
         int BaseReact(ref int NumberResults, ref string[] LoadCase, ref double[] FZ);
     }
 
-    private sealed class Model : IAnalysis, ISelection, IResults
+    private interface IInventory
+    {
+        int GetNameList(ref int NumberNames, ref string[] Name);
+        int GetBridgeObjectsWithPendingChanges(ref int NumberNames, ref string[] Name);
+        int Count();
+        IInventory BridgeObject { get; }
+        IInventory LayoutLine { get; }
+        IInventory DeckSection { get; }
+        IInventory Lane { get; }
+    }
+
+    private sealed class Model : IAnalysis, ISelection, IResults, IInventory
     {
         public IAnalysis Analyze => this;
         public IResults Results => this;
         public ISelection Setup => this;
-        public int DeselectAllCasesAndCombosForOutput() => 0;
+        public IInventory BridgeModeler_1 => this;
+        public IInventory BridgeObject => this;
+        public IInventory LayoutLine => this;
+        public IInventory DeckSection => this;
+        public IInventory Lane => this;
+        public IInventory PointObj => this;
+        public IInventory FrameObj => this;
+        public IInventory AreaObj => this;
+        public IInventory PropMaterial => this;
+        public IInventory PropFrame => this;
+        public IInventory LoadCases => this;
+        public int Count() => 1;
+        public IInventory LoadPatterns => this;
+        public IInventory RespCombo => this;
+        public int GetNameList(ref int NumberNames, ref string[] Name)
+        {
+            NumberNames = 1;
+            Name = ["P"];
+            return 0;
+        }
+        public int GetBridgeObjectsWithPendingChanges(ref int NumberNames, ref string[] Name)
+        {
+            NumberNames = 0;
+            Name = [];
+            return 0;
+        }
+        public int Selections;
+        public int DeselectAllCasesAndCombosForOutput() { Selections++; return 0; }
         public int SetCaseSelectedForOutput(string Name) => Name == "P" ? 0 : 1;
         public int BaseReact(ref int NumberResults, ref string[] LoadCase, ref double[] FZ)
         {
@@ -39,6 +80,22 @@ internal static class EngineeringChecks
             FZ = [80];
             return 0;
         }
+        public bool IgnoreFlags, Enabled;
+        public int SolverCalls;
+        public int GetRunCaseFlag(ref int NumberItems, ref string[] CaseName, ref bool[] Run)
+        {
+            NumberItems = 1;
+            CaseName = ["P"];
+            Run = [Enabled];
+            return 0;
+        }
+        public int SetRunCaseFlag(string Name, bool Run, bool All = false)
+        {
+            if (All || Name != "P") return 1;
+            if (!IgnoreFlags) Enabled = Run;
+            return 0;
+        }
+        public int RunAnalysis() { SolverCalls++; return 0; }
         public int GetCaseStatus(ref int NumberItems, ref string[] CaseName, ref int[] Status)
         {
             NumberItems = 1;
@@ -50,8 +107,10 @@ internal static class EngineeringChecks
         public int GetVersion(ref string Version) { Version = "fixture"; return 0; }
         public int GetDatabaseUnits() => 6;
         public int GetPresentUnits() => Units;
-        public bool GetModelIsLocked() => false;
-        public string GetModelFilename() => "";
+        public bool Locked;
+        public bool GetModelIsLocked() => Locked;
+        public string Filename = "";
+        public string GetModelFilename() => Filename;
         public int SetPresentUnits(int Units) { this.Units = Units; Writes++; return 0; }
     }
 
@@ -91,8 +150,23 @@ internal static class EngineeringChecks
                 Capabilities.Lookup(product.Namespace, "cFrameObj", "GetUnreviewed") == Access.Managed &&
                 Capabilities.Lookup(product.Namespace, "cAnalyze", "RunAnalysis") == Access.Execute &&
                 Capabilities.Lookup(product.Namespace, "cFrameObj", "Delete") == Access.Destructive, "Registry");
+            await Call("snapshot_model_state", "{}", true);
+            await Call("diff_model_state", "{}", true);
+            await com.Sta.RunAsync(() => { com.ResetModelSession(); return true; });
+            var stale = await Call("diff_model_state", "{}", false);
+            Check(stale.Contains("MODEL_CHANGED"), "Reused stale same-path snapshot");
             var verify = """{"cases":["P"],"units":"kN_m_C","references":[{"case":"P","column":"FZ","expected":80,"tolerance":0.01}]}""";
-            await Call("verify_analysis", verify, true);
+            var report = JsonNode.Parse(await Call("verify_analysis", verify.Replace("80","80.005"), true))!;
+            Check((double)report["comparisons"]![0]!["actual"]! == 80 &&
+                (double)report["comparisons"]![0]!["absolute_error"]! > 0, "Missing comparison evidence");
+            await Call("verify_analysis", verify.Replace("\"P\"", "\"p\""), true);
+            int selections = fake.Selections;
+            await Call("verify_analysis", verify.Replace("0.01", "-1"), false);
+            await Call("verify_analysis", verify.Replace("0.01", "\"0.01\""), false);
+            await Call("verify_analysis", verify.Replace("[\"P\"]", "[\"P\",\"p\"]"), false);
+            await Call("verify_analysis", verify.Replace("[\"P\"]", "[\"Other\"]"), false);
+            await Call("verify_analysis", """{"cases":["P"],"units":"N_m_C"}""", false);
+            Check(selections == fake.Selections, "Invalid verification changed output selection");
             await Call("verify_analysis", verify.Replace("80", "90"), false);
             await Call("verify_analysis", verify.Replace("kN_m_C", "N_m_C"), false);
             await Call("run_analysis", "{}", false);
@@ -105,6 +179,29 @@ internal static class EngineeringChecks
             await Call("save_baked_tool", """{"name":"units","description":"fixture","parameters":["u"],"steps":[{"tool":"set_units","args":{"units":"{{u}}"}}]}""", true);
             await Call("run_baked_tool", """{"name":"units","params":{}}""", false);
             await Call("run_baked_tool", """{"name":"units","plan_only":true,"params":{"u":"kip_ft_F"}}""", true);
+            fake.Locked = true;
+            const string blocked = """{"steps":[{"tool":"preflight_check","continue_on_error":true},{"tool":"set_units","args":{"units":"kip_ft_F"}}]}""";
+            var batch = JsonNode.Parse(await Call("batch_execute", blocked.Replace("\"steps\"", "\"stop_on_error\":false,\"steps\""), false))!;
+            Check((int)batch["steps_skipped"]! == 1 && (bool)batch["results"]![0]!["result"]!["can_proceed"]! == false,
+                "Blocked preflight must preserve its evidence and stop the batch");
+            await Call("save_baked_tool", blocked.Replace("\"steps\"", "\"name\":\"gate\",\"description\":\"test\",\"steps\""), true);
+            var recipe = JsonNode.Parse(await Call("run_baked_tool", """{"name":"gate"}""", false))!;
+            Check((int)recipe["steps_skipped"]! == 1, "Saved workflow ignored preflight");
+            await Call("run_baked_tool", """{"name":"gate","start_step":2}""", false);
+            fake.Locked = false;
+            await Call("batch_execute", """{"stop_on_error":false,"steps":[{"tool":"verify_analysis","args":{"cases":["absent"]}},{"tool":"set_units","args":{"units":"kip_ft_F"}}]}""", false);
+            await Call("batch_execute", """{"steps":[{"tool":"set_units","args":{"units":"kip_ft_F"}},{"tool":"verify_analysis","args":{"references":[{}]}}]}""", false);
+            var bulk = JsonNode.Parse(await Call("batch_execute", """{"stop_on_error":false,"steps":[{"tool":"list_tables"},{"tool":"status"}]}""", false))!;
+            Check((int)bulk["steps_succeeded"]! == 1, "Independent read recovery");
+            safety.UpdatePinFromStatus(new() { ["model_file"] = "", ["pid"] = 9 });
+            Reject(() => safety.RequireWriteTarget("", 10));
+            Reject(() => safety.RequireWriteTarget("moved", 9));
+            await Call("set_units", """{"units":"kip_ft_F"}""", false);
+            Check((bool)JsonNode.Parse(await Call("preflight_check", "{}", true))!["can_proceed"]! == false,
+                "Preflight ignored a PID mismatch");
+            safety.Pin.VerifiedForWrite = false;
+            await Call("set_units", """{"units":"kip_ft_F"}""", false);
+            safety.UpdatePinFromStatus(new() { ["model_file"] = "" });
             Check(fake.Writes == 0, "Preflight mutated the fixture");
             var command = """{"operation_id":"x","units":"kip_ft_F","expect_after":{"present_units":"kip_ft_F"}}""";
             await Call("set_units", command, true);
@@ -118,6 +215,16 @@ internal static class EngineeringChecks
             var other = Path.Combine(root, product.Key, "other" + product.FileExt);
             File.WriteAllText(source, "first");
             File.WriteAllText(other, "second");
+            fake.Filename = source;
+            safety.UpdatePinFromStatus(new() { ["model_file"] = source });
+            const string solve = """{"cases":["p"],"confirm_execution":true}""";
+            fake.IgnoreFlags = true;
+            Check((await Call("run_analysis", solve, false)).Contains("VERIFICATION_FAILED") && fake.SolverCalls == 0,
+                "Unverified run flags reached the solver");
+            fake.IgnoreFlags = false;
+            var solved = JsonNode.Parse(await Call("run_analysis", solve, true))!;
+            Check(fake.SolverCalls == 1 && (string)solved["selected_cases"]![0]! == "P" &&
+                (bool)solved["provenance"]!["changed_since_analysis"]! == false, "Case selection and provenance");
             var cp = safety.CopyCheckpoint(source, "first");
             safety.CopyCheckpoint(other, "second");
             Check(safety.ListCheckpoints(source).Single().Id == cp.Id && !safety.DeleteCheckpoint(cp.Id, other),
@@ -146,8 +253,25 @@ internal static class EngineeringChecks
         catch (InvalidDataException) { }
         Reject(() => CsiBridgeCom.RowsFromFlat(["a", "b"], [1], 1));
         Reject(() => CsiBridgeCom.RowsFromColumns(new() { ["n"] = 1, ["FX"] = new List<object?> { double.NaN } }, "n"));
+        Reject(() => Verification.RunFlags(new() { ["NumberItems"] = 2, ["CaseName"] = new List<object?> { "P" },
+            ["Run"] = new List<object?> { true } }));
+        Reject(() => Verification.RunFlags(new() { ["NumberItems"] = 1, ["CaseName"] = new List<object?> { "P" },
+            ["Run"] = new List<object?> { "true" } }));
         Reject(() => Verification.RequireFinished(new() { ["A"] = 4 }, ["A", "B"]));
         Reject(() => Verification.Cases(new() { ["CaseName"] = new List<object?> { "A" } }));
+        Reject(() => Verification.Cases(new() { ["CaseName"] = new List<object?> { "A" },
+            ["NumberItems"] = 1, ["Status"] = new List<object?> { 3.9 } }));
+        var reaction = new Dictionary<string, object?> { ["LoadCase"] = "P", ["FZ"] = 80d, ["ParamMy"] = -30d };
+        var reference = JsonNode.Parse("""[{"case":"P","column":"MY","expected":-30,"tolerance":0}]""")!.AsArray();
+        Check(Verification.CheckReactions([reaction], ["P"], reference).Count == 1, "Moment alias");
+        Reject(() => Verification.CheckReactions([reaction, reaction], ["P"], reference));
+        Reject(() => Verification.CheckReactions([reaction], ["P","Q"], null));
+        Reject(() => Verification.CheckReactions([reaction, new() { ["LoadCase"] = "Q", ["FZ"] = 1 }], ["P"], null));
+        foreach (object invalid in new object[] { "-30", double.NaN, double.PositiveInfinity, false })
+        {
+            reaction["ParamMy"] = invalid;
+            Reject(() => Verification.CheckReactions([reaction], ["P"], reference));
+        }
         Reject(() => Verification.Compare(10, 12, 1));
         Reject(() => Verification.Compare(10, 10, double.NaN));
         // Independent textbook support reactions (kN), equilibrium about left bearing (kN m).

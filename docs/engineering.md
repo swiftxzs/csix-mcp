@@ -2,6 +2,12 @@
 
 [README](../README.md) · [Tool directory](tools.md) · [Guide audit](guide-audit.md)
 
+## Unreleased source changes
+
+The [follow-up audit](guide-audit.md#follow-up-audit) describes changes since the v2.3.0 ZIP. In this checkout a failed preflight blocks the rest of a workflow. An error before a write also stops the workflow, even with `stop_on_error:false`. Review `results`, `steps_skipped` and the current model before retrying. After a failed target switch, verify the PID and path again with `switch_target`. Use `rebind:true` only for an intentional target change.
+
+For explicit analysis cases the gateway reads back the run flags before proceeding. A mismatch stops execution. Inspect the flags before a retry because the application may have applied part of the change. Successful reference checks include `comparisons` with actual, expected, absolute error and tolerance values. A case with multiple output steps requires separate engineering review.
+
 ## Start with inspection
 
 In a persistent MCP session, attach by PID and check `status`. Read `get_model_context` for counts or request `{"detail":"full"}` for names. Treat entries in `unavailable` as unknown. Use `preflight_check` with `intent` set to `edit`, `analysis` or `results`. It cannot certify loads, connectivity, code compliance or solver warnings.

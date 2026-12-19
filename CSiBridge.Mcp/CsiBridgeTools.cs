@@ -482,19 +482,15 @@ public static class CsiBridgeTools
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => com.Sta.RunAsync<object?>(() =>
             {
-                var statusOut = com.Invoke("Analyze.GetCaseStatus").Outputs;
-                var sNames = (CsiBridgeCom.Pick(statusOut, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
-                var sCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
-                var statusMap = sNames.Zip(sCodes).ToDictionary(x => x.First, x => CaseStatusNames.GetValueOrDefault(x.Second, x.Second.ToString()));
-
-                var names = SafeNameList(com, "LoadCases.GetNameList");
+                var statusMap = Verification.Cases(com.Checked("Analyze.GetCaseStatus").Outputs);
+                var names = Engineering.Names(com, "LoadCases.GetNameList");
                 var rows = new List<Dictionary<string, object?>>();
                 foreach (var n in names)
                 {
                     var row = new Dictionary<string, object?>
                     {
                         ["name"] = n,
-                        ["status"] = statusMap.GetValueOrDefault(n, "unknown")
+                        ["status"] = statusMap.TryGetValue(n, out int code) ? CaseStatusNames[code] : "unknown"
                     };
                     try
                     {
@@ -521,18 +517,23 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var cases = GetStrList(args, "cases");
-                var flags = com.Checked("Analyze.GetRunCaseFlag").Outputs;
-                var known = CsiBridgeCom.Pick(flags, "name") as List<object?> ?? [];
-                var enabled = CsiBridgeCom.Pick(flags, "run") as List<object?> ?? [];
-                if (known.Count != enabled.Count) throw new CsiError("Invalid run flags", CsiErrorCode.VERIFICATION_FAILED);
-                var selected = cases ?? known.Where((_, i) => enabled[i] is true).Select(x => x!.ToString()!).ToList();
-                if (selected.Count == 0 || selected.Except(known.Select(x => x?.ToString()), StringComparer.OrdinalIgnoreCase).Any())
-                    throw new ArgumentException("Select at least one valid analysis case");
-                if (cases is { Count: > 0 })
+                Dictionary<string, bool> ReadFlags() => Verification.RunFlags(com.Checked("Analyze.GetRunCaseFlag").Outputs);
+                var flags = ReadFlags();
+                var selected = Verification.SelectCases(flags, cases);
+                if (cases != null)
                 {
-                    com.Checked("Analyze.SetRunCaseFlag", new Dictionary<string, object?> { ["Name"] = "", ["Run"] = false, ["All"] = true });
-                    foreach (var c in cases)
-                        com.Checked("Analyze.SetRunCaseFlag", new Dictionary<string, object?> { ["Name"] = c, ["Run"] = true });
+                    var requested = selected.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (name, enabled) in flags)
+                    {
+                        bool run = requested.Contains(name);
+                        if (run != enabled)
+                            com.Checked("Analyze.SetRunCaseFlag", new Dictionary<string, object?> { ["Name"] = name, ["Run"] = run });
+                    }
+                    var actual = ReadFlags();
+                    if (!flags.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(actual.Keys) ||
+                        !requested.SetEquals(actual.Where(pair => pair.Value).Select(pair => pair.Key)))
+                        throw new CsiError("Run flags differ from the requested cases. Review current flags before retrying.",
+                            CsiErrorCode.VERIFICATION_FAILED);
                 }
 
                 var sw = Stopwatch.StartNew();
@@ -541,31 +542,26 @@ public static class CsiBridgeTools
                 com.InvalidateMetadataCache();
 
                 var outDict = com.Checked("Analyze.GetCaseStatus").Outputs;
-                Verification.RequireFinished(Verification.Cases(outDict), selected);
+                var statuses = Verification.Cases(outDict);
+                Verification.RequireFinished(statuses, selected);
                 com.AnalyzedRevision = com.ModelRevision;
-                var names = (CsiBridgeCom.Pick(outDict, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
-                var codes = (CsiBridgeCom.Pick(outDict, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
-                var casesMap = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < Math.Min(names.Count, codes.Count); i++)
-                    casesMap[names[i]] = CaseStatusNames.GetValueOrDefault(codes[i], codes[i].ToString());
-
                 var res = new Dictionary<string, object?>
                 {
                     ["elapsed_s"] = Math.Round(sw.Elapsed.TotalSeconds, 1),
-                    ["total_cases"] = names.Count,
-                    ["finished"] = codes.Count(c => c == 4),
-                    ["failed"] = codes.Count(c => c is 2 or 3),
-                    ["not_run"] = codes.Count(c => c == 1),
+                    ["total_cases"] = statuses.Count,
+                    ["finished"] = statuses.Values.Count(c => c == 4),
+                    ["failed"] = statuses.Values.Count(c => c is 2 or 3),
+                    ["not_run"] = statuses.Values.Count(c => c == 1),
+                    ["selected_cases"] = selected,
                     ["provenance"] = Provenance(args)
                 };
-                if (cases is { Count: > 0 })
+                if (cases != null)
                 {
-                    var incomplete = cases.Where(c => casesMap.GetValueOrDefault(c) is not "finished").ToArray();
-                    res["requested_cases_finished"] = incomplete.Length == 0;
-                    res["incomplete_requested_cases"] = incomplete;
+                    res["requested_cases_finished"] = true;
+                    res["incomplete_requested_cases"] = Array.Empty<string>();
                 }
                 if (GetStr(args, "detail", "full") == "full")
-                    res["cases"] = casesMap;
+                    res["cases"] = statuses.ToDictionary(pair => pair.Key, pair => CaseStatusNames[pair.Value]);
                 return res;
             })
         });
