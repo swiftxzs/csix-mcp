@@ -152,6 +152,9 @@ internal static class Program
             Console.SetOut(Console.Error);
         }
 
+        if (!Profiles.TryGetValue(profile, out var profSet) && profile != "full")
+            throw new ArgumentException($"Unknown profile '{profile}'. Supported: {string.Join(", ", Profiles.Keys)}, full");
+
         var productCfg = ProductConfig.Resolve(productName);
         Console.Error.WriteLine($"\n{productCfg.DisplayName} MCP / CLI Gateway (C# / .NET 10)");
         Console.Error.WriteLine($"Product : {productCfg.DisplayName} | Mode : {(readOnly ? "READ-ONLY" : "FULL")} | Profile : {profile} | Timeout : {toolTimeoutSec}s\n");
@@ -165,7 +168,7 @@ internal static class Program
         {
             ReadOnlyMode = readOnly,
             EnabledToolsets = toolsets,
-            AllowedToolNames = Profiles.TryGetValue(profile, out var profSet) ? profSet : null,
+            AllowedToolNames = profSet,
             MaxResponseChars = maxResponseChars,
             ToolTimeoutSeconds = toolTimeoutSec
         }, toast);
@@ -244,17 +247,22 @@ internal static class Program
             ? new JsonObject()
             : (JsonNode.Parse(argsJson) as JsonObject ?? throw new ArgumentException("CLI arguments must be a JSON object"));
 
-        // Auto-attach for convenience in CLI mode when calling a model-requiring tool
-        if (toolName is not ("connect" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records"))
+        async Task<object?> RunToolAsync()
         {
-            try { await com.Sta.RunAsync(() => com.Connect("attach")); } catch { }
+            if (toolName is not ("connect" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records"))
+            {
+                try { await com.Sta.RunAsync(() => com.Connect("attach")); }
+                catch when (!StaExecutor.Token.IsCancellationRequested) { }
+            }
+            return await server.InvokeToolInternalAsync(toolName, parsed);
         }
 
         var sw = Stopwatch.StartNew();
         toast.NotifyStart($"cli {toolName}");
         try
         {
-            var result = await server.InvokeToolInternalAsync(toolName, parsed);
+            var result = await StaExecutor.WithDeadlineAsync(RunToolAsync,
+                TimeSpan.FromSeconds(server.Options.ToolTimeoutSeconds));
             sw.Stop();
             toast.NotifyComplete($"cli {toolName}", ok: true, sw.ElapsedMilliseconds);
             Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));

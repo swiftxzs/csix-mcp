@@ -30,41 +30,87 @@ public sealed class StaExecutor : IDisposable
         }
     }
 
+    // Carry the request deadline across async handlers and the dedicated STA queue.
+    private static readonly AsyncLocal<CancellationToken> Current = new();
+    internal static CancellationToken Token => Current.Value;
+
+    [System.Runtime.InteropServices.DllImport("ole32.dll")]
+    private static extern int CoEnableCallCancellation(nint reserved);
+    [System.Runtime.InteropServices.DllImport("ole32.dll")]
+    private static extern int CoDisableCallCancellation(nint reserved);
+    [System.Runtime.InteropServices.DllImport("ole32.dll")]
+    private static extern int CoCancelCall(uint threadId, uint timeout);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    internal static async Task<T> WithDeadlineAsync<T>(Func<Task<T>> action, TimeSpan timeout,
+        Action<Task>? onTimeout = null)
+    {
+        if (timeout <= TimeSpan.Zero) return await action();
+        var source = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var token = source.Token;
+        source.CancelAfter(timeout);
+        var task = Task.Run(async () =>
+        {
+            Current.Value = token;
+            token.ThrowIfCancellationRequested();
+            return await action();
+        }, token);
+        try
+        {
+            return await task.WaitAsync(token);
+        }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            onTimeout?.Invoke(task);
+            throw new TimeoutException($"Deadline of {timeout.TotalSeconds}s exceeded. CSI may still finish an accepted call. Verify model state before retrying.");
+        }
+        finally
+        {
+            // A non-cooperative handler may still use its token after the caller has returned.
+            if (task.IsCompleted)
+            {
+                _ = task.Exception;
+                source.Dispose();
+            }
+            else
+                _ = task.ContinueWith(t => { _ = t.Exception; source.Dispose(); }, TaskScheduler.Default);
+        }
+    }
+
     public Task<T> RunAsync<T>(Func<T> func, TimeSpan? timeout = null)
     {
+        if (timeout > TimeSpan.Zero)
+            return WithDeadlineAsync(() => RunAsync(func), timeout.Value);
+
+        var token = Token;
+        if (token.IsCancellationRequested) return Task.FromCanceled<T>(token);
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         _queue.Add(() =>
         {
+            Current.Value = token;
+            bool enabled = false;
             try
             {
-                tcs.SetResult(func());
+                token.ThrowIfCancellationRequested();
+                enabled = token.CanBeCanceled && CoEnableCallCancellation(0) >= 0;
+                uint threadId = GetCurrentThreadId();
+                // Dispose before taking the next item so a late callback cannot cancel it.
+                using var registration = enabled ? token.Register(() => CoCancelCall(threadId, 0)) : default;
+                token.ThrowIfCancellationRequested();
+                var result = func();
+                token.ThrowIfCancellationRequested();
+                tcs.SetResult(result);
             }
-            catch (Exception ex)
+            catch (Exception) when (token.IsCancellationRequested) { tcs.SetCanceled(token); }
+            catch (Exception ex) { tcs.SetException(ex); }
+            finally
             {
-                tcs.SetException(ex);
+                if (enabled) CoDisableCallCancellation(0);
+                Current.Value = default;
             }
         });
-
-        if (timeout is null || timeout.Value <= TimeSpan.Zero)
-            return tcs.Task;
-
-        return WithTimeoutAsync(tcs.Task, timeout.Value);
-    }
-
-    private static async Task<T> WithTimeoutAsync<T>(Task<T> task, TimeSpan timeout)
-    {
-        using var cts = new CancellationTokenSource();
-        var delay = Task.Delay(timeout, cts.Token);
-        var winner = await Task.WhenAny(task, delay);
-        if (winner == task)
-        {
-            cts.Cancel();
-            return await task;
-        }
-
-        throw new TimeoutException(
-            $"CSiBridge COM call timed out after {(int)timeout.TotalSeconds}s. " +
-            "Check whether CSiBridge is displaying a modal dialog or still running a long analysis.");
+        return tcs.Task;
     }
 
     public T Run<T>(Func<T> func) => RunAsync(func).GetAwaiter().GetResult();

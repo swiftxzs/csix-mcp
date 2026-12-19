@@ -45,7 +45,7 @@ public static class CsiBridgeTools
                 return new() { ["count"] = rows.Count, ["rows"] = rows };
 
             var path = string.IsNullOrWhiteSpace(csvPath)
-                ? Path.Combine(outDir, $"{stem}_{DateTime.Now:yyyyMMdd_HHmmss}.csv")
+                ? Path.Combine(outDir, $"{stem}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.csv")
                 : csvPath;
 
             var dir = Path.GetDirectoryName(path);

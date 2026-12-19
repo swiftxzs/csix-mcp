@@ -97,12 +97,20 @@ cd csix-mcp
 
 dotnet build CSiBridge.Mcp\CSiBridge.Mcp.csproj -c Release
 dotnet build CSiBridge.Plugin\CSiBridge.Plugin.csproj -c Release
+dotnet run --project RegressionTests -c Release
 
 # Verify any installed CSI product (headless MCP handshake + COM reflection + CHM index)
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product csibridge --selftest
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product sap2000   --selftest
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
+
+### Timeouts and safe retries
+
+- `--tool-timeout-sec` defaults to 300 seconds for MCP and CLI tools. Zero disables the tool deadline. Each CHM extraction also has a 120-second limit.
+- Expired queued work is skipped. The gateway requests cancellation of active Windows COM calls and disconnects stalled pipes. CSI may finish a request it already received. Check the model before retrying a timed-out change.
+- For a mutating MCP `tools/call`, supply a unique string `operation_id` in `arguments`. Reuse it only for the same request. Concurrent duplicates return `DUPLICATE_OPERATION`. The server remembers the last 500 completed outcomes, including errors, per process. A restart clears this history. Batch steps share the outer deadline. Use the ID on the outer call.
+- Recent ledger queries read backward from the end of the JSONL file. Integrity verification still scans the complete file.
 
 ### Optional: Enable the In-Process CSiBridge Plugin
 1. In **CSiBridge**, open **Tools → Add/Show Plugins** and add `CSiBridge.Plugin.dll`.

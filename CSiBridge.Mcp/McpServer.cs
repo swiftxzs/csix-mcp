@@ -53,14 +53,16 @@ public sealed class McpServer
     private readonly ActivityToast? _toast;
     private readonly Dictionary<string, McpToolDef> _tools = new(StringComparer.Ordinal);
     private readonly Dictionary<string, McpPromptDef> _prompts = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _completedOperations = new(StringComparer.Ordinal);
+    private sealed record Outcome(string Tool, string Text, bool Failed);
+    private readonly Dictionary<string, Outcome> _completedOperations = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _inFlight = new(StringComparer.Ordinal);
     private readonly Queue<string> _operationOrder = new();
     private readonly object _opLock = new();
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = false,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
         PropertyNamingPolicy = null
     };
 
@@ -106,6 +108,7 @@ public sealed class McpServer
 
     public Task<object?> InvokeToolInternalAsync(string name, JsonObject args)
     {
+        StaExecutor.Token.ThrowIfCancellationRequested();
         if (!_tools.TryGetValue(name, out var tool))
             throw new CsiError($"Tool '{name}' is not available (unknown or disabled by --read-only / --toolsets)");
         return tool.Handler(args);
@@ -140,22 +143,31 @@ public sealed class McpServer
         JsonNode? msg;
         try
         {
-            msg = JsonNode.Parse(line);
+            msg = JsonNode.Parse(line, documentOptions: new() { AllowDuplicateProperties = false });
         }
         catch (Exception ex)
         {
             return BuildErrorJson(null, -32700, $"Parse error: {ex.Message}");
         }
 
-        if (msg is not JsonObject req)
+        if (msg is not JsonObject req ||
+            req["jsonrpc"] is not JsonValue version || !version.TryGetValue<string>(out var rpc) || rpc != "2.0" ||
+            req["method"] is not JsonValue methodNode || !methodNode.TryGetValue<string>(out var method) ||
+            req["id"]?.GetValueKind() is not (null or JsonValueKind.String or JsonValueKind.Number))
+            return BuildErrorJson(null, -32600, "Invalid JSON-RPC request");
+
+        if (!req.ContainsKey("id"))
             return null;
 
         var id = req["id"]?.DeepClone();
-        var method = req["method"]?.GetValue<string>();
-        var @params = req["params"] as JsonObject ?? new JsonObject();
+        if (req.ContainsKey("params") && req["params"] is not JsonObject)
+            return BuildErrorJson(id, -32602, "Expected an object for params");
 
-        if (id is null)
-            return null;
+        var @params = req["params"] as JsonObject ?? new JsonObject();
+        if (method is "tools/call" or "prompts/get" &&
+            (@params["name"]?.GetValueKind() != JsonValueKind.String ||
+             (@params.ContainsKey("arguments") && @params["arguments"] is not JsonObject)))
+            return BuildErrorJson(id, -32602, "Expected a string name and optional arguments object");
 
         try
         {
@@ -171,13 +183,8 @@ public sealed class McpServer
                 _ => throw new McpMethodNotFoundException($"Unknown method: {method}")
             };
 
-            var response = new JsonObject
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = id,
-                ["result"] = JsonSerializer.SerializeToNode(result, JsonOpts)
-            };
-            return response.ToJsonString(JsonOpts);
+            // Serialize directly, avoiding an intermediate DOM for large tool results.
+            return JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result }, JsonOpts);
         }
         catch (McpMethodNotFoundException ex)
         {
@@ -284,83 +291,45 @@ public sealed class McpServer
             throw new McpMethodNotFoundException($"Unknown tool: {toolName}");
 
         var args = @params["arguments"] as JsonObject ?? new JsonObject();
-        var opId = args["operation_id"]?.GetValue<string>();
-        if (!tool.ReadOnly && !string.IsNullOrWhiteSpace(opId))
+        if (args["operation_id"] is JsonNode key && key.GetValueKind() != JsonValueKind.String)
+            throw new ArgumentException("operation_id must be a string");
+        var opId = tool.ReadOnly ? null : args["operation_id"]?.GetValue<string>();
+        bool reserved = false;
+        Task? timedOutWorker = null;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
         {
-            lock (_opLock)
+            if (!string.IsNullOrWhiteSpace(opId))
             {
-                if (_completedOperations.TryGetValue(opId, out var prevJson))
+                Outcome? previous;
+                lock (_opLock)
                 {
-                    var dupText = JsonSerializer.Serialize(new
+                    if (!_completedOperations.TryGetValue(opId, out previous))
+                        reserved = _inFlight.Add(opId);
+                }
+                if (previous != null && previous.Tool == toolName)
+                {
+                    var replay = JsonSerializer.Serialize(new
                     {
                         duplicate_operation = true,
                         operation_id = opId,
-                        note = "Operation already executed; returning cached outcome without re-running mutation.",
-                        previous_result = JsonNode.Parse(prevJson)
+                        note = "Cached outcome; mutation was not repeated.",
+                        previous_result = JsonNode.Parse(previous.Text)
                     }, PrettyJsonOpts);
-                    return new { content = new[] { new { type = "text", text = dupText } }, isError = false };
+                    return new { content = new[] { new { type = "text", text = replay } }, isError = previous.Failed };
                 }
-            }
-        }
-
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        _toast?.NotifyStart(toolName);
-        try
-        {
-            var callTask = tool.Handler(args);
-            object? result;
-            if (_options.ToolTimeoutSeconds > 0)
-            {
-                using var cts = new CancellationTokenSource();
-                var delay = Task.Delay(TimeSpan.FromSeconds(_options.ToolTimeoutSeconds), cts.Token);
-                var winner = await Task.WhenAny(callTask, delay);
-                if (winner != callTask)
-                    throw new CsiError($"Tool '{toolName}' timed out after {_options.ToolTimeoutSeconds}s.", CsiErrorCode.OPERATION_TIMEOUT);
-                cts.Cancel();
-                result = await callTask;
-            }
-            else
-            {
-                result = await callTask;
+                if (!reserved)
+                    throw new CsiError("Operation ID is in progress or belongs to a different tool.",
+                        CsiErrorCode.DUPLICATE_OPERATION, "Wait for the original call and inspect its outcome.");
             }
 
-            sw.Stop();
+            _toast?.NotifyStart(toolName);
+            var result = await StaExecutor.WithDeadlineAsync(() => tool.Handler(args),
+                TimeSpan.FromSeconds(_options.ToolTimeoutSeconds), worker => timedOutWorker = worker);
+            var text = await SpillIfNeededAsync(toolName, JsonSerializer.Serialize(result, PrettyJsonOpts));
             _toast?.NotifyComplete(toolName, ok: true, sw.ElapsedMilliseconds);
-            var text = JsonSerializer.Serialize(result, PrettyJsonOpts);
-
-            if (!tool.ReadOnly && !string.IsNullOrWhiteSpace(opId))
-            {
-                lock (_opLock)
-                {
-                    _completedOperations[opId] = text;
-                    _operationOrder.Enqueue(opId);
-                    while (_operationOrder.Count > 500)
-                        _completedOperations.Remove(_operationOrder.Dequeue());
-                }
-            }
-
-            if (_options.MaxResponseChars > 0 && text.Length > _options.MaxResponseChars)
-            {
-                var spillDir = Path.Combine(Path.GetTempPath(), "csibridge-mcp", "spill");
-                Directory.CreateDirectory(spillDir);
-                var spillPath = Path.Combine(spillDir, $"{toolName}_{DateTime.Now:yyyyMMdd_HHmmss}.json");
-                await File.WriteAllTextAsync(spillPath, text, new UTF8Encoding(false));
-                var preview = text[..Math.Min(4000, text.Length)];
-                text = JsonSerializer.Serialize(new
-                {
-                    truncated = true,
-                    total_chars = text.Length,
-                    budget_chars = _options.MaxResponseChars,
-                    full_output_path = spillPath,
-                    preview
-                }, PrettyJsonOpts);
-            }
-
-            return new
-            {
-                content = new[] { new { type = "text", text } },
-                isError = false
-            };
+            if (reserved) CompleteOperation(opId!, new(toolName, text, false));
+            return new { content = new[] { new { type = "text", text } }, isError = false };
         }
         catch (Exception ex)
         {
@@ -380,12 +349,48 @@ public sealed class McpServer
                 message = ex.Message,
                 recovery_hint = hint
             }, PrettyJsonOpts);
-            return new
+            // An exception may follow a partial write. Never silently retry that mutation.
+            if (reserved)
             {
-                content = new[] { new { type = "text", text = errPayload } },
-                isError = true
-            };
+                var outcome = new Outcome(toolName, errPayload, true);
+                if (timedOutWorker is { IsCompleted: false })
+                    _ = timedOutWorker.ContinueWith(_ => CompleteOperation(opId!, outcome), TaskScheduler.Default);
+                else
+                    CompleteOperation(opId!, outcome);
+            }
+            return new { content = new[] { new { type = "text", text = errPayload } }, isError = true };
         }
+    }
+
+    private void CompleteOperation(string id, Outcome outcome)
+    {
+        lock (_opLock)
+        {
+            _inFlight.Remove(id);
+            _completedOperations[id] = outcome;
+            _operationOrder.Enqueue(id);
+            while (_operationOrder.Count > 500)
+                _completedOperations.Remove(_operationOrder.Dequeue());
+        }
+    }
+
+    private async Task<string> SpillIfNeededAsync(string toolName, string text)
+    {
+        int budget = _options.MaxResponseChars;
+        if (budget <= 0 || text.Length <= budget) return text;
+
+        var spillDir = Path.Combine(Path.GetTempPath(), "csibridge-mcp", "spill");
+        Directory.CreateDirectory(spillDir);
+        var spillPath = Path.Combine(spillDir, $"{toolName}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.json");
+        await File.WriteAllTextAsync(spillPath, text, new UTF8Encoding(false));
+        return JsonSerializer.Serialize(new
+        {
+            truncated = true,
+            total_chars = text.Length,
+            budget_chars = budget,
+            full_output_path = spillPath,
+            preview = text[..Math.Min(4000, budget / 2)]
+        }, PrettyJsonOpts);
     }
 
     private static string BuildErrorJson(JsonNode? id, int code, string message)

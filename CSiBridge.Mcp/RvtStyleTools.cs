@@ -620,6 +620,7 @@ public static class RvtStyleTools
 
                 for (int i = 0; i < stepsArr.Count; i++)
                 {
+                    StaExecutor.Token.ThrowIfCancellationRequested();
                     if (stepsArr[i] is not JsonObject stepObj)
                         throw new CsiError($"Step {i + 1} must be an object with 'tool' and optional 'args'");
 

@@ -15,4 +15,7 @@
     <PublishReadyToRun Condition="'$(PublishSingleFile)' == 'true'">true</PublishReadyToRun>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="RegressionTests" />
+  </ItemGroup>
 </Project>

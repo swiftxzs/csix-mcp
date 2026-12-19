@@ -73,10 +73,14 @@ public sealed class TargetSafety
         PropertyNameCaseInsensitive = true
     };
 
-    public TargetSafety()
+    public TargetSafety() : this(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "csibridge-mcp-cs"))
     {
-        var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        _dataDir = Path.Combine(localApp, "csibridge-mcp-cs");
+    }
+
+    internal TargetSafety(string dataDir)
+    {
+        _dataDir = dataDir;
         _changesPath = Path.Combine(_dataDir, "changes.jsonl");
         _reportsDir = Path.Combine(_dataDir, "reports");
         _defaultCheckpointsDir = Path.Combine(_dataDir, "checkpoints");
@@ -193,6 +197,11 @@ public sealed class TargetSafety
         if (!File.Exists(modelFile))
             throw new CsiError($"Model file does not exist on disk: {modelFile}");
 
+        return CopyCheckpoint(modelFile, label);
+    }
+
+    internal CheckpointMeta CopyCheckpoint(string modelFile, string label)
+    {
         var modelDir = Path.GetDirectoryName(modelFile);
         var cpDir = !string.IsNullOrEmpty(modelDir)
             ? Path.Combine(modelDir, ".csibridge-mcp-checkpoints")
@@ -203,11 +212,11 @@ public sealed class TargetSafety
         if (safeLabel.Length > 40) safeLabel = safeLabel[..40];
         if (string.IsNullOrEmpty(safeLabel)) safeLabel = "checkpoint";
 
-        var id = $"{DateTime.UtcNow:yyyyMMdd_HHmmss}_{safeLabel}";
+        var id = $"{DateTime.UtcNow:yyyyMMdd_HHmmss}_{safeLabel}_{Guid.NewGuid():N}";
         var ext = Path.GetExtension(modelFile);
         if (string.IsNullOrEmpty(ext)) ext = ".bdb";
         var cpFile = Path.Combine(cpDir, id + ext);
-        File.Copy(modelFile, cpFile, overwrite: true);
+        File.Copy(modelFile, cpFile, overwrite: false);
 
         var meta = new CheckpointMeta
         {
@@ -277,6 +286,40 @@ public sealed class TargetSafety
         return true;
     }
 
+    // Scan from EOF in blocks. Split on LF bytes before decoding so UTF-8 characters
+    // and records crossing block boundaries survive intact. No stale sidecar index.
+    internal static IEnumerable<string> RecentLines(Stream stream)
+    {
+        var block = new byte[8192];
+        long position = stream.Length;
+        using var reversed = new MemoryStream();
+        while (position > 0)
+        {
+            int size = (int)Math.Min(block.Length, position);
+            position -= size;
+            stream.Position = position;
+            stream.ReadExactly(block.AsSpan(0, size));
+            for (int i = size - 1; i >= 0; i--)
+            {
+                if (block[i] != '\n') reversed.WriteByte(block[i]);
+                if (block[i] != '\n' && position + i != 0) continue;
+                if (reversed.Length == 0) continue;
+                var bytes = reversed.GetBuffer();
+                int count = (int)reversed.Length;
+                Array.Reverse(bytes, 0, count);
+                var line = Encoding.UTF8.GetString(bytes, 0, count).TrimStart('\uFEFF').TrimEnd('\r');
+                reversed.SetLength(0);
+                if (!string.IsNullOrWhiteSpace(line)) yield return line;
+            }
+        }
+    }
+
+    private IEnumerable<string> RecentLedgerLines()
+    {
+        using var stream = File.Open(_changesPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        foreach (var line in RecentLines(stream)) yield return line;
+    }
+
     public ChangeRecord RecordChange(string category, string summary, string? modelFile = null, List<string>? affected = null, string? details = null)
     {
         var rec = new ChangeRecord
@@ -293,37 +336,48 @@ public sealed class TargetSafety
         lock (_lock)
         {
             Directory.CreateDirectory(_dataDir);
-            string prevHash = "GENESIS";
-            if (File.Exists(_changesPath))
+            // All three product gateways share this ledger. Serialize tail lookup and append.
+            using var mutex = new Mutex(false, @"Local\csix-ledger-" +
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(_changesPath).ToUpperInvariant()))));
+            try
             {
-                var lastLine = File.ReadLines(_changesPath).LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
-                if (!string.IsNullOrWhiteSpace(lastLine))
-                {
-                    try
-                    {
-                        var prev = JsonSerializer.Deserialize<ChangeRecord>(lastLine, CompactJsonOpts);
-                        if (!string.IsNullOrEmpty(prev?.Hash)) prevHash = prev.Hash;
-                    }
-                    catch { }
-                }
+                if (!mutex.WaitOne(TimeSpan.FromSeconds(10))) throw new TimeoutException("Ledger is busy.");
             }
-            rec.PrevHash = prevHash;
-            var canonical = $"{rec.PrevHash}|{rec.Id}|{rec.TimestampUtc:O}|{rec.Category}|{rec.Summary}|{rec.ModelFile}";
-            rec.Hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
-            File.AppendAllText(_changesPath, JsonSerializer.Serialize(rec, CompactJsonOpts) + Environment.NewLine, new UTF8Encoding(false));
+            catch (AbandonedMutexException) { /* ownership transferred to this writer */ }
+            try { AppendRecord(rec); }
+            finally { mutex.ReleaseMutex(); }
         }
         return rec;
+    }
+
+    private void AppendRecord(ChangeRecord rec)
+    {
+        using var ledger = File.Open(_changesPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+        rec.PrevHash = "GENESIS";
+        if (RecentLines(ledger).FirstOrDefault() is string lastLine)
+        {
+            var previous = JsonSerializer.Deserialize<ChangeRecord>(lastLine, CompactJsonOpts);
+            if (!string.IsNullOrEmpty(previous?.Hash)) rec.PrevHash = previous.Hash;
+        }
+        var canonical = $"{rec.PrevHash}|{rec.Id}|{rec.TimestampUtc:O}|{rec.Category}|{rec.Summary}|{rec.ModelFile}";
+        rec.Hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+        if (ledger.Length > 0)
+        {
+            ledger.Seek(-1, SeekOrigin.End);
+            if (ledger.ReadByte() != '\n') ledger.WriteByte((byte)'\n');
+        }
+        ledger.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(rec, CompactJsonOpts) + Environment.NewLine));
     }
 
     public List<ChangeRecord> GetChangeRecords(int limit = 50, string? category = null)
     {
         lock (_lock)
         {
-            if (!File.Exists(_changesPath))
+            if (limit <= 0 || !File.Exists(_changesPath))
                 return [];
 
-            var list = new List<ChangeRecord>();
-            foreach (var line in File.ReadLines(_changesPath))
+            var recent = new List<ChangeRecord>();
+            foreach (var line in RecentLedgerLines())
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try
@@ -332,12 +386,12 @@ public sealed class TargetSafety
                     if (rec is null) continue;
                     if (!string.IsNullOrWhiteSpace(category) && !rec.Category.Equals(category, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    list.Add(rec);
+                    recent.Add(rec);
+                    if (recent.Count == limit) break;
                 }
                 catch { }
             }
-            list.Reverse();
-            return list.Take(limit).ToList();
+            return recent;
         }
     }
 

@@ -41,11 +41,14 @@ public sealed class CsiDocs
     };
 
     public CsiDocs(string installDir, ProductConfig? product = null)
+        : this(installDir, product ?? ProductConfig.CSiBridge,
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)) { }
+
+    internal CsiDocs(string installDir, ProductConfig product, string cacheRoot)
     {
         _installDir = installDir;
-        _product = product ?? ProductConfig.CSiBridge;
-        var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        _cacheDir = System.IO.Path.Combine(localApp, $"{_product.Key}-mcp-cs");
+        _product = product;
+        _cacheDir = System.IO.Path.Combine(cacheRoot, $"{_product.Key}-mcp-cs");
         _docsDir = System.IO.Path.Combine(_cacheDir, "docs");
         _indexPath = System.IO.Path.Combine(_cacheDir, "index.json");
     }
@@ -115,6 +118,25 @@ public sealed class CsiDocs
         return true;
     }
 
+    internal static void WaitForExtraction(Process process, TimeSpan timeout, CancellationToken token)
+    {
+        try
+        {
+            process.WaitForExitAsync(token).WaitAsync(timeout, token).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            process.WaitForExit(2000);
+            if (ex is TimeoutException)
+                throw new TimeoutException($"CHM extraction exceeded {timeout.TotalSeconds}s.", ex);
+            throw;
+        }
+        if (process.ExitCode != 0)
+            throw new IOException($"CHM extraction failed with exit code {process.ExitCode}.");
+    }
+
     private Dictionary<string, DocEntry> BuildIndex(List<string> chms, List<ChmMeta> meta)
     {
         if (Directory.Exists(_docsDir))
@@ -139,11 +161,13 @@ public sealed class CsiDocs
             psi.ArgumentList.Add("-decompile");
             psi.ArgumentList.Add(subDir);
             psi.ArgumentList.Add(copy);
-            using var proc = Process.Start(psi);
-            proc?.WaitForExit();
+            StaExecutor.Token.ThrowIfCancellationRequested();
+            using var proc = Process.Start(psi) ?? throw new IOException("Could not start hh.exe.");
+            WaitForExtraction(proc, TimeSpan.FromSeconds(120), StaExecutor.Token);
 
             foreach (var file in Directory.EnumerateFiles(subDir, "*.htm", SearchOption.AllDirectories))
             {
+                StaExecutor.Token.ThrowIfCancellationRequested();
                 var page = File.ReadAllText(file);
                 var topic = System.IO.Path.GetRelativePath(_docsDir, file);
                 var entry = page.Contains("Microsoft.Help.Id", StringComparison.Ordinal)

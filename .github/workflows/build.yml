@@ -21,14 +21,25 @@ jobs:
       - name: Build CSiBridge.Mcp (Release)
         run: dotnet build CSiBridge.Mcp/CSiBridge.Mcp.csproj -c Release
 
+      - name: Headless regression checks
+        run: |
+          dotnet run --project RegressionTests -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Regression checks failed" }
+          $exe = ".\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe"
+          $message = & $exe --profile resutls cli list 2>&1
+          if ($LASTEXITCODE -ne 1 -or "$message" -notmatch "Unknown profile") {
+            throw "Unknown profile was not rejected"
+          }
+          exit 0
+
       - name: Headless MCP Selftest (no CSI install required)
         run: |
-          $out = .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --selftest
-          $text = $out -join "`n"
-          Write-Host $text
-          if ($text -notmatch '"headless_mcp_handshake_ok":\s*true') {
-            throw "Headless MCP handshake failed!"
-          }
-          if ($text -notmatch '"mcp_tools_registered":\s*51') {
-            throw "Expected 51 MCP tools registered for CSiBridge!"
+          $counts = @{ csibridge = 51; sap2000 = 43; etabs = 44 }
+          foreach ($product in $counts.Keys) {
+            $out = .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product $product --selftest
+            if ($LASTEXITCODE -ne 0) { throw "$product selftest failed" }
+            $result = ($out -join "`n") | ConvertFrom-Json
+            if (!$result.headless_mcp_handshake_ok -or $result.mcp_tools_registered -ne $counts[$product]) {
+              throw "$product handshake or tool count failed"
+            }
           }

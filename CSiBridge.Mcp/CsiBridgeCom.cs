@@ -510,14 +510,14 @@ public sealed class CsiBridgeCom : IDisposable
             return;
 
         ClosePersistentPipe();
-        var client = new NamedPipeClientStream(".", plugin.PipeName, PipeDirection.InOut);
-        client.Connect(5000);
+        var client = new NamedPipeClientStream(".", plugin.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
         _pipeClient = client;
+        client.ConnectAsync(5000, StaExecutor.Token).GetAwaiter().GetResult();
         _pipeReader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
         _pipeWriter = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
     }
 
-    private InvokeResult InvokeViaPluginPipe(PluginInstanceInfo plugin, string path, object? args)
+    internal InvokeResult InvokeViaPluginPipe(PluginInstanceInfo plugin, string path, object? args)
     {
         var req = new JsonObject
         {
@@ -530,21 +530,21 @@ public sealed class CsiBridgeCom : IDisposable
         };
         var reqLine = req.ToJsonString();
 
-        string? line = null;
-        for (int attempt = 0; attempt < 2; attempt++)
+        string? line;
+        var token = StaExecutor.Token;
+        try
         {
-            try
-            {
-                EnsurePersistentPipe(plugin);
-                _pipeWriter!.WriteLine(reqLine);
-                line = _pipeReader!.ReadLine();
-                if (line is not null) break;
-                ClosePersistentPipe();
-            }
-            catch when (attempt == 0)
-            {
-                ClosePersistentPipe();
-            }
+            EnsurePersistentPipe(plugin);
+            _pipeWriter!.WriteLineAsync(reqLine.AsMemory(), token).GetAwaiter().GetResult();
+            line = _pipeReader!.ReadLineAsync(token).AsTask().GetAwaiter().GetResult();
+            if (line is null) ClosePersistentPipe();
+        }
+        catch
+        {
+            // A lost response doesn't mean the plugin didn't execute the request.
+            _pipeClient?.Dispose();
+            ClosePersistentPipe();
+            throw;
         }
 
         if (line is null)
@@ -588,6 +588,7 @@ public sealed class CsiBridgeCom : IDisposable
 
     public InvokeResult Invoke(string path, object? args = null)
     {
+        StaExecutor.Token.ThrowIfCancellationRequested();
         if (path.EndsWith("ApplicationExit", StringComparison.OrdinalIgnoreCase))
             throw new CsiError("ApplicationExit is refused, use disconnect instead");
 
@@ -675,6 +676,7 @@ public sealed class CsiBridgeCom : IDisposable
         object? rawRet;
         try
         {
+            StaExecutor.Token.ThrowIfCancellationRequested();
             rawRet = method.Invoke(obj, values);
         }
         catch (TargetInvocationException tie) when (tie.InnerException is not null)
@@ -705,6 +707,7 @@ public sealed class CsiBridgeCom : IDisposable
 
     public Dictionary<string, object?> Connect(string mode = "attach", int? pid = null, string? programPath = null, bool visible = true, string units = "kN_m_C")
     {
+        StaExecutor.Token.ThrowIfCancellationRequested();
         if (IsConnected)
             Disconnect(false);
 
@@ -736,6 +739,7 @@ public sealed class CsiBridgeCom : IDisposable
             }
 
             // Fallback to out-of-process COM
+            StaExecutor.Token.ThrowIfCancellationRequested();
             var h = GetHelper();
             object? obj;
             if (pid.HasValue)
@@ -783,6 +787,7 @@ public sealed class CsiBridgeCom : IDisposable
                 throw new CsiError("Failed to create CSiBridge COM object");
 
             var startMethod = OapiType!.GetMethod("ApplicationStart")!;
+            StaExecutor.Token.ThrowIfCancellationRequested();
             var startParams = startMethod.GetParameters();
             object? retObj;
             if (startParams.Length == 3)
@@ -817,6 +822,7 @@ public sealed class CsiBridgeCom : IDisposable
 
     public Dictionary<string, object?> Disconnect(bool closeApp = false)
     {
+        StaExecutor.Token.ThrowIfCancellationRequested();
         bool closed = false;
         if (_program is not null && closeApp)
         {
@@ -897,12 +903,12 @@ public sealed class CsiBridgeCom : IDisposable
     {
         try
         {
-            Sta.Run(() =>
+            Sta.RunAsync(() =>
             {
                 Disconnect(false);
                 ReleaseComObjectSafe(ref _helper);
                 return 0;
-            });
+            }).Wait(TimeSpan.FromSeconds(3));
         }
         catch { }
         Sta.Dispose();
