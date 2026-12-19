@@ -8,7 +8,17 @@ namespace CSiBridge.Mcp;
 /// </summary>
 public sealed class StaExecutor : IDisposable
 {
-    private readonly BlockingCollection<Action> _queue = new();
+    private readonly BlockingCollection<Action> _queue = new(64);
+    private long _started;
+    internal int QueueLength => _queue.Count;
+    internal long BusyMilliseconds
+    {
+        get
+        {
+            long start = Interlocked.Read(ref _started);
+            return start == 0 ? 0 : Environment.TickCount64 - start;
+        }
+    }
     private readonly Thread _thread;
 
     public StaExecutor()
@@ -26,7 +36,9 @@ public sealed class StaExecutor : IDisposable
     {
         foreach (var work in _queue.GetConsumingEnumerable())
         {
-            work();
+            Interlocked.Exchange(ref _started, Environment.TickCount64);
+            try { work(); }
+            finally { Interlocked.Exchange(ref _started, 0); }
         }
     }
 
@@ -86,7 +98,7 @@ public sealed class StaExecutor : IDisposable
         var token = Token;
         if (token.IsCancellationRequested) return Task.FromCanceled<T>(token);
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _queue.Add(() =>
+        if (!_queue.TryAdd(() =>
         {
             Current.Value = token;
             bool enabled = false;
@@ -109,7 +121,7 @@ public sealed class StaExecutor : IDisposable
                 if (enabled) CoDisableCallCancellation(0);
                 Current.Value = default;
             }
-        });
+        })) throw new CsiError("STA queue at capacity", CsiErrorCode.OPERATION_TIMEOUT);
         return tcs.Task;
     }
 

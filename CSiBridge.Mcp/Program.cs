@@ -13,9 +13,13 @@ internal static class Program
         ["minimal"] = new(StringComparer.OrdinalIgnoreCase)
         {
             "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
-            "open_model", "new_blank_model", "new_bridge_model", "save_model", "set_units", "set_model_locked",
-            "run_analysis", "list_tables", "table_fields", "get_table", "edit_table",
-            "get_results", "call_api", "search_api", "api_doc"
+            "stories", "get_model_context", "verify_analysis", "list_tables", "get_table", "get_results", "search_api", "api_doc"
+        },
+        ["advanced"] = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "health", "connect", "disconnect", "status", "preflight_check", "get_model_context",
+            "call_api", "inspect_api", "search_api", "api_doc", "get_table", "table_fields",
+            "list_tables", "edit_table", "save_checkpoint", "save_model", "batch_execute", "verify_analysis"
         },
         ["modeling"] = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -23,20 +27,20 @@ internal static class Program
             "open_model", "new_blank_model", "new_bridge_model", "save_model", "set_units", "set_model_locked",
             "bridge_summary", "update_bridge_object", "generate_default_bridge_loads",
             "save_checkpoint", "manage_checkpoints", "survey_change_impact", "audit_model",
-            "list_tables", "table_fields", "get_table", "edit_table", "call_api", "search_api", "api_doc"
+            "list_tables", "table_fields", "get_table", "edit_table", "get_model_context", "search_api", "api_doc"
         },
         ["analysis"] = new(StringComparer.OrdinalIgnoreCase)
         {
             "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
-            "list_load_patterns", "list_load_cases", "run_analysis", "run_design", "bridge_design_codes",
-            "get_results", "modal_summary", "get_bridge_super_cut_results", "get_bridge_substructure_results",
+            "get_model_context", "verify_analysis", "list_load_patterns", "list_load_cases", "run_analysis", "run_design", "bridge_design_codes",
+            "get_results", "summarize_results", "stories", "modal_summary", "get_bridge_super_cut_results", "get_bridge_substructure_results",
             "list_tables", "get_table", "audit_model", "report_task_result"
         },
         ["results"] = new(StringComparer.OrdinalIgnoreCase)
         {
             "health", "connect", "disconnect", "status", "get_bridge_context", "bridge_summary", "audit_model",
-            "list_load_patterns", "list_load_cases", "list_tables", "table_fields", "get_table",
-            "get_results", "modal_summary", "get_bridge_super_cut_results", "get_bridge_substructure_results",
+            "get_model_context", "verify_analysis", "list_load_patterns", "list_load_cases", "list_tables", "table_fields", "get_table",
+            "get_results", "summarize_results", "stories", "modal_summary", "get_bridge_super_cut_results", "get_bridge_substructure_results",
             "report_task_result", "get_report_history", "list_manuals"
         }
     };
@@ -89,6 +93,7 @@ internal static class Program
         bool selftest = false;
         bool benchmark = false;
         bool readOnly = false;
+        int maxRisk = 5;
         bool noToast = false;
         string productName = "csibridge";
         string profile = "full";
@@ -110,6 +115,8 @@ internal static class Program
                     break;
                 case "--no-toast":
                     noToast = true;
+                    break;
+                case "--max-risk" when i + 1 < args.Length && int.TryParse(args[++i], out maxRisk) && maxRisk is >= 0 and <= 5:
                     break;
                 case "--read-only":
                     readOnly = true;
@@ -157,6 +164,8 @@ internal static class Program
         if (!Profiles.TryGetValue(profile, out var profSet) && profile != "full")
             throw new ArgumentException($"Unknown profile '{profile}'. Supported: {string.Join(", ", Profiles.Keys)}, full");
 
+        if (toolTimeoutSec < 0) throw new ArgumentException("Invalid deadline");
+        readOnly |= profile is "minimal" or "results" || maxRisk <= 1;
         var productCfg = ProductConfig.Resolve(productName);
         Console.Error.WriteLine($"\n{productCfg.DisplayName} MCP / CLI Gateway (C# / .NET 10)");
         Console.Error.WriteLine($"Product : {productCfg.DisplayName} | Mode : {(readOnly ? "READ-ONLY" : "FULL")} | Profile : {profile} | Timeout : {toolTimeoutSec}s\n");
@@ -169,6 +178,7 @@ internal static class Program
         var server = new McpServer($"csix-{productCfg.Key}", Program.AppVersion, new McpServerOptions
         {
             ReadOnlyMode = readOnly,
+            MaxRisk = readOnly ? Math.Min(maxRisk, 1) : maxRisk,
             EnabledToolsets = toolsets,
             AllowedToolNames = profSet,
             MaxResponseChars = maxResponseChars,
@@ -179,10 +189,13 @@ internal static class Program
         RvtStyleTools.RegisterAll(server, com, docs, safety, baker);
 
         if (benchmark)
+        {
+            if (maxRisk == 0) throw new ArgumentException("Benchmark requires model inspection access");
             return RunBenchmark(com);
+        }
 
         if (cliTool is not null)
-            return await RunCliAsync(server, com, toast, cliTool, cliArgsJson);
+            return await RunCliAsync(server, com, cliTool, cliArgsJson);
 
         if (selftest)
         {
@@ -236,7 +249,7 @@ internal static class Program
         return 0;
     }
 
-    private static async Task<int> RunCliAsync(McpServer server, CsiBridgeCom com, ActivityToast toast, string toolName, string? argsJson)
+    private static async Task<int> RunCliAsync(McpServer server, CsiBridgeCom com, string toolName, string? argsJson)
     {
         if (toolName.Equals("list", StringComparison.OrdinalIgnoreCase))
         {
@@ -247,35 +260,18 @@ internal static class Program
 
         var parsed = string.IsNullOrWhiteSpace(argsJson)
             ? new JsonObject()
-            : (JsonNode.Parse(argsJson) as JsonObject ?? throw new ArgumentException("CLI arguments must be a JSON object"));
+            : (JsonNode.Parse(argsJson, documentOptions: new() { AllowDuplicateProperties = false }) as JsonObject ?? throw new ArgumentException("CLI arguments must be a JSON object"));
 
-        async Task<object?> RunToolAsync()
+        if (!server.TryGetTool(toolName, out _)) throw new ArgumentException("Unknown or disabled tool");
+        var reply = await server.HandleToolsCallAsync(new JsonObject { ["name"] = toolName, ["arguments"] = parsed }, async () =>
         {
-            if (toolName is not ("connect" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records"))
-            {
-                try { await com.Sta.RunAsync(() => com.Connect("attach")); }
-                catch when (!StaExecutor.Token.IsCancellationRequested) { }
-            }
-            return await server.InvokeToolInternalAsync(toolName, parsed);
-        }
-
-        var sw = Stopwatch.StartNew();
-        toast.NotifyStart($"cli {toolName}");
-        try
-        {
-            var result = await StaExecutor.WithDeadlineAsync(RunToolAsync,
-                TimeSpan.FromSeconds(server.Options.ToolTimeoutSeconds));
-            sw.Stop();
-            toast.NotifyComplete($"cli {toolName}", ok: true, sw.ElapsedMilliseconds);
-            Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            sw.Stop();
-            toast.NotifyComplete($"cli {toolName}", ok: false, sw.ElapsedMilliseconds, ex.Message);
-            throw;
-        }
+            if (toolName is not ("connect" or "switch_target" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "inspect_api" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records" or "verify_ledger_integrity" or "save_baked_tool" or "delete_baked_tool")
+                && (bool?)parsed["plan_only"] != true)
+                await com.Sta.RunAsync(() => com.Connect("attach"));
+        });
+        var body = JsonSerializer.SerializeToNode(reply)!;
+        Console.WriteLine((string?)body["content"]![0]!["text"]);
+        return (bool)body["isError"]! ? 1 : 0;
     }
 
     private static async Task RunSelftestAsync(CsiBridgeCom com, CsiDocs docs, McpServer server)
@@ -352,7 +348,8 @@ internal static class Program
             Options:
               --product <name>             csibridge (default), sap2000, or etabs
               --read-only                  Expose only read-only query, audit, results & docs tools
-              --profile <name>             minimal, modeling, analysis, results, or full (default)
+              --profile <name>             minimal, modeling, analysis, results, advanced or full (default)
+              --max-risk <0..5>            Host permission ceiling (default 5)
               --no-toast                   Disable the live bottom-right Activity Toast HUD window
               --toolsets <csv>             Comma-separated toolsets: core,bridge,tables,results,docs,meta,audit,checkpoints,reports,toolbaker
               --max-response-chars <int>   Spill oversized JSON responses to temp file (default 120000)

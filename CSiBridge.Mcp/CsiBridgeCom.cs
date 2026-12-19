@@ -20,6 +20,8 @@ public sealed class PluginInstanceInfo
     public int Pid { get; set; }
     public string PipeName { get; set; } = "";
     public string Token { get; set; } = "";
+    public DateTimeOffset? ExpiresUtc { get; set; }
+    public string? ProtocolVersion { get; set; }
     public string StartedAtUtc { get; set; } = "";
 }
 
@@ -72,6 +74,14 @@ public sealed class CsiBridgeCom : IDisposable
     public Type? HelperClassType { get; }
     public Type? HelperIfaceType { get; }
 
+    internal CsiBridgeCom(ProductConfig product, object offlineModel)
+    {
+        ProductCfg = product;
+        _model = offlineModel;
+        SapModelType = offlineModel.GetType();
+        ApiAssembly = SapModelType.Assembly;
+    }
+
     private object? _helper;
     private object? _program;
     private object? _model;
@@ -79,7 +89,7 @@ public sealed class CsiBridgeCom : IDisposable
     private int? _pid;
     private PluginInstanceInfo? _activePlugin;
     private NamedPipeClientStream? _pipeClient;
-    private StreamReader? _pipeReader;
+    private PipeFrames? _pipeReader;
     private StreamWriter? _pipeWriter;
     private long _modelRevision = 1;
     private Dictionary<string, string>? _classPaths;
@@ -161,7 +171,7 @@ public sealed class CsiBridgeCom : IDisposable
             {
                 var info = JsonSerializer.Deserialize<PluginInstanceInfo>(File.ReadAllText(f), PipeJsonOpts);
                 // Only pre-existing CSiBridge plugins omit the product field.
-                if (info is null || info.Pid <= 0 || string.IsNullOrWhiteSpace(info.Token) ||
+                if (info is null || info.ExpiresUtc <= DateTimeOffset.UtcNow || info.ProtocolVersion is not (null or "1.0") || info.Pid <= 0 || string.IsNullOrWhiteSpace(info.Token) ||
                     (info.Product != product.Key && !(product.IsBridge && info.Product is null)) ||
                     info.PipeName != PluginEndpoint.PipeName(product.Key, info.Pid) ||
                     Path.GetFileName(f) != PluginEndpoint.FileName(product.Key, info.Pid)) continue;
@@ -195,7 +205,7 @@ public sealed class CsiBridgeCom : IDisposable
 
     public double? GetOapiVersion()
     {
-        if (!IsAvailable) return null;
+        if (!IsAvailable || HelperIfaceType is null) return null;
         var h = GetHelper();
         var m = HelperIfaceType!.GetMethod("GetOAPIVersionNumber")!;
         return Convert.ToDouble(m.Invoke(h, null));
@@ -210,7 +220,16 @@ public sealed class CsiBridgeCom : IDisposable
 
     public bool IsConnected => _activePlugin is not null || _model is not null;
     public string TransportMode => _activePlugin is not null ? "in-process-pipe" : (_model is not null ? "out-of-proc-com" : "disconnected");
+    internal long? AnalyzedRevision { get; set; }
+    private long _successTicks;
+    internal DateTimeOffset? LastSuccess => Interlocked.Read(ref _successTicks) is long ticks && ticks > 0
+        ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
     public long ModelRevision => Interlocked.Read(ref _modelRevision);
+
+    internal void MarkUncertain()
+    {
+        Interlocked.Increment(ref _modelRevision);
+    }
 
     public long BumpModelRevision()
     {
@@ -225,6 +244,9 @@ public sealed class CsiBridgeCom : IDisposable
         {
             ["model_file"] = st.GetValueOrDefault("model_file"),
             ["model_revision"] = ModelRevision,
+            ["product"] = ProductCfg.Key,
+            ["analysis_revision"] = AnalyzedRevision,
+            ["changed_since_analysis"] = AnalyzedRevision.HasValue ? ModelRevision != AnalyzedRevision : null,
             ["program_version"] = st.GetValueOrDefault("program_version"),
             ["present_units"] = st.GetValueOrDefault("present_units"),
             ["model_locked"] = st.GetValueOrDefault("model_locked"),
@@ -289,7 +311,7 @@ public sealed class CsiBridgeCom : IDisposable
         if (parts.Count > 0 && parts[0].Equals("SapModel", StringComparison.OrdinalIgnoreCase))
             parts.RemoveAt(0);
         if (parts.Count == 0)
-            throw new CsiError("Empty API path");
+            throw new CsiError("Empty API path", CsiErrorCode.INVALID_ARGUMENT);
 
         var iface = SapModelType!;
         var canon = new List<string>();
@@ -302,7 +324,7 @@ public sealed class CsiBridgeCom : IDisposable
                 var prop = AllProperties(iface)
                     .FirstOrDefault(p => p.Name.Equals(part, StringComparison.OrdinalIgnoreCase));
                 if (prop is null)
-                    throw new CsiError($"{iface.Name} has no sub-object property {part}");
+                    throw new CsiError($"{iface.Name} has no sub-object property {part}", CsiErrorCode.API_UNSUPPORTED);
                 if (!prop.PropertyType.IsInterface)
                     throw new CsiError($"{part} is not an interface object, cannot go deeper");
                 canon.Add(prop.Name);
@@ -313,7 +335,7 @@ public sealed class CsiBridgeCom : IDisposable
                 var method = AllMethods(iface)
                     .FirstOrDefault(m => m.Name.Equals(part, StringComparison.OrdinalIgnoreCase));
                 if (method is null)
-                    throw new CsiError($"{iface.Name} has no method {part}");
+                    throw new CsiError($"{iface.Name} has no method {part}", CsiErrorCode.API_UNSUPPORTED);
                 canon.Add(method.Name);
                 return new MethodLookup(canon.ToArray(), method, iface.Name);
             }
@@ -502,12 +524,14 @@ public sealed class CsiBridgeCom : IDisposable
     private void ClosePersistentPipe()
     {
         try { _pipeWriter?.Dispose(); } catch { }
-        try { _pipeReader?.Dispose(); } catch { }
         try { _pipeClient?.Dispose(); } catch { }
         _pipeWriter = null;
         _pipeReader = null;
         _pipeClient = null;
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle handle, out uint pid);
 
     private void EnsurePersistentPipe(PluginInstanceInfo plugin)
     {
@@ -515,10 +539,12 @@ public sealed class CsiBridgeCom : IDisposable
             return;
 
         ClosePersistentPipe();
-        var client = new NamedPipeClientStream(".", plugin.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        var client = new NamedPipeClientStream(".", plugin.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         _pipeClient = client;
         client.ConnectAsync(5000, StaExecutor.Token).GetAwaiter().GetResult();
-        _pipeReader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
+        if (plugin.Pid > 0 && (!GetNamedPipeServerProcessId(client.SafePipeHandle, out var actual) || actual != plugin.Pid))
+            throw new CsiError("Unexpected pipe server PID", CsiErrorCode.CONNECTION_LOST);
+        _pipeReader = new PipeFrames(client);
         _pipeWriter = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
     }
 
@@ -528,13 +554,15 @@ public sealed class CsiBridgeCom : IDisposable
         {
             ["protocolVersion"] = "1.0",
             ["product"] = ProductCfg.Key,
-            ["requestId"] = Guid.NewGuid().ToString("N")[..12],
+            ["requestId"] = Guid.NewGuid().ToString("N"),
             ["token"] = plugin.Token,
             ["op"] = "invoke",
             ["path"] = path,
             ["args"] = args is JsonNode jn ? jn.DeepClone() : JsonSerializer.SerializeToNode(args)
         };
         var reqLine = req.ToJsonString();
+        if (Encoding.UTF8.GetByteCount(reqLine) + 1 > PipeFrames.RequestLimit)
+            throw new ArgumentException("Plugin request exceeds 2 MiB");
 
         string? line;
         var token = StaExecutor.Token;
@@ -542,7 +570,7 @@ public sealed class CsiBridgeCom : IDisposable
         {
             EnsurePersistentPipe(plugin);
             _pipeWriter!.WriteLineAsync(reqLine.AsMemory(), token).GetAwaiter().GetResult();
-            line = _pipeReader!.ReadLineAsync(token).AsTask().GetAwaiter().GetResult();
+            line = _pipeReader!.ReadAsync(PipeFrames.ResponseLimit, token).GetAwaiter().GetResult();
             if (line is null) ClosePersistentPipe();
         }
         catch
@@ -578,6 +606,7 @@ public sealed class CsiBridgeCom : IDisposable
                 outputs[kv.Key] = ConvertJsonResultValue(kv.Value);
         }
 
+        Interlocked.Exchange(ref _successTicks, DateTime.UtcNow.Ticks);
         return new InvokeResult(fn, ret, outputs);
     }
 
@@ -600,34 +629,17 @@ public sealed class CsiBridgeCom : IDisposable
         return node.ToString();
     }
 
-    public InvokeResult Invoke(string path, object? args = null)
+    internal static object?[] Bind(string path, MethodInfo method, object? args)
     {
-        StaExecutor.Token.ThrowIfCancellationRequested();
-        if (path.EndsWith("ApplicationExit", StringComparison.OrdinalIgnoreCase))
-            throw new CsiError("ApplicationExit is refused, use disconnect instead");
-
-        if (_activePlugin is not null)
-            return InvokeViaPluginPipe(_activePlugin, path, args);
-
-        var lookup = FindMethod(path);
-        var parts = lookup.CanonicalParts;
-
-        object obj = RequireModel();
-        var iface = SapModelType!;
-        for (int i = 0; i < parts.Length - 1; i++)
-        {
-            var prop = AllProperties(iface).First(p => p.Name == parts[i]);
-            obj = prop.GetValue(obj)
-                ?? throw new CsiError($"Property {parts[i]} returned null");
-            iface = prop.PropertyType;
-        }
-
-        var method = lookup.Method;
         var parameters = method.GetParameters();
         var values = new object?[parameters.Length];
 
+        if (args is JsonObject supplied && supplied.Any(kv => kv.Value == null && !parameters.Any(p => p.ParameterType.IsByRef && string.Equals(p.Name, kv.Key, StringComparison.OrdinalIgnoreCase))))
+            throw new ArgumentException("Null input parameter");
         if (args is JsonArray jArr)
         {
+            if (jArr.Count > parameters.Length)
+                throw new CsiError("Too many positional arguments", CsiErrorCode.INVALID_ARGUMENT);
             for (int i = 0; i < parameters.Length; i++)
             {
                 if (i < jArr.Count && jArr[i] is not null)
@@ -660,7 +672,8 @@ public sealed class CsiBridgeCom : IDisposable
             if (args is JsonObject jObj)
             {
                 foreach (var kv in jObj)
-                    given[kv.Key] = kv.Value;
+                    if (!given.TryAdd(kv.Key, kv.Value))
+                        throw new CsiError("Duplicate parameter", CsiErrorCode.INVALID_ARGUMENT);
             }
             else if (args is IDictionary<string, object?> dict)
             {
@@ -687,6 +700,35 @@ public sealed class CsiBridgeCom : IDisposable
             }
         }
 
+        return values;
+    }
+
+    public InvokeResult Invoke(string path, object? args = null)
+    {
+        StaExecutor.Token.ThrowIfCancellationRequested();
+        if (path.EndsWith("ApplicationExit", StringComparison.OrdinalIgnoreCase))
+            throw new CsiError("ApplicationExit is refused, use disconnect instead");
+
+        if (_activePlugin is not null)
+            return InvokeViaPluginPipe(_activePlugin, path, args);
+
+        var lookup = FindMethod(path);
+        var parts = lookup.CanonicalParts;
+
+        object obj = RequireModel();
+        var iface = SapModelType!;
+        for (int i = 0; i < parts.Length - 1; i++)
+        {
+            var prop = AllProperties(iface).First(p => p.Name == parts[i]);
+            obj = prop.GetValue(obj)
+                ?? throw new CsiError($"Property {parts[i]} returned null");
+            iface = prop.PropertyType;
+        }
+
+        var method = lookup.Method;
+        var parameters = method.GetParameters();
+        var values = Bind(path, method, args);
+
         object? rawRet;
         try
         {
@@ -705,6 +747,7 @@ public sealed class CsiBridgeCom : IDisposable
                 outputs[parameters[i].Name!] = Plain(values[i]);
         }
 
+        Interlocked.Exchange(ref _successTicks, DateTime.UtcNow.Ticks);
         return new InvokeResult(
             string.Join('.', parts),
             method.ReturnType == typeof(void) ? null : Plain(rawRet),
@@ -868,6 +911,7 @@ public sealed class CsiBridgeCom : IDisposable
         ReleaseComObjectSafe(ref _model);
         ReleaseComObjectSafe(ref _program);
         _activePlugin = null;
+        AnalyzedRevision = null;
         _startedHere = false;
         _pid = null;
         InvalidateMetadataCache();
@@ -903,9 +947,10 @@ public sealed class CsiBridgeCom : IDisposable
             ["available"] = IsAvailable,
             ["init_error"] = InitError,
             ["connected"] = IsConnected,
+            ["model_revision"] = ModelRevision,
             ["transport"] = TransportMode,
             ["oapi_version"] = GetOapiVersion(),
-            ["plugin_instances_detected"] = DiscoverPluginInstances().Count
+            ["plugin_instances_detected"] = HelperIfaceType == null ? 0 : DiscoverPluginInstances().Count
         };
 
         if (!IsConnected)
@@ -964,6 +1009,8 @@ public sealed class CsiBridgeCom : IDisposable
 
     public static List<Dictionary<string, object?>> RowsFromFlat(List<string> fields, List<object?> data, int count)
     {
+        if (count < 0 || (count > 0 && fields.Count == 0) || (long)count * fields.Count != data.Count)
+            throw new CsiError("Table dimensions disagree with record count", CsiErrorCode.VERIFICATION_FAILED);
         var rows = new List<Dictionary<string, object?>>(count);
         int width = fields.Count;
         for (int i = 0; i < count; i++)
@@ -985,10 +1032,14 @@ public sealed class CsiBridgeCom : IDisposable
         var cols = new Dictionary<string, List<object?>>(StringComparer.Ordinal);
         foreach (var (k, v) in outputs)
         {
-            if (v is List<object?> list && list.Count == n)
-                cols[k] = list;
+            if (v is not List<object?> list) continue;
+            if (list.Count != n || list.Any(x => x is double d && !double.IsFinite(d)))
+                throw new CsiError($"Invalid dimensions or non-finite results in {k}", CsiErrorCode.VERIFICATION_FAILED);
+            cols[k] = list;
         }
 
+        if (n < 0 || n > 0 && cols.Count == 0)
+            throw new CsiError("Missing result columns", CsiErrorCode.VERIFICATION_FAILED);
         var rows = new List<Dictionary<string, object?>>(n);
         for (int i = 0; i < n; i++)
         {

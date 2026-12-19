@@ -55,7 +55,9 @@ internal sealed class PluginHostForm : Form
     private readonly cSapModel _sapModel;
     private readonly cPluginCallback _callback;
     private readonly string _pipeName;
-    private readonly string _token;
+    private string _token;
+    private PipeSession _session;
+    private DateTimeOffset _expires;
     private readonly string _discoveryPath;
     private readonly CancellationTokenSource _cts = new();
     private readonly ListBox _logList;
@@ -70,6 +72,8 @@ internal sealed class PluginHostForm : Form
         _pipeName = PluginEndpoint.PipeName(HostProduct.Key, pid);
         _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
 
+        _session = new PipeSession(HostProduct.Key, _token);
+        _expires = DateTimeOffset.UtcNow.AddHours(8);
         var instancesDir = PluginEndpoint.DirectoryFor(HostProduct.Key);
         Directory.CreateDirectory(instancesDir);
         _discoveryPath = Path.Combine(instancesDir, PluginEndpoint.FileName(HostProduct.Key, pid));
@@ -112,6 +116,8 @@ internal sealed class PluginHostForm : Form
             product = HostProduct.Key,
             pipeName = _pipeName,
             token = _token,
+            expiresUtc = _expires,
+            protocolVersion = "1.0",
             startedAtUtc = DateTimeOffset.UtcNow.ToString("O")
         };
         File.WriteAllText(_discoveryPath, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
@@ -134,19 +140,16 @@ internal sealed class PluginHostForm : Form
         _logList.TopIndex = _logList.Items.Count - 1;
     }
 
-    private const int MaxRequestBytes = 2 * 1024 * 1024;
+
 
     private async Task ServePipeLoopAsync(CancellationToken ct)
     {
         var pipeSecurity = new PipeSecurity();
         var currentUser = WindowsIdentity.GetCurrent().User;
-        if (currentUser is not null)
-        {
-            pipeSecurity.AddAccessRule(new PipeAccessRule(
-                currentUser,
-                PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
-                AccessControlType.Allow));
-        }
+        if (currentUser is null) throw new InvalidOperationException("Missing user SID");
+        pipeSecurity.SetAccessRuleProtection(true, false);
+        pipeSecurity.AddAccessRule(new PipeAccessRule(currentUser,
+            PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
 
         while (!ct.IsCancellationRequested)
         {
@@ -155,41 +158,47 @@ internal sealed class PluginHostForm : Form
                 using var server = NamedPipeServerStreamAcl.Create(
                     _pipeName,
                     PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances,
+                    1,
                     PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous,
                     inBufferSize: 65536,
                     outBufferSize: 65536,
                     pipeSecurity);
 
-                await server.WaitForConnectionAsync(ct);
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                wait.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, (_expires - DateTimeOffset.UtcNow).TotalMilliseconds)));
+                await server.WaitForConnectionAsync(wait.Token);
 
-                using var reader = new StreamReader(server, new UTF8Encoding(false), leaveOpen: true);
+                var reader = new PipeFrames(server);
                 using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
 
                 // Keep persistent pipe connection alive across multiple requests
                 while (!ct.IsCancellationRequested && server.IsConnected)
                 {
-                    var line = await reader.ReadLineAsync(ct);
-                    if (line is null) break;
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    if (Encoding.UTF8.GetByteCount(line) > MaxRequestBytes)
-                    {
-                        await writer.WriteLineAsync("""{"ok":false,"error":"Request exceeds 2 MB limit"}""");
-                        continue;
-                    }
-
+                    using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    read.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, (_expires - DateTimeOffset.UtcNow).TotalMilliseconds)));
+                    var line = await reader.ReadAsync(PipeFrames.RequestLimit, read.Token);
+                    if (line is null || DateTimeOffset.UtcNow >= _expires) break;
                     var resp = HandleRequest(line);
-                    await writer.WriteLineAsync(resp.ToJsonString());
+                    var response = resp.ToJsonString();
+                    if (Encoding.UTF8.GetByteCount(response) + 1 > PipeFrames.ResponseLimit)
+                        response = """{"ok":false,"error":"Response exceeds 64 MiB. Inspect state before retrying."}""";
+                    await writer.WriteLineAsync(response.AsMemory(), ct);
                 }
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 Log($"Pipe error: {ex.Message}");
+                await Task.Delay(100);
+            }
+            if (!ct.IsCancellationRequested && DateTimeOffset.UtcNow >= _expires)
+            {
+                _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+                _expires = DateTimeOffset.UtcNow.AddHours(8);
+                _session = new PipeSession(HostProduct.Key, _token);
+                WriteDiscoveryFile(Environment.ProcessId);
             }
         }
     }
@@ -201,17 +210,8 @@ internal sealed class PluginHostForm : Form
             var req = JsonNode.Parse(line) as JsonObject
                 ?? throw new InvalidOperationException("Invalid JSON request");
 
-            var tok = req["token"]?.GetValue<string>();
-            if (!CryptographicOperations.FixedTimeEquals(
-                    Encoding.UTF8.GetBytes(tok ?? ""),
-                    Encoding.UTF8.GetBytes(_token)))
-            {
-                return new JsonObject { ["ok"] = false, ["error"] = "Unauthorized: invalid session token" };
-            }
-
-            var proto = req["protocolVersion"]?.GetValue<string>();
-            if (!string.IsNullOrEmpty(proto) && proto != "1.0")
-                return new JsonObject { ["ok"] = false, ["error"] = $"Unsupported protocolVersion '{proto}'" };
+            if (!_session.Accept(req))
+                return new JsonObject { ["ok"] = false, ["error"] = "Invalid session, protocol, product or repeated request" };
 
             var path = req["path"]?.GetValue<string>()
                 ?? throw new InvalidOperationException("Missing API path");

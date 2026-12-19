@@ -33,8 +33,20 @@ internal static class LiveModel
         int id = 0;
         async Task<JsonNode> Call(string name, object? input = null)
         {
+            var arguments = JsonSerializer.SerializeToNode(input ?? new {})!.AsObject();
+            if (name == "run_analysis") arguments["confirm_execution"] = true;
+            if (name is "new_blank_model" or "new_bridge_model" or "open_model" ||
+                name == "disconnect" && (bool?)arguments["close_app"] == true)
+            {
+                var active = (string?)(await Call("status"))["model_file"];
+                if (!string.IsNullOrWhiteSpace(active) && !string.Equals(active, path, StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("Unexpected live fixture target");
+                arguments["confirm_model"] = string.IsNullOrWhiteSpace(active) ? "UNSAVED" : active;
+                arguments["confirm_destructive"] = true;
+            }
+            if (name == "set_model_locked") arguments["confirm_destructive"] = true;
             var line = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = ++id, method = "tools/call",
-                @params = new { name, arguments = input ?? new {} } });
+                @params = new { name, arguments } });
             await server.StandardInput.WriteLineAsync(line);
             var reply = await server.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(140))
                 ?? throw new Exception("Gateway exited");
@@ -78,8 +90,8 @@ internal static class LiveModel
             if ((string?)status["present_units"] != "kN_m_C") throw new Exception("Wrong startup units");
             if (product.IsEtabs && suite == "--advanced")
             {
-                await Api("InitializeNewModel", 6);
-                await Api("File.NewGridOnly", 1, 3d, 3d, 2, 2, 5d, 5d);
+                await Call("new_blank_model", new { grid = new { NumberStorys = 1, TypicalStoryHeight = 3d,
+                    BottomStoryHeight = 3d, NumberLinesX = 2, NumberLinesY = 2, SpacingX = 5d, SpacingY = 5d } });
                 await Api("PropMaterial.SetMassSource", 1, 0);
             }
             else await Call("new_blank_model");
@@ -99,6 +111,7 @@ internal static class LiveModel
                 var codes = await Call("bridge_design_codes");
                 if (suite == "--design")
                 {
+                    await Call("save_model", new { path });
                     // Limit the short test to service stresses in the newly created fixture.
                     foreach (var request in codes["design_requests"]!.AsArray())
                     {

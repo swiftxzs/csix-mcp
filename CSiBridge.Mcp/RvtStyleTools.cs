@@ -12,6 +12,8 @@ public static class RvtStyleTools
 {
     public static void RegisterAll(McpServer server, CsiBridgeCom com, CsiDocs docs, TargetSafety safety, ToolBaker baker)
     {
+        server.Service = new Engineering(server, com, safety);
+        Verification.Register(server, com);
         var updater = new UpdateChecker(Program.AppVersion);
 
         // --- Meta & Multi-Instance Target Pinning ---
@@ -25,10 +27,16 @@ public static class RvtStyleTools
                           "running CSI instances, active connection & target pin, and optional GitHub release update check (check_updates=true).",
             InputSchema = SchemaBuilder.Object(new()
             {
+                ["detail"] = Str("Summary bypasses the STA for watchdog checks", ["summary", "full"], "full"),
                 ["check_updates"] = Bool("Check GitHub Releases for a newer version of csibridge-mcp (read-only, cached 12h)", false)
             }),
             Handler = async args =>
             {
+                var diagnostics = new { utc = DateTimeOffset.UtcNow, operation = server.State,
+                    queue_length = com.Sta.QueueLength, busy_ms = com.Sta.BusyMilliseconds,
+                    last_api_success = com.LastSuccess, working_set_bytes = Environment.WorkingSet,
+                    max_risk = server.Options.MaxRisk, product = com.ProductCfg.Key, transport = com.TransportMode };
+                if ((string?)args["detail"] == "summary") return diagnostics;
                 var checkUpdates = GetBool(args, "check_updates", false);
                 var updateInfo = checkUpdates ? await updater.CheckAsync() : updater.NotChecked();
                 return await com.Sta.RunAsync<object?>(() =>
@@ -38,6 +46,7 @@ public static class RvtStyleTools
                     return new Dictionary<string, object?>
                     {
                         ["ok"] = true,
+                        ["gateway"] = diagnostics,
                         ["server"] = $"csix-{com.ProductCfg.Key} v{Program.AppVersion} (C# / .NET 10)",
                         ["product"] = com.Product,
                         ["read_only_mode"] = server.Options.ReadOnlyMode,
@@ -133,8 +142,9 @@ public static class RvtStyleTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var action = RequireStr(args, "action");
-                string? modelFile = null;
-                try { modelFile = com.Status().GetValueOrDefault("model_file")?.ToString(); } catch { }
+                var modelFile = com.Status().GetValueOrDefault("model_file")?.ToString();
+                if (action != "list" && string.IsNullOrWhiteSpace(modelFile))
+                    throw new CsiError("Select a saved model first", CsiErrorCode.MODEL_CHANGED);
 
                 if (action == "list")
                     return new Dictionary<string, object?> { ["checkpoints"] = safety.ListCheckpoints(modelFile) };
@@ -194,15 +204,26 @@ public static class RvtStyleTools
                 bool locked = st["model_locked"] is true;
                 var modelFile = st.GetValueOrDefault("model_file")?.ToString();
                 var units = st.GetValueOrDefault("present_units")?.ToString();
-                var pending = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges");
-                var patterns = SafeNameList(com, "LoadPatterns.GetNameList");
-                var statusOut = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var pending = com.ProductCfg.IsBridge ? Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges") : [];
+                var designCodes = new Dictionary<string, string?>();
+                var codePaths = com.ProductCfg.IsBridge
+                    ? new[] { "BridgeDesign.GetCodeSuper", "BridgeDesign.GetCodeSubStructure", "BridgeDesign.GetCodeRating", "BridgeDesign.GetCodeSeismic" }
+                    : com.ProductCfg.DesignKinds.Values.Select(x => x.Obj + ".GetCode");
+                foreach (var path in codePaths)
+                {
+                    try { designCodes[path] = com.Checked(path).Outputs.Values.OfType<string>().FirstOrDefault(); }
+                    catch when (!StaExecutor.Token.IsCancellationRequested) { designCodes[path] = null; }
+                }
+                var patterns = Engineering.Names(com, "LoadPatterns.GetNameList");
+                var combos = Engineering.Names(com, "RespCombo.GetNameList");
+                var statusOut = com.Checked("Analyze.GetCaseStatus").Outputs;
                 var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
+                Verification.Cases(statusOut);
                 bool anyFinished = cCodes.Any(c => c == 4);
                 bool anyFailed = cCodes.Any(c => c is 2 or 3);
 
                 if (intent == "edit" && locked) warnings.Add("Model is locked; call set_model_locked(locked=false) before editing.");
-                if (intent == "analysis" && string.IsNullOrWhiteSpace(modelFile)) warnings.Add("Model must be saved to a .bdb file before running analysis.");
+                if (intent == "analysis" && !File.Exists(modelFile)) warnings.Add("Model must be saved to a model file before running analysis.");
                 if (intent == "analysis" && pending.Count > 0) warnings.Add($"Bridge object(s) have pending updates: [{string.Join(", ", pending)}]. Run update_bridge_object first.");
                 if (intent == "results" && !anyFinished) warnings.Add("No load cases have finished analysis yet.");
                 if (anyFailed) warnings.Add("One or more load cases failed or did not finish.");
@@ -210,11 +231,12 @@ public static class RvtStyleTools
                 bool canProceed = intent switch
                 {
                     "edit" => !locked,
-                    "analysis" => !string.IsNullOrWhiteSpace(modelFile) && pending.Count == 0,
+                    "analysis" => File.Exists(modelFile) && pending.Count == 0 && cCodes.Count > 0,
                     "results" => anyFinished,
                     _ => true
                 };
 
+                canProceed &= !string.IsNullOrEmpty(units) && (intent != "results" || !anyFailed);
                 return new Dictionary<string, object?>
                 {
                     ["intent"] = intent,
@@ -229,8 +251,14 @@ public static class RvtStyleTools
                         ["model_locked"] = locked,
                         ["pending_updates"] = pending.Count > 0,
                         ["pending_bridge_objects"] = pending,
-                        ["load_definitions_valid"] = patterns.Count > 0,
-                        ["analysis_current"] = anyFinished && !anyFailed
+                        ["load_patterns"] = patterns,
+                        ["load_combos"] = combos,
+                        ["case_count"] = cCodes.Count,
+                        ["design_codes"] = designCodes,
+                        ["solver_warnings_checked"] = false,
+                        ["bridge_objects"] = com.ProductCfg.IsBridge ? Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetNameList") : null,
+                        ["load_definitions_valid"] = null,
+                        ["analysis_current"] = com.AnalyzedRevision == com.ModelRevision && anyFinished && !anyFailed
                     },
                     ["warnings"] = warnings
                 };
@@ -252,10 +280,11 @@ public static class RvtStyleTools
                 if (st["connected"] is not true)
                     throw new CsiError("Not connected to CSiBridge : call connect first", CsiErrorCode.CONNECTION_LOST);
 
-                var statusOut = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var statusOut = com.Checked("Analyze.GetCaseStatus").Outputs;
+                Verification.Cases(statusOut);
                 var cNames = (CsiBridgeCom.Pick(statusOut, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
                 var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
-                var pending = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges");
+                var pending = com.ProductCfg.IsBridge ? Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges") : [];
 
                 string? SafeCode(string path)
                 {
@@ -310,9 +339,11 @@ public static class RvtStyleTools
                 ["layout_lines"] = SafeNameList(com, "BridgeModeler_1.LayoutLine.GetNameList"),
                 ["deck_sections"] = SafeNameList(com, "BridgeModeler_1.DeckSection.GetNameList"),
                 ["lanes"] = SafeNameList(com, "BridgeModeler_1.Lane.GetNameList"),
-                ["load_patterns"] = SafeNameList(com, "LoadPatterns.GetNameList"),
-                ["load_cases"] = SafeNameList(com, "LoadCases.GetNameList"),
-                ["load_combos"] = SafeNameList(com, "RespCombo.GetNameList"),
+                ["materials"] = Engineering.Names(com, "PropMaterial.GetNameList"),
+                ["frame_sections"] = Engineering.Names(com, "PropFrame.GetNameList"),
+                ["load_patterns"] = Engineering.Names(com, "LoadPatterns.GetNameList"),
+                ["load_cases"] = Engineering.Names(com, "LoadCases.GetNameList"),
+                ["load_combos"] = Engineering.Names(com, "RespCombo.GetNameList"),
                 ["points_count"] = SafeCount("PointObj.Count"),
                 ["frames_count"] = SafeCount("FrameObj.Count"),
                 ["areas_count"] = SafeCount("AreaObj.Count")
@@ -348,9 +379,11 @@ public static class RvtStyleTools
                     throw new CsiError("No baseline snapshot found. Call snapshot_model_state before editing.", CsiErrorCode.INVALID_ARGUMENT);
 
                 var current = CaptureModelSnapshot();
+                if (!Equals(current["model_file"], lastSnapshot["model_file"]))
+                    throw new CsiError("Snapshot belongs to a different model", CsiErrorCode.MODEL_CHANGED);
                 var changed = new Dictionary<string, object?>();
                 var unchanged = new List<string>();
-                var listKeys = new[] { "bridge_objects", "pending_bridge_updates", "layout_lines", "deck_sections", "lanes", "load_patterns", "load_cases", "load_combos" };
+                var listKeys = new[] { "materials", "frame_sections", "bridge_objects", "pending_bridge_updates", "layout_lines", "deck_sections", "lanes", "load_patterns", "load_cases", "load_combos" };
 
                 foreach (var k in listKeys)
                 {
@@ -404,14 +437,15 @@ public static class RvtStyleTools
                     throw new CsiError("Not connected to CSiBridge : call connect first");
 
                 var warnings = new List<string>();
-                var pending = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges");
+                var pending = com.ProductCfg.IsBridge ? Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges") : [];
                 var lockedBridgeObjs = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsLockedForUpdate");
                 var bridges = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetNameList");
 
                 if (pending.Count > 0)
                     warnings.Add($"{pending.Count} bridge object(s) have pending changes and need update_bridge_object: [{string.Join(", ", pending)}]");
 
-                var statusOut = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var statusOut = com.Checked("Analyze.GetCaseStatus").Outputs;
+                Verification.Cases(statusOut);
                 var cNames = (CsiBridgeCom.Pick(statusOut, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
                 var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
                 var notRun = new List<string>();
@@ -600,6 +634,7 @@ public static class RvtStyleTools
             Description = "Execute a sequence of MCP tool calls (including call_api) in one round-trip with optional automatic pre-batch checkpoint and stop-on-error.",
             InputSchema = SchemaBuilder.Object(new()
             {
+                ["plan_only"] = Bool("Validate all steps without execution"),
                 ["steps"] = ArrayOf("object", "Ordered list of {tool: string, args: object} steps"),
                 ["stop_on_error"] = Bool("Stop executing remaining steps after the first error", true),
                 ["checkpoint_before"] = Bool("Save a local .bdb checkpoint before running the batch", false),
@@ -610,9 +645,19 @@ public static class RvtStyleTools
                 if (args["steps"] is not JsonArray stepsArr || stepsArr.Count == 0)
                     throw new CsiError("steps must be a non-empty array");
 
+                bool plan = (bool?)args["plan_only"] == true;
+                var validated = ToolBaker.Plan(server, stepsArr.Select(s => new BakedStep
+                {
+                    Tool = (string?)s!["tool"] ?? throw new ArgumentException("Missing step tool"),
+                    Args = s["args"]?.AsObject() ?? new()
+                }).ToList(), plan);
+                if (plan) return new { plan = validated };
+                if (GetBool(args, "checkpoint_before", false) && !server.TryGetTool("save_checkpoint", out _))
+                    throw new CsiError("Checkpoint tool disabled", CsiErrorCode.PERMISSION_DENIED);
                 CheckpointMeta? cp = null;
                 if (GetBool(args, "checkpoint_before", false))
-                    cp = await com.Sta.RunAsync(() => safety.SaveCheckpoint(com, GetStr(args, "checkpoint_label", "before_batch")));
+                    cp = (CheckpointMeta?)await server.InvokeToolInternalAsync("save_checkpoint",
+                        new() { ["label"] = GetStr(args, "checkpoint_label", "before_batch") });
 
                 bool stopOnError = GetBool(args, "stop_on_error", true);
                 var results = new List<Dictionary<string, object?>>();
@@ -654,9 +699,9 @@ public static class RvtStyleTools
                             ["tool"] = toolName,
                             ["ok"] = false,
                             ["elapsed_ms"] = sw.ElapsedMilliseconds,
-                            ["error"] = ex.Message
+                            ["error"] = McpServer.SafeMessage(ex)
                         });
-                        if (stopOnError)
+                        if (stopOnError || validated[i].risk > Access.Read)
                             break;
                     }
                 }
@@ -664,6 +709,7 @@ public static class RvtStyleTools
                 return new Dictionary<string, object?>
                 {
                     ["checkpoint"] = cp,
+                    ["ok"] = succeeded == stepsArr.Count,
                     ["steps_total"] = stepsArr.Count,
                     ["steps_succeeded"] = succeeded,
                     ["results"] = results
@@ -687,8 +733,7 @@ public static class RvtStyleTools
             }, ["task_id", "outcome", "summary"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
-                string? modelFile = null;
-                try { modelFile = com.Status().GetValueOrDefault("model_file")?.ToString(); } catch { }
+                var modelFile = com.Status().GetValueOrDefault("model_file")?.ToString();
                 return safety.SaveReport(
                     RequireStr(args, "task_id"),
                     RequireStr(args, "outcome"),
@@ -747,7 +792,7 @@ public static class RvtStyleTools
                         }
                     }
                 }
-                var def = baker.Save(RequireStr(args, "name"), RequireStr(args, "description"), GetStrList(args, "parameters") ?? [], steps);
+                var def = baker.Save(RequireStr(args, "name"), RequireStr(args, "description"), GetStrList(args, "parameters") ?? [], steps, com.ProductCfg.Key);
                 return Task.FromResult<object?>(def);
             }
         });
@@ -775,9 +820,11 @@ public static class RvtStyleTools
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["name"] = Str("Baked tool name"),
+                ["plan_only"] = Bool("Resolve and validate without executing"),
+                ["start_step"] = Int("Resume after read-only steps only", 1),
                 ["params"] = SchemaBuilder.Object()
             }, ["name"]),
-            Handler = async args => await baker.RunAsync(server, RequireStr(args, "name"), args["params"] as JsonObject)
+            Handler = async args => await baker.RunAsync(server, RequireStr(args, "name"), args["params"] as JsonObject, GetBool(args, "plan_only", false), GetInt(args, "start_step", 1))
         });
 
         server.AddTool(new McpToolDef
@@ -862,6 +909,7 @@ public static class RvtStyleTools
 
     private static List<string> SafeNameList(CsiBridgeCom com, string path)
     {
+        if (!com.ProductCfg.IsBridge && path.StartsWith("Bridge")) return [];
         try
         {
             var outDict = com.Invoke(path).Outputs;

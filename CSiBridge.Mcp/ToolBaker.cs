@@ -14,6 +14,8 @@ public sealed class BakedStep
 
 public sealed class BakedToolDef
 {
+    public int SchemaVersion { get; set; } = 1;
+    public string? Product { get; set; }
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public List<string> Parameters { get; set; } = [];
@@ -34,6 +36,8 @@ public sealed class ToolBaker
         PropertyNameCaseInsensitive = true
     };
 
+    internal ToolBaker(string directory) => _dir = directory;
+
     public ToolBaker()
     {
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -48,8 +52,11 @@ public sealed class ToolBaker
         return Path.Combine(_dir, safe + ".json");
     }
 
-    public BakedToolDef Save(string name, string description, List<string> parameters, List<BakedStep> steps)
+    public BakedToolDef Save(string name, string description, List<string> parameters, List<BakedStep> steps, string? product = null)
     {
+        if (!Regex.IsMatch(name, @"^[\w-]{1,100}$") || steps.Count > 100 ||
+            parameters.Distinct().Count() != parameters.Count || parameters.Any(k => !Regex.IsMatch(k, @"^\w+$")))
+            throw new ArgumentException("Invalid name, parameters or step count");
         if (steps.Count == 0)
             throw new CsiError("A baked tool must contain at least one step");
 
@@ -57,6 +64,7 @@ public sealed class ToolBaker
         var def = new BakedToolDef
         {
             Name = name,
+            Product = product,
             Description = description,
             Parameters = parameters,
             Steps = steps,
@@ -101,18 +109,46 @@ public sealed class ToolBaker
         return true;
     }
 
-    public async Task<Dictionary<string, object?>> RunAsync(McpServer server, string name, JsonObject? paramValues)
+    internal sealed record Planned(string tool, Access risk, JsonObject args);
+    internal static List<Planned> Plan(McpServer server, List<BakedStep> steps, bool preview)
+    {
+        if (steps.Count is < 1 or > 100) throw new ArgumentException("Use 1 to 100 steps");
+        return steps.Select(step =>
+        {
+            if (step.Tool is "batch_execute" or "run_baked_tool" || !server.TryGetTool(step.Tool, out var tool))
+                throw new ArgumentException("Nested, unknown or disabled workflow step");
+            if (step.Args.ContainsKey("operation_id"))
+                throw new ArgumentException("Set operation_id on the workflow only");
+            McpServer.Validate(tool, step.Args);
+            var risk = server.Service?.Authorize(tool, step.Args, preview) ?? (tool.ReadOnly ? Access.Read : Access.Write);
+            return new Planned(step.Tool, risk, step.Args);
+        }).ToList();
+    }
+
+    public async Task<Dictionary<string, object?>> RunAsync(McpServer server, string name, JsonObject? paramValues,
+        bool preview = false, int start = 1)
     {
         var def = Get(name);
         var values = paramValues ?? new JsonObject();
 
+        if (def.SchemaVersion != 1 || def.Product != null && def.Product != server.Service?.Product)
+            throw new ArgumentException("Workflow version or product mismatch");
+        if (def.Parameters.Any(k => values[k] == null) || values.Any(kv => !def.Parameters.Contains(kv.Key)))
+            throw new ArgumentException("Supply exactly the declared parameters");
+        var steps = def.Steps.Select(step => new BakedStep { Tool = step.Tool,
+            Args = (JsonObject)Interpolate(step.Args, values)!, ContinueOnError = step.ContinueOnError }).ToList();
+        var plan = Plan(server, steps, preview);
+        if (start < 1 || start > plan.Count || plan.Take(start - 1).Any(s => s.risk > Access.Read ||
+            s.tool is "connect" or "disconnect" or "switch_target" or "snapshot_model_state" or "report_task_result"))
+            throw new ArgumentException("Resume may only skip read steps");
+        if (preview) return new() { ["plan"] = plan, ["start_step"] = start, ["product"] = def.Product };
         var stepResults = new List<Dictionary<string, object?>>();
         int succeeded = 0;
 
-        for (int i = 0; i < def.Steps.Count; i++)
+        for (int i = start - 1; i < steps.Count; i++)
         {
-            var step = def.Steps[i];
-            var resolvedArgs = (JsonObject)Interpolate(step.Args.DeepClone(), values)!;
+            var step = steps[i];
+            var resolvedArgs = step.Args;
 
             try
             {
@@ -133,15 +169,16 @@ public sealed class ToolBaker
                     ["step"] = i + 1,
                     ["tool"] = step.Tool,
                     ["ok"] = false,
-                    ["error"] = ex.Message
+                    ["error"] = McpServer.SafeMessage(ex)
                 });
-                if (!step.ContinueOnError)
+                if (!step.ContinueOnError || plan[i].risk > Access.Read)
                     break;
             }
         }
 
         return new Dictionary<string, object?>
         {
+            ["ok"] = succeeded == steps.Count - start + 1,
             ["baked_tool"] = def.Name,
             ["steps_total"] = def.Steps.Count,
             ["steps_succeeded"] = succeeded,
@@ -165,7 +202,7 @@ public sealed class ToolBaker
                 var k = m.Groups[1].Value;
                 return values.TryGetPropertyValue(k, out var v) && v is not null
                     ? (v is JsonValue vjv && vjv.TryGetValue<string>(out var vs) ? vs : v.ToJsonString())
-                    : m.Value;
+                    : throw new ArgumentException("Missing workflow parameter");
             });
             return JsonValue.Create(replaced);
         }

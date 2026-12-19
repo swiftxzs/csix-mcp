@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.2.2-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.2.2/csix-v2.2.2-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download [csix-v2.3.0-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.3.0/csix-v2.3.0-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,7 +128,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.2.2"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Look for `"version": "2.3.0"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
@@ -165,6 +165,15 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## What changed in v2.3.0
+
+Start with **`get_model_context`** for a short inventory of the active model. Ask for `detail: "full"` to see names. Use **`inspect_api`** to check a method and its arguments without calling it. After analysis, **`verify_analysis`** checks requested cases and base reactions against optional reference values.
+
+> [!IMPORTANT]
+> **Upgrading from v2.2.2?** `minimal` and `results` now restrict access to inspection. Generic API calls require `advanced` or `full`. Existing analysis and design workflows need `confirm_execution:true`. Destructive operations require explicit confirmation and model replacement also requires the active path. Review saved workflows with `plan_only:true` before running them. Upgrade plugins alongside the gateway.
+
+[Follow a worked example](docs/engineering.md) · [Read the v2.2.2 audit and remaining validation gaps](docs/guide-audit.md)
+
 ## Capabilities
 
 | Task | What you can do | Example tools |
@@ -180,20 +189,21 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 
 ## Before changing a model
 
-- **Limit access.** Add `--read-only` for inspection. Profiles control tool visibility. Even `minimal` includes tools that can edit a model.
+- **Limit access.** Add `--read-only` for inspection. Use `--max-risk` to set a host permission ceiling. The [permission table](docs/engineering.md#permissions-and-recovery) explains each level.
 - **Confirm the target.** Use `connect` with a PID when several instances are open. Check `status` and `preflight_check` before saving a checkpoint or making changes.
-- **Check completion.** When you pass `cases` to `run_analysis`, inspect `requested_cases_finished` and `incomplete_requested_cases` before using results. A solver call can return successfully while a case remains unfinished.
+- **Check completion.** `run_analysis` reports an error for missing or unfinished requested cases. Review solver warnings and independent reference values before relying on results.
+- **Protect the original.** Some destructive operations save the active file before taking a checkpoint. Work on a copy. Checkpoints require manual recovery.
 - **Review changes.** Compare `snapshot_model_state` and `diff_model_state`. If a request times out, [check the model before retrying](docs/verification.md#timeouts-and-safe-retries).
 
 ## Technical specifications
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 52 |
-| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 44 |
-| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 45 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 55 |
+| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 47 |
+| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 48 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 44 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 47 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 
@@ -210,7 +220,7 @@ These are the versions used in earlier model tests. Other releases may expose di
 | ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.2.2 ZIP includes all three plugins. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. This release was checked offline. Native activation inside SAP2000 and ETABS remains unverified.
+> The v2.3.0 ZIP includes all three plugins. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. This release was checked offline. Native activation inside SAP2000 and ETABS remains unverified.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 
@@ -223,7 +233,7 @@ Check `transport` in the connection response for `in-process-pipe` or `out-of-pr
 | Gateway | `csix.exe` runs on Windows x64 using C# and .NET 10. One installation serves all three products. |
 | Client connection | Each configured entry starts a local process. MCP requests and replies use JSON-RPC over standard input and output (stdio). No server port is needed. |
 | CSI connection | Each optional .NET 8 plugin communicates with the gateway over a local, token-authenticated named pipe specific to the product and process ID. |
-| Access | Five [profiles](docs/setup.md#choose-a-profile) select tools. `-ReadOnly` filters out write-capable tools. `-NoToast` hides desktop notifications. |
+| Access | Six [profiles](docs/setup.md#choose-a-profile) select tools. `-ReadOnly` filters out write-capable tools. `-NoToast` hides desktop notifications. |
 | Limits | The gateway defaults to 300 seconds per tool and a response budget of 120,000 characters. Use table filters or CSV export for large datasets. |
 | Results | Check the current model units. Modal periods are in seconds, frequencies in hertz and cumulative mass ratios are fractions. |
 | Privacy | The gateway checks GitHub for release updates. Your chat client determines which model data reaches its AI provider. Review its settings before using confidential files. |

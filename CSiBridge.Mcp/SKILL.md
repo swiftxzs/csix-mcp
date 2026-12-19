@@ -33,8 +33,6 @@ csix.exe cli get_table '{"table_key":"Bridge Object Definitions 01 - General"}'
 
 # Safety checkpoints & before/after model diff
 csix.exe cli save_checkpoint '{"label":"before-edit"}'
-csix.exe cli snapshot_model_state
-# ... make edits ...
-csix.exe cli diff_model_state
+# Snapshot and diff need the same gateway process. Use a batch or a persistent MCP session.
 csix.exe cli verify_ledger_integrity
 ```

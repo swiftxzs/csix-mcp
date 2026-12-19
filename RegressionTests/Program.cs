@@ -92,6 +92,7 @@ try
     Check((bool)audit["valid"]! && (int)audit["records_checked"]! == 86, "concurrent ledger chain");
     Console.WriteLine("Ledger checks passed.");
 
+    await EngineeringChecks.Run(temp.FullName);
     await TestDeadlines();
     await TestRequests();
     await TestPipe();

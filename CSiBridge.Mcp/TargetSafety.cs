@@ -32,6 +32,7 @@ public sealed class ChangeRecord
     public string? ModelFile { get; set; }
     public List<string> AffectedObjects { get; set; } = [];
     public string? Details { get; set; }
+    public int HashVersion { get; set; }
     public string PrevHash { get; set; } = "";
     public string Hash { get; set; } = "";
 }
@@ -140,14 +141,14 @@ public sealed class TargetSafety
             throw new CsiError($"Active model changed from '{Pin.ModelPath}' to '{currentModel}'; pass rebind=true to accept new model pin");
         }
 
-        Pin.Pid = pid;
+        Pin.Pid = pid ?? status.GetValueOrDefault("pid") as int?;
         Pin.ModelPath = currentModel;
         Pin.VerifiedAtUtc = DateTimeOffset.UtcNow;
         Pin.VerifiedForWrite = verify;
 
         return new Dictionary<string, object?>
         {
-            ["target_id"] = pid.HasValue ? $"csibridge-{pid.Value}" : "csibridge-active",
+            ["target_id"] = pid.HasValue ? $"{com.ProductCfg.Key}-{pid.Value}" : $"{com.ProductCfg.Key}-active",
             ["pid"] = pid,
             ["pinned_model"] = currentModel,
             ["verified_for_write"] = verify,
@@ -252,7 +253,11 @@ public sealed class TargetSafety
                 try
                 {
                     var m = JsonSerializer.Deserialize<CheckpointMeta>(File.ReadAllText(jf), JsonOpts);
-                    if (m is not null && File.Exists(m.CheckpointPath))
+                    if (m is not null && File.Exists(m.CheckpointPath) &&
+                        (string.IsNullOrWhiteSpace(modelFile) || string.Equals(modelFile, m.SourceModel, StringComparison.OrdinalIgnoreCase)) &&
+                        Path.GetFileNameWithoutExtension(jf) == m.Id &&
+                        string.Equals(Path.ChangeExtension(jf, Path.GetExtension(m.SourceModel)), m.CheckpointPath, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(jf, m.CheckpointPath, StringComparison.OrdinalIgnoreCase))
                         list.Add(m);
                 }
                 catch { }
@@ -267,6 +272,9 @@ public sealed class TargetSafety
             ?? throw new CsiError($"Checkpoint '{checkpointId}' not found");
 
         com.Checked("File.OpenFile", new Dictionary<string, object?> { ["FileName"] = hit.CheckpointPath });
+        com.BumpModelRevision();
+        if (!string.Equals(com.Status().GetValueOrDefault("model_file")?.ToString(), hit.CheckpointPath, StringComparison.OrdinalIgnoreCase))
+            throw new CsiError("Could not verify restored path", CsiErrorCode.RECOVERY_FAILED);
         RecordChange("checkpoint_restore", $"Restored checkpoint '{hit.Id}'", hit.CheckpointPath, [hit.SourceModel], hit.CheckpointPath);
         return new Dictionary<string, object?>
         {
@@ -350,16 +358,25 @@ public sealed class TargetSafety
         return rec;
     }
 
+    private static string Canonical(ChangeRecord rec) => rec.HashVersion switch
+    {
+        0 => $"{rec.PrevHash}|{rec.Id}|{rec.TimestampUtc:O}|{rec.Category}|{rec.Summary}|{rec.ModelFile}",
+        2 => JsonSerializer.Serialize(new { rec.HashVersion, rec.PrevHash, rec.Id, rec.TimestampUtc,
+            rec.Category, rec.Summary, rec.ModelFile, rec.AffectedObjects, rec.Details }),
+        _ => throw new InvalidDataException("Unsupported ledger format")
+    };
+
     private void AppendRecord(ChangeRecord rec)
     {
         using var ledger = File.Open(_changesPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+        rec.HashVersion = 2;
         rec.PrevHash = "GENESIS";
         if (RecentLines(ledger).FirstOrDefault() is string lastLine)
         {
             var previous = JsonSerializer.Deserialize<ChangeRecord>(lastLine, CompactJsonOpts);
             if (!string.IsNullOrEmpty(previous?.Hash)) rec.PrevHash = previous.Hash;
         }
-        var canonical = $"{rec.PrevHash}|{rec.Id}|{rec.TimestampUtc:O}|{rec.Category}|{rec.Summary}|{rec.ModelFile}";
+        var canonical = Canonical(rec);
         rec.Hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
         if (ledger.Length > 0)
         {
@@ -416,12 +433,12 @@ public sealed class TargetSafety
                     if (rec is null) { errors.Add($"Line {checkedCount}: null record"); continue; }
                     if (string.IsNullOrEmpty(rec.Hash))
                     {
-                        // Legacy pre-v1.3.0 entry without hash
+                        if (rec.HashVersion != 0 || expectedPrev != "GENESIS") errors.Add($"Line {checkedCount}: missing hash");
                         continue;
                     }
                     if (!string.Equals(rec.PrevHash, expectedPrev, StringComparison.Ordinal))
                         errors.Add($"Line {checkedCount} ({rec.Id}): prev_hash mismatch");
-                    var canonical = $"{rec.PrevHash}|{rec.Id}|{rec.TimestampUtc:O}|{rec.Category}|{rec.Summary}|{rec.ModelFile}";
+                    var canonical = Canonical(rec);
                     var computed = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
                     if (!string.Equals(rec.Hash, computed, StringComparison.Ordinal))
                         errors.Add($"Line {checkedCount} ({rec.Id}): SHA-256 hash mismatch");

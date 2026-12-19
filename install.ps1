@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string[]]$Client,
     [string[]]$Product = @('csibridge'),
-    [ValidateSet('minimal', 'modeling', 'analysis', 'results', 'full')]
+    [ValidateSet('minimal', 'modeling', 'analysis', 'results', 'advanced', 'full')]
     [string]$Profile = 'minimal',
     [switch]$ReadOnly,
     [switch]$NoToast,

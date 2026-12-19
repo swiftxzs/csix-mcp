@@ -80,6 +80,11 @@ internal static class PluginRouting
                     pipeName = $"{key}-mcp-2147483647", token = "stale" }));
             Expect(1);
 
+            var info = JsonNode.Parse(File.ReadAllText(file))!;
+            info["expiresUtc"] = DateTimeOffset.UtcNow.AddMinutes(-1);
+            File.WriteAllText(file, info.ToJsonString());
+            Expect(0);
+            Publish(key, key);
             var plugin = CsiBridgeCom.DiscoverPluginInstances(product, root).Single();
             plugin.PipeName = $"csix-test-{Guid.NewGuid():N}";
             using var pipe = new NamedPipeServerStream(plugin.PipeName, PipeDirection.InOut, 1,

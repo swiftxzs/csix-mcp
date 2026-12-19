@@ -47,8 +47,17 @@ jobs:
 
       - name: Headless MCP Selftest (no CSI install required)
         run: |
-          $counts = @{ csibridge = 52; sap2000 = 44; etabs = 45 }
+          $counts = @{ csibridge = 55; sap2000 = 47; etabs = 48 }
           foreach ($product in $counts.Keys) {
+            $exe = ".\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe"
+            foreach ($profile in 'minimal','results','advanced','analysis','modeling') {
+              $list = & $exe --product $product --profile $profile cli list
+              if ($LASTEXITCODE -or !$list) { throw "$product $profile inventory failed" }
+              if ($profile -in 'minimal','results' -and ($list -match '\] RW ')) { throw "Writable inspection profile" }
+              if (($profile -eq 'advanced') -ne [bool]($list -match '^call_api ')) { throw "Reflection profile mismatch" }
+            }
+            $preview = & $exe --product $product --no-toast cli batch_execute '{"plan_only":true,"steps":[{"tool":"run_analysis"}]}'
+            if ($LASTEXITCODE -or ($preview | ConvertFrom-Json).plan[0].risk -ne 3) { throw "Unexpected preview" }
             $out = .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product $product --selftest
             if ($LASTEXITCODE -ne 0) { throw "$product selftest failed" }
             $result = ($out -join "`n") | ConvertFrom-Json

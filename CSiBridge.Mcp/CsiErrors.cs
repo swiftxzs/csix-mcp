@@ -38,13 +38,13 @@ public sealed class CsiError : Exception
         CsiErrorCode.MODEL_CHANGED => "Active model changed; inspect status/bridge_summary and pass rebind=true if intentional.",
         CsiErrorCode.UNIT_MISMATCH => "Inspect status().present_units and call set_units before retrying.",
         CsiErrorCode.MODEL_LOCKED => "Call set_model_locked(locked=false) before mutating the model (note: deletes analysis results).",
-        CsiErrorCode.API_UNSUPPORTED => "Use search_api/api_doc to verify the method exists on this CSiBridge version.",
+        CsiErrorCode.API_UNSUPPORTED => "Use search_api/api_doc to verify the method exists on this product version.",
         CsiErrorCode.ANALYSIS_FAILED => "Inspect case status and solver diagnostics before extracting results.",
-        CsiErrorCode.OPERATION_TIMEOUT => "Check if CSiBridge is showing a modal dialog or still running; inspect status before retrying.",
+        CsiErrorCode.OPERATION_TIMEOUT => "Check if CSI is showing a modal dialog or still running; inspect status before retrying.",
         CsiErrorCode.VERIFICATION_FAILED => "Stop and inspect audit_model / bridge_summary before continuing.",
-        CsiErrorCode.RECOVERY_FAILED => "Escalate to manual recovery in CSiBridge GUI or open a saved .bdb checkpoint.",
-        CsiErrorCode.PERMISSION_DENIED => "Server is running in --read-only or restricted --profile/--toolsets mode.",
+        CsiErrorCode.RECOVERY_FAILED => "Escalate to manual recovery in the product UI or open a saved checkpoint.",
+        CsiErrorCode.PERMISSION_DENIED => "Check your host risk ceiling, profile, confirmation fields and dedicated tool requirements.",
         CsiErrorCode.DUPLICATE_OPERATION => "This operation_id was already executed; inspect previous result or use a new operation_id.",
-        _ => "Check tool arguments and CSiBridge connection state via health()."
+        _ => "Check tool arguments and CSI connection state via health()."
     };
 }

@@ -41,8 +41,12 @@ public static class CsiBridgeTools
 
         Dictionary<string, object?> LimitRows(List<Dictionary<string, object?>> rows, int maxRows, string? csvPath, string stem)
         {
+            if (maxRows is < 1 or > 10000) throw new ArgumentException("Use max_rows from 1 to 10000");
             if (rows.Count <= maxRows && string.IsNullOrWhiteSpace(csvPath))
-                return new() { ["count"] = rows.Count, ["rows"] = rows };
+                return new() { ["count"] = rows.Count, ["rows"] = rows, ["total_rows"] = rows.Count,
+                    ["returned_rows"] = rows.Count, ["truncated"] = false, ["next_cursor"] = null };
+            if (csvPath != null && !string.Equals(Path.GetExtension(csvPath), ".csv", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Provide an unused .csv path");
 
             var path = string.IsNullOrWhiteSpace(csvPath)
                 ? Path.Combine(outDir, $"{stem}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.csv")
@@ -52,7 +56,7 @@ public static class CsiBridgeTools
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
             var fields = rows.Count > 0 ? rows[0].Keys.ToList() : [];
-            using (var sw = new StreamWriter(path, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)))
+            using (var sw = new StreamWriter(File.Open(path, FileMode.CreateNew, FileAccess.Write), new UTF8Encoding(true)))
             {
                 sw.WriteLine(string.Join(",", fields.Select(CsvEscape)));
                 foreach (var r in rows)
@@ -64,9 +68,20 @@ public static class CsiBridgeTools
             {
                 ["count"] = rows.Count,
                 ["csv_path"] = path,
+                ["total_rows"] = rows.Count,
+                ["returned_rows"] = Math.Min(rows.Count, shown),
+                ["next_cursor"] = rows.Count > shown ? shown : null,
                 ["rows"] = rows.Take(shown).ToList(),
                 ["truncated"] = rows.Count > shown
             };
+        }
+
+        Dictionary<string, object?> Provenance(JsonObject a)
+        {
+            var info = com.BuildProvenance();
+            info["selection"] = a.Where(p => p.Key is "cases" or "load_cases" or "combos" or "name" or "function" or "group" or "table_key" or "bridge_name" or "request_name" or "cut_index" or "csv_path")
+                .ToDictionary(p => p.Key, p => p.Value);
+            return info;
         }
 
         // 1. Connection & Lifecycle
@@ -130,18 +145,26 @@ public static class CsiBridgeTools
             })
         });
 
+        var blankSchema = SchemaBuilder.Object(new() { ["units"] = Str("Units code", null, "kN_m_C") });
+        if (prod.IsEtabs) blankSchema["properties"]!["grid"] = SchemaBuilder.Object(new()
+        {
+            ["NumberStorys"] = Int("Story count"), ["TypicalStoryHeight"] = Num("Typical story height"),
+            ["BottomStoryHeight"] = Num("Bottom story height"), ["NumberLinesX"] = Int("X grid lines"),
+            ["NumberLinesY"] = Int("Y grid lines"), ["SpacingX"] = Num("X spacing"), ["SpacingY"] = Num("Y spacing")
+        });
         server.AddTool(new McpToolDef
         {
             Name = "new_blank_model",
-            Description = "Start a new blank CSiBridge model in the given units (e.g. kN_m_C, kN_mm_C, kip_ft_F). Discards unsaved changes.",
-            InputSchema = SchemaBuilder.Object(new() { ["units"] = Str("Units code", null, "kN_m_C") }),
+            Description = "Start a new blank model in the given units (e.g. kN_m_C, kN_mm_C, kip_ft_F). Discards unsaved changes.",
+            InputSchema = blankSchema,
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var u = GetStr(args, "units", "kN_m_C");
                 if (!CsiBridgeCom.Units.TryGetValue(u, out var code))
                     throw new CsiError($"Unknown units {u}");
                 com.Checked("InitializeNewModel", new Dictionary<string, object?> { ["Units"] = code });
-                com.Checked("File.NewBlank");
+                if (args["grid"] is JsonObject grid) com.Checked("File.NewGridOnly", grid);
+                else com.Checked("File.NewBlank");
                 com.InvalidateMetadataCache();
                 return com.Status();
             })
@@ -168,8 +191,8 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var u = GetStr(args, "units", "kN_m_C");
-                if (CsiBridgeCom.Units.TryGetValue(u, out var code))
-                    com.Checked("InitializeNewModel", new Dictionary<string, object?> { ["Units"] = code });
+                if (!CsiBridgeCom.Units.TryGetValue(u, out var code)) throw new ArgumentException("Invalid units");
+                com.Checked("InitializeNewModel", new Dictionary<string, object?> { ["Units"] = code });
 
                 double[] spans = args["span_lengths"] is JsonArray ja && ja.Count > 0
                     ? ja.Select(x => x!.GetValue<double>()).ToArray()
@@ -410,7 +433,7 @@ public static class CsiBridgeTools
                 InputSchema = SchemaBuilder.Object(),
                 Handler = _ => com.Sta.RunAsync<object?>(() =>
                 {
-                    var outDict = com.Invoke("Story.GetStories_2").Outputs;
+                    var outDict = com.Checked("Story.GetStories_2").Outputs;
                     int n = Convert.ToInt32(outDict.GetValueOrDefault("NumberStories") ?? 0);
                     return new Dictionary<string, object?>
                     {
@@ -498,6 +521,13 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var cases = GetStrList(args, "cases");
+                var flags = com.Checked("Analyze.GetRunCaseFlag").Outputs;
+                var known = CsiBridgeCom.Pick(flags, "name") as List<object?> ?? [];
+                var enabled = CsiBridgeCom.Pick(flags, "run") as List<object?> ?? [];
+                if (known.Count != enabled.Count) throw new CsiError("Invalid run flags", CsiErrorCode.VERIFICATION_FAILED);
+                var selected = cases ?? known.Where((_, i) => enabled[i] is true).Select(x => x!.ToString()!).ToList();
+                if (selected.Count == 0 || selected.Except(known.Select(x => x?.ToString()), StringComparer.OrdinalIgnoreCase).Any())
+                    throw new ArgumentException("Select at least one valid analysis case");
                 if (cases is { Count: > 0 })
                 {
                     com.Checked("Analyze.SetRunCaseFlag", new Dictionary<string, object?> { ["Name"] = "", ["Run"] = false, ["All"] = true });
@@ -511,6 +541,8 @@ public static class CsiBridgeTools
                 com.InvalidateMetadataCache();
 
                 var outDict = com.Checked("Analyze.GetCaseStatus").Outputs;
+                Verification.RequireFinished(Verification.Cases(outDict), selected);
+                com.AnalyzedRevision = com.ModelRevision;
                 var names = (CsiBridgeCom.Pick(outDict, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
                 var codes = (CsiBridgeCom.Pick(outDict, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
                 var casesMap = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -524,7 +556,7 @@ public static class CsiBridgeTools
                     ["finished"] = codes.Count(c => c == 4),
                     ["failed"] = codes.Count(c => c is 2 or 3),
                     ["not_run"] = codes.Count(c => c == 1),
-                    ["provenance"] = com.BuildProvenance()
+                    ["provenance"] = Provenance(args)
                 };
                 if (cases is { Count: > 0 })
                 {
@@ -556,7 +588,7 @@ public static class CsiBridgeTools
                 var outDict = com.Invoke("DatabaseTables.GetAvailableTables").Outputs;
                 var keys = (CsiBridgeCom.Pick(outDict, "key") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
                 var matching = keys.Where(k => k.Contains(spec.TableWord, StringComparison.OrdinalIgnoreCase)).ToList();
-                return new Dictionary<string, object?> { ["design"] = kind, ["result_tables"] = matching };
+                return new Dictionary<string, object?> { ["design"] = kind, ["result_tables"] = matching, ["provenance"] = Provenance(args), ["design_verified"] = false };
             })
         });
 
@@ -611,7 +643,7 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var fn = GetBool(args, "available_only", true) ? "DatabaseTables.GetAvailableTables" : "DatabaseTables.GetAllTables";
-                var outDict = com.Invoke(fn).Outputs;
+                var outDict = com.Checked(fn).Outputs;
                 var rows = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
                 var contains = GetStrOpt(args, "contains");
                 if (!string.IsNullOrWhiteSpace(contains))
@@ -632,13 +664,14 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var key = RequireStr(args, "table_key");
-                if (com.TryGetCachedTableFields(key, out var cached))
+                var cacheKey = $"{com.ModelRevision}|{com.Invoke("GetModelFilename").Ret}|{com.GetPresentUnitsName()}|{key}";
+                if (com.TryGetCachedTableFields(cacheKey, out var cached))
                 {
                     return new Dictionary<string, object?> { ["table"] = key, ["cached"] = true, ["fields"] = cached };
                 }
-                var outDict = com.Invoke("DatabaseTables.GetAllFieldsInTable", new Dictionary<string, object?> { ["TableKey"] = key }).Outputs;
+                var outDict = com.Checked("DatabaseTables.GetAllFieldsInTable", new Dictionary<string, object?> { ["TableKey"] = key }).Outputs;
                 var fields = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
-                com.SetCachedTableFields(key, fields);
+                com.SetCachedTableFields(cacheKey, fields);
                 return new Dictionary<string, object?>
                 {
                     ["table"] = key,
@@ -699,18 +732,9 @@ public static class CsiBridgeTools
                 string? csvPath = GetStrOpt(args, "csv_path");
 
                 Dictionary<string, object?> res;
-                if (cursor > 0 && string.IsNullOrWhiteSpace(csvPath))
+                if (args.ContainsKey("cursor") && string.IsNullOrWhiteSpace(csvPath))
                 {
-                    var page = rows.Skip(cursor).Take(maxRows).ToList();
-                    res = new Dictionary<string, object?>
-                    {
-                        ["total_rows"] = totalFiltered,
-                        ["returned_rows"] = page.Count,
-                        ["cursor"] = cursor,
-                        ["next_cursor"] = cursor + page.Count < totalFiltered ? cursor + page.Count : null,
-                        ["truncated"] = cursor + page.Count < totalFiltered,
-                        ["rows"] = page
-                    };
+                    res = Page(rows, cursor, maxRows);
                 }
                 else
                 {
@@ -721,8 +745,12 @@ public static class CsiBridgeTools
                         res["next_cursor"] = Math.Min(maxRows, 50);
                 }
 
+                res["total_rows"] = totalFiltered;
+                res["returned_rows"] = ((List<Dictionary<string, object?>>)res["rows"]!).Count;
+                res.TryAdd("truncated", false);
+                res.TryAdd("next_cursor", null);
                 res["table"] = tableKey;
-                res["provenance"] = com.BuildProvenance();
+                res["provenance"] = Provenance(args);
                 return res;
             })
         });
@@ -754,78 +782,85 @@ public static class CsiBridgeTools
                     }
                 }
 
-                var outDict = com.Checked("DatabaseTables.GetTableForEditingArray", new Dictionary<string, object?>
-                {
-                    ["TableKey"] = tableKey,
-                    ["GroupName"] = "All"
-                }).Outputs;
-
-                var version = Convert.ToInt32(CsiBridgeCom.Pick(outDict, "version") ?? 0);
-                var fields = (CsiBridgeCom.Pick(outDict, "included") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
-                var fieldSet = fields.ToHashSet(StringComparer.Ordinal);
-                var current = CsiBridgeCom.RowsFromFlat(
-                    fields,
-                    CsiBridgeCom.Pick(outDict, "tabledata") as List<object?> ?? [],
-                    Convert.ToInt32(CsiBridgeCom.Pick(outDict, "number") ?? 0));
-
-                var unknown = inputRows.SelectMany(r => r.Keys).Where(k => !fieldSet.Contains(k)).Distinct().OrderBy(x => x).ToList();
-                if (unknown.Count > 0)
-                    throw new CsiError($"Unknown fields [{string.Join(", ", unknown)}] for {tableKey}, fields are [{string.Join(", ", fields)}]");
-
-                var mode = GetStr(args, "mode", "merge");
-                List<Dictionary<string, string>> merged;
-                if (mode == "replace")
-                {
-                    merged = inputRows.Select(r => fields.ToDictionary(f => f, f => r.GetValueOrDefault(f, ""))).ToList();
-                }
-                else
-                {
-                    var keyFields = GetStrList(args, "key_fields") ?? fields.Take(1).ToList();
-                    merged = current.Select(r => fields.ToDictionary(f => f, f => r.GetValueOrDefault(f)?.ToString() ?? "")).ToList();
-                    var index = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
-                    foreach (var r in merged)
-                        index[string.Join('\u001F', keyFields.Select(k => r.GetValueOrDefault(k, "")))] = r;
-
-                    foreach (var r in inputRows)
-                    {
-                        var k = string.Join('\u001F', keyFields.Select(kf => r.GetValueOrDefault(kf, "")));
-                        if (index.TryGetValue(k, out var hit))
-                        {
-                            foreach (var kv in r) hit[kv.Key] = kv.Value;
-                        }
-                        else
-                        {
-                            var nr = fields.ToDictionary(f => f, f => r.GetValueOrDefault(f, ""));
-                            merged.Add(nr);
-                            index[k] = nr;
-                        }
-                    }
-                }
-
-                var flat = merged.SelectMany(r => fields.Select(f => r.GetValueOrDefault(f, ""))).ToArray();
+                if (inputRows.Count == 0) throw new ArgumentException("Provide at least one row");
                 try
                 {
+                    var outDict = com.Checked("DatabaseTables.GetTableForEditingArray", new Dictionary<string, object?>
+                    {
+                        ["TableKey"] = tableKey,
+                        ["GroupName"] = "All"
+                    }).Outputs;
+
+                    var version = Convert.ToInt32(CsiBridgeCom.Pick(outDict, "version") ?? 0);
+                    var fields = (CsiBridgeCom.Pick(outDict, "included") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
+                    var fieldSet = fields.ToHashSet(StringComparer.Ordinal);
+                    var current = CsiBridgeCom.RowsFromFlat(
+                        fields,
+                        CsiBridgeCom.Pick(outDict, "tabledata") as List<object?> ?? [],
+                        Convert.ToInt32(CsiBridgeCom.Pick(outDict, "number") ?? 0));
+
+                    var unknown = inputRows.SelectMany(r => r.Keys).Where(k => !fieldSet.Contains(k)).Distinct().OrderBy(x => x).ToList();
+                    if (unknown.Count > 0)
+                        throw new CsiError($"Unknown fields [{string.Join(", ", unknown)}] for {tableKey}, fields are [{string.Join(", ", fields)}]");
+
+                    var mode = GetStr(args, "mode", "merge");
+                    List<Dictionary<string, string>> merged;
+                    if (mode == "replace")
+                    {
+                        merged = inputRows.Select(r => fields.ToDictionary(f => f, f => r.GetValueOrDefault(f, ""))).ToList();
+                    }
+                    else
+                    {
+                        var keyFields = GetStrList(args, "key_fields") ?? fields.Take(1).ToList();
+                        if (keyFields.Count == 0 || keyFields.Any(k => !fieldSet.Contains(k)) ||
+                            inputRows.Any(row => keyFields.Any(k => !row.ContainsKey(k))))
+                            throw new ArgumentException("Supply valid key_fields in each merge row");
+                        merged = current.Select(r => fields.ToDictionary(f => f, f => r.GetValueOrDefault(f)?.ToString() ?? "")).ToList();
+                        var index = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+                        foreach (var r in merged)
+                            if (!index.TryAdd(string.Join('\u001F', keyFields.Select(k => r.GetValueOrDefault(k, ""))), r))
+                                throw new ArgumentException("Ambiguous merge keys. Specify all key_fields.");
+
+                        foreach (var r in inputRows)
+                        {
+                            var k = string.Join('\u001F', keyFields.Select(kf => r.GetValueOrDefault(kf, "")));
+                            if (index.TryGetValue(k, out var hit))
+                            {
+                                foreach (var kv in r) hit[kv.Key] = kv.Value;
+                            }
+                            else
+                            {
+                                var nr = fields.ToDictionary(f => f, f => r.GetValueOrDefault(f, ""));
+                                merged.Add(nr);
+                                index[k] = nr;
+                            }
+                        }
+                    }
+
+                    var flat = merged.SelectMany(r => fields.Select(f => r.GetValueOrDefault(f, ""))).ToArray();
                     com.Checked("DatabaseTables.SetTableForEditingArray", new object?[] { tableKey, version, fields.ToArray(), merged.Count, flat });
+
+                    if (!GetBool(args, "apply", true))
+                        return new Dictionary<string, object?> { ["staged"] = tableKey, ["records"] = merged.Count };
+
+                    var log = com.Checked("DatabaseTables.ApplyEditedTables", new Dictionary<string, object?> { ["FillImportLog"] = true });
+                    com.InvalidateMetadataCache();
+                    var result = new Dictionary<string, object?>
+                    {
+                        ["table"] = tableKey,
+                        ["records"] = merged.Count,
+                        ["ret"] = log.Ret
+                    };
+                    if (new[] { "NumFatalErrors", "NumErrorMsgs" }.Any(k => Convert.ToInt32(log.Outputs.GetValueOrDefault(k)) > 0))
+                        throw new CsiError("CSI reported table import errors. Inspect the model and import log.", CsiErrorCode.VERIFICATION_FAILED);
+                    foreach (var kv in log.Outputs) result[kv.Key] = kv.Value;
+                    return result;
                 }
                 catch
                 {
                     try { com.Invoke("DatabaseTables.CancelTableEditing"); } catch { }
                     throw;
                 }
-
-                if (!GetBool(args, "apply", true))
-                    return new Dictionary<string, object?> { ["staged"] = tableKey, ["records"] = merged.Count };
-
-                var log = com.Invoke("DatabaseTables.ApplyEditedTables", new Dictionary<string, object?> { ["FillImportLog"] = true });
-                com.InvalidateMetadataCache();
-                var result = new Dictionary<string, object?>
-                {
-                    ["table"] = tableKey,
-                    ["records"] = merged.Count,
-                    ["ret"] = log.Ret
-                };
-                foreach (var kv in log.Outputs) result[kv.Key] = kv.Value;
-                return result;
             })
         });
 
@@ -844,6 +879,7 @@ public static class CsiBridgeTools
                 ["item_type"] = Str("Selection scope", ["Object", "Element", "Group", "Selection"], "Group"),
                 ["cases"] = ArrayOf("string", "Load cases to select for output"),
                 ["combos"] = ArrayOf("string", "Load combinations to select for output"),
+                ["cursor"] = Int("Zero-based row offset instead of CSV"),
                 ["max_rows"] = Int("Max inline rows before writing CSV", 500),
                 ["csv_path"] = Str("Optional explicit CSV output path")
             }, ["function"]),
@@ -851,6 +887,8 @@ public static class CsiBridgeTools
             {
                 var fnInput = RequireStr(args, "function");
                 var fn = resultAliases.GetValueOrDefault(fnInput, fnInput);
+                if (fn.Contains('.') || Capabilities.Lookup(prod.Namespace, "cAnalysisResults", com.FindMethod($"Results.{fn}").Method.Name) != Access.Read)
+                    throw new CsiError("Unknown results method", CsiErrorCode.API_UNSUPPORTED);
                 SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
 
                 var lookup = com.FindMethod($"Results.{fn}");
@@ -863,9 +901,11 @@ public static class CsiBridgeTools
 
                 var outDict = com.Checked($"Results.{fn}", callArgs).Outputs;
                 var rows = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
-                var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), fn);
+                var limit = GetInt(args, "max_rows", 500);
+                var offset = GetIntOpt(args, "cursor");
+                var res = offset.HasValue ? Page(rows, offset.Value, limit) : LimitRows(rows, limit, GetStrOpt(args, "csv_path"), fn);
                 res["function"] = fn;
-                res["provenance"] = com.BuildProvenance();
+                res["provenance"] = Provenance(args);
                 return res;
             })
         });
@@ -895,7 +935,7 @@ public static class CsiBridgeTools
                         sum_ux = last["SumUX"], sum_uy = last["SumUY"], sum_uz = last["SumUZ"]
                     };
                 }).ToArray();
-                return new { cases = summaries, provenance = com.BuildProvenance() };
+                return new { cases = summaries, provenance = Provenance(args) };
             })
         });
 
@@ -918,6 +958,8 @@ public static class CsiBridgeTools
             {
                 var fnInput = RequireStr(args, "function");
                 var fn = resultAliases.GetValueOrDefault(fnInput, fnInput);
+                if (fn.Contains('.') || Capabilities.Lookup(prod.Namespace, "cAnalysisResults", com.FindMethod($"Results.{fn}").Method.Name) != Access.Read)
+                    throw new CsiError("Unknown results method", CsiErrorCode.API_UNSUPPORTED);
                 SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
 
                 var lookup = com.FindMethod($"Results.{fn}");
@@ -968,7 +1010,7 @@ public static class CsiBridgeTools
                     ["function"] = fn,
                     ["rows_scanned"] = rows.Count,
                     ["envelope"] = envelope,
-                    ["provenance"] = com.BuildProvenance()
+                    ["provenance"] = Provenance(args)
                 };
             })
         });
@@ -992,6 +1034,7 @@ public static class CsiBridgeTools
                 ["response_type"] = Int("ResponseType for BridgeSuperCutForces (0 = Entire Section, 1 = Girder, etc.)", 0),
                 ["cases"] = ArrayOf("string", "Load cases to select for output"),
                 ["combos"] = ArrayOf("string", "Load combinations to select for output"),
+                ["cursor"] = Int("Zero-based row offset instead of CSV"),
                 ["max_rows"] = Int("Max inline rows before writing CSV", 500),
                 ["csv_path"] = Str("Optional explicit CSV output path")
             }, ["bridge_name"]),
@@ -1015,7 +1058,7 @@ public static class CsiBridgeTools
                         loc["CutIndex"] = i;
                         cuts.Add(loc);
                     }
-                    return new Dictionary<string, object?> { ["bridge_name"] = bridge, ["cut_count"] = count, ["cuts"] = cuts };
+                    return new Dictionary<string, object?> { ["provenance"] = Provenance(args), ["bridge_name"] = bridge, ["cut_count"] = count, ["cuts"] = cuts };
                 }
 
                 SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
@@ -1047,11 +1090,13 @@ public static class CsiBridgeTools
                 };
 
                 var rows = CsiBridgeCom.RowsFromColumns(inv.Outputs, CsiBridgeCom.CountKey(inv.Outputs));
-                var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), $"bridge_super_{kind}");
+                var limit = GetInt(args, "max_rows", 500);
+                var res = GetIntOpt(args, "cursor") is int offset ? Page(rows, offset, limit)
+                    : LimitRows(rows, limit, GetStrOpt(args, "csv_path"), $"bridge_super_{kind}");
                 res["bridge_name"] = bridge;
                 res["kind"] = kind;
                 res["cut_index"] = cutIdx;
-                res["provenance"] = com.BuildProvenance();
+                res["provenance"] = Provenance(args);
                 return res;
             })
         });
@@ -1073,7 +1118,7 @@ public static class CsiBridgeTools
             {
                 var req = RequireStr(args, "request_name");
                 var bents = com.Invoke("BridgeAdvancedSubstr.GetRequestedBents", new Dictionary<string, object?> { ["ReqName"] = req }).Outputs;
-                var result = new Dictionary<string, object?> { ["request_name"] = req, ["bents"] = bents };
+                var result = new Dictionary<string, object?> { ["provenance"] = Provenance(args), ["request_name"] = req, ["bents"] = bents };
                 var rangeIdx = GetIntOpt(args, "range_index");
                 if (rangeIdx.HasValue)
                 {
@@ -1091,9 +1136,7 @@ public static class CsiBridgeTools
         server.AddTool(new McpToolDef
         {
             Name = "call_api",
-            Description = "Call ANY CSiBridge SapModel API function by dotted path (e.g. 'FrameObj.AddByCoord', 'BridgeModeler_1.LayoutLine.AddNew', " +
-                          "'LoadCases.Moving.SetLoads', 'LoadPatterns.AutoWindBridge.SetAASHTO2020'). Destructive Delete/Remove/Clear methods require confirm_destructive=true. " +
-                          "Read api_doc first for exact parameters and enum values.",
+            Description = "Invoke a classified method. Inspect first with inspect_api. File and lifecycle methods use dedicated tools.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["path"] = Str("Dotted path under SapModel"),
@@ -1103,32 +1146,22 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var path = RequireStr(args, "path");
-                var leaf = path.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-                bool isDestructive = leaf.StartsWith("Delete", StringComparison.OrdinalIgnoreCase) ||
-                                     leaf.StartsWith("Remove", StringComparison.OrdinalIgnoreCase) ||
-                                     leaf.StartsWith("Clear", StringComparison.OrdinalIgnoreCase);
-
-                if (isDestructive && !GetBool(args, "confirm_destructive", false))
-                {
-                    throw new CsiError(
-                        $"Refused destructive API call '{path}' without confirm_destructive=true. Save a checkpoint first if needed.",
-                        CsiErrorCode.PERMISSION_DENIED,
-                        "Re-invoke call_api with confirm_destructive=true after verifying impact.");
-                }
-
-                var res = com.Invoke(path, args["args"]);
-                if (!leaf.StartsWith("Get", StringComparison.OrdinalIgnoreCase) &&
-                    !leaf.StartsWith("Count", StringComparison.OrdinalIgnoreCase))
-                {
-                    com.BumpModelRevision();
-                }
-
-                bool ok = res.Ret is not int code || code == 0;
+                var lookup = com.FindMethod(path);
+                var role = Capabilities.Lookup(prod.Namespace, lookup.InterfaceName, lookup.Method.Name);
+                if (role == Access.Managed) throw new CsiError("Unclassified or restricted method", CsiErrorCode.PERMISSION_DENIED);
+                var res = com.Invoke(string.Join(".", lookup.CanonicalParts), args["args"]);
+                if (lookup.InterfaceName == "cAnalysisResults")
+                    CsiBridgeCom.RowsFromColumns(res.Outputs, CsiBridgeCom.CountKey(res.Outputs));
+                bool returnsValue = lookup.Method.Name.StartsWith("Count") || lookup.Method.ReturnType != typeof(int);
+                if (!returnsValue && res.Ret is int code && code != 0)
+                    throw new CsiError($"API returned {code}", CsiErrorCode.VERIFICATION_FAILED);
                 return new Dictionary<string, object?>
                 {
+                    ["permission"] = role.ToString(),
+                    ["provenance"] = role == Access.Read ? Provenance(args) : null,
                     ["function"] = res.Function,
                     ["ret"] = res.Ret,
-                    ["ok"] = ok,
+                    ["ok"] = true,
                     ["outputs"] = res.Outputs
                 };
             })
@@ -1224,6 +1257,15 @@ public static class CsiBridgeTools
                 ["manuals"] = docs.ListManuals(GetStrOpt(args, "contains"))
             })
         });
+    }
+
+    internal static Dictionary<string, object?> Page(List<Dictionary<string, object?>> rows, int offset, int limit)
+    {
+        if (offset < 0 || limit is < 1 or > 10000) throw new ArgumentException("Invalid page");
+        var page = rows.Skip(offset).Take(limit).ToList();
+        bool more = offset + page.Count < rows.Count;
+        return new() { ["rows"] = page, ["cursor"] = offset, ["total_rows"] = rows.Count,
+            ["returned_rows"] = page.Count, ["truncated"] = more, ["next_cursor"] = more ? offset + page.Count : null };
     }
 
     private static void SelectOutputCasesAndCombos(CsiBridgeCom com, List<string>? cases, List<string>? combos)

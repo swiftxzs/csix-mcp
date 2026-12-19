@@ -34,6 +34,7 @@ public sealed class McpPromptDef
 
 public sealed class McpServerOptions
 {
+    public int MaxRisk { get; init; } = 5;
     public bool ReadOnlyMode { get; init; } = false;
     public HashSet<string>? EnabledToolsets { get; init; } = null; // null = all
     public HashSet<string>? AllowedToolNames { get; init; } = null; // optional profile allowlist
@@ -53,7 +54,11 @@ public sealed class McpServer
     private readonly ActivityToast? _toast;
     private readonly Dictionary<string, McpToolDef> _tools = new(StringComparer.Ordinal);
     private readonly Dictionary<string, McpPromptDef> _prompts = new(StringComparer.Ordinal);
-    private sealed record Outcome(string Tool, string Text, bool Failed);
+    internal Engineering? Service { get; set; }
+    private int _active;
+    private volatile string _state = "idle";
+    internal string State => _state;
+    private sealed record Outcome(string Tool, string Digest, string Text, bool Failed);
     private readonly Dictionary<string, Outcome> _completedOperations = new(StringComparer.Ordinal);
     private readonly HashSet<string> _inFlight = new(StringComparer.Ordinal);
     private readonly Queue<string> _operationOrder = new();
@@ -96,6 +101,25 @@ public sealed class McpServer
             !_options.EnabledToolsets.Contains(tool.Toolset))
             return;
 
+        var props = tool.InputSchema["properties"]!.AsObject();
+        if (!tool.ReadOnly || tool.Name is "connect" or "disconnect")
+        {
+            props["operation_id"] = SchemaBuilder.Str("Unique per mutation within this gateway session");
+            if (tool.Name is "call_api" or "run_analysis" or "run_design")
+                props["confirm_execution"] = SchemaBuilder.Bool("Confirm execution after review");
+            if (tool.Name is "disconnect" or "manage_checkpoints" or "open_model" or "new_blank_model" or "new_bridge_model")
+                props["confirm_model"] = SchemaBuilder.Str("Active full path or UNSAVED for an empty model");
+            if (tool.Name is "disconnect" or "manage_checkpoints" or "open_model" or "new_blank_model" or "new_bridge_model" or "delete_baked_tool" or "edit_table" or "set_model_locked" or "update_bridge_object")
+                props["confirm_destructive"] = SchemaBuilder.Bool("Confirm destructive operation after review");
+            if (!tool.ReadOnly && tool.Toolset == "core")
+            {
+                props["expected_units"] = SchemaBuilder.Str("Require these current units");
+                props["expected_model"] = SchemaBuilder.Str("Require this current model path");
+                props["expected_revision"] = SchemaBuilder.Int("Require this gateway revision");
+                props["expect_after"] = SchemaBuilder.Object();
+                props["checkpoint_before"] = SchemaBuilder.Bool("Save and checkpoint before changing the model");
+            }
+        }
         _tools[tool.Name] = tool;
     }
 
@@ -111,7 +135,41 @@ public sealed class McpServer
         StaExecutor.Token.ThrowIfCancellationRequested();
         if (!_tools.TryGetValue(name, out var tool))
             throw new CsiError($"Tool '{name}' is not available (unknown or disabled by --read-only / --toolsets)");
-        return tool.Handler(args);
+        Validate(tool, args);
+        return Service?.Execute(tool, args) ?? tool.Handler(args);
+    }
+
+    internal static void Validate(McpToolDef tool, JsonObject args)
+    {
+        if (args["max_rows"] is JsonValue limit && limit.TryGetValue<int>(out var size) && size is < 1 or > 10000 ||
+            args["cursor"] is JsonValue cursor && cursor.TryGetValue<int>(out var offset) && (offset < 0 || args.ContainsKey("csv_path")))
+            throw new ArgumentException("Use nonnegative cursor, no simultaneous CSV, and max_rows 1 to 10000");
+        if (tool.InputSchema["required"] is JsonArray required)
+            foreach (var key in required)
+                if (args[(string)key!] is null) throw new ArgumentException($"Missing {key}");
+        foreach (var (key, value) in args)
+        {
+            if (tool.InputSchema["properties"]?[key] is not JsonObject prop)
+                throw new ArgumentException($"Unknown argument {key} for {tool.Name}");
+            Check(value, prop, key);
+        }
+        static void Check(JsonNode? value, JsonObject prop, string key)
+        {
+            bool valid = (string?)prop["type"] switch
+            {
+                "boolean" => value?.GetValueKind() is JsonValueKind.True or JsonValueKind.False,
+                "number" => value?.GetValueKind() == JsonValueKind.Number && double.IsFinite((double)value),
+                "integer" => value is JsonValue v && v.TryGetValue<int>(out _),
+                "array" => value is JsonArray,
+                "object" => value is JsonObject,
+                "string" => value?.GetValueKind() == JsonValueKind.String,
+                _ => true
+            };
+            if (!valid || prop["enum"] is JsonArray allowed && !allowed.Any(x => JsonNode.DeepEquals(x, value)))
+                throw new ArgumentException($"Invalid {key}");
+            if (value is JsonArray array && prop["items"] is JsonObject item)
+                foreach (var element in array) Check(element, item, key);
+        }
     }
 
     public async Task RunStdioAsync(Stream? inputStream = null, Stream? outputStream = null)
@@ -192,7 +250,7 @@ public sealed class McpServer
         }
         catch (Exception ex)
         {
-            return BuildErrorJson(id, -32603, ex.Message);
+            return BuildErrorJson(id, -32603, SafeMessage(ex));
         }
     }
 
@@ -282,7 +340,7 @@ public sealed class McpServer
         };
     }
 
-    private async Task<object> HandleToolsCallAsync(JsonObject @params)
+    internal async Task<object> HandleToolsCallAsync(JsonObject @params, Func<Task>? before = null)
     {
         var toolName = @params["name"]?.GetValue<string>()
             ?? throw new ArgumentException("Missing tool name");
@@ -291,15 +349,19 @@ public sealed class McpServer
             throw new McpMethodNotFoundException($"Unknown tool: {toolName}");
 
         var args = @params["arguments"] as JsonObject ?? new JsonObject();
-        if (args["operation_id"] is JsonNode key && key.GetValueKind() != JsonValueKind.String)
-            throw new ArgumentException("operation_id must be a string");
-        var opId = tool.ReadOnly ? null : args["operation_id"]?.GetValue<string>();
+
+        bool mutation = !tool.ReadOnly || toolName is "connect" or "disconnect" or "switch_target";
+        var opId = mutation && args["operation_id"]?.GetValueKind() == JsonValueKind.String ? (string?)args["operation_id"] : null;
+        var digest = opId == null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(args)));
+        bool acquired = false;
         bool reserved = false;
         Task? timedOutWorker = null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            if (!string.IsNullOrWhiteSpace(opId))
+            if (opId != null && (string.IsNullOrWhiteSpace(opId) || opId.Length > 128))
+                throw new ArgumentException("Use a nonblank operation_id up to 128 characters");
+            if (opId != null)
             {
                 Outcome? previous;
                 lock (_opLock)
@@ -307,7 +369,7 @@ public sealed class McpServer
                     if (!_completedOperations.TryGetValue(opId, out previous))
                         reserved = _inFlight.Add(opId);
                 }
-                if (previous != null && previous.Tool == toolName)
+                if (previous != null && previous.Tool == toolName && previous.Digest == digest)
                 {
                     var replay = JsonSerializer.Serialize(new
                     {
@@ -319,26 +381,45 @@ public sealed class McpServer
                     return new { content = new[] { new { type = "text", text = replay } }, isError = previous.Failed };
                 }
                 if (!reserved)
-                    throw new CsiError("Operation ID is in progress or belongs to a different tool.",
+                    throw new CsiError("Operation ID is in progress or belongs to a different request.",
                         CsiErrorCode.DUPLICATE_OPERATION, "Wait for the original call and inspect its outcome.");
             }
 
+            if (mutation)
+            {
+                acquired = Interlocked.CompareExchange(ref _active, 1, 0) == 0;
+                if (!acquired) throw new CsiError("Previous operation still running", CsiErrorCode.OPERATION_TIMEOUT);
+                _state = "running";
+            }
             _toast?.NotifyStart(toolName);
-            var result = await StaExecutor.WithDeadlineAsync(() => tool.Handler(args),
+            var result = await StaExecutor.WithDeadlineAsync(async () =>
+            {
+                if (before != null)
+                {
+                    Validate(tool, args);
+                    Service?.Authorize(tool, args);
+                    await before();
+                }
+                return await InvokeToolInternalAsync(toolName, args);
+            },
                 TimeSpan.FromSeconds(_options.ToolTimeoutSeconds), worker => timedOutWorker = worker);
+            bool failed = result is Dictionary<string, object?> map && map.GetValueOrDefault("ok") is false;
             var text = await SpillIfNeededAsync(toolName, JsonSerializer.Serialize(result, PrettyJsonOpts));
-            _toast?.NotifyComplete(toolName, ok: true, sw.ElapsedMilliseconds);
-            if (reserved) CompleteOperation(opId!, new(toolName, text, false));
-            return new { content = new[] { new { type = "text", text } }, isError = false };
+            if (acquired) _state = failed ? "failed" : "completed";
+            _toast?.NotifyComplete(toolName, ok: !failed, sw.ElapsedMilliseconds);
+            if (reserved) CompleteOperation(opId!, new(toolName, digest, text, failed));
+            return new { content = new[] { new { type = "text", text } }, isError = failed };
         }
         catch (Exception ex)
         {
+            if (acquired) _state = ex is TimeoutException ? "timeout_unknown" : "failed";
             sw.Stop();
             var (code, hint) = ex switch
             {
                 CsiError ce => (ce.Code.ToString(), ce.RecoveryHint),
                 TimeoutException => (CsiErrorCode.OPERATION_TIMEOUT.ToString(), "Inspect CSiBridge for modal dialogs or long-running analysis before retrying."),
-                ArgumentException => (CsiErrorCode.INVALID_ARGUMENT.ToString(), "Check required parameters and types in tools/list or api_doc."),
+                ArgumentException or FormatException or OverflowException => (CsiErrorCode.INVALID_ARGUMENT.ToString(), "Check required parameters and types in tools/list or api_doc."),
+                IOException or System.Runtime.InteropServices.COMException => (CsiErrorCode.CONNECTION_LOST.ToString(), "Reconnect and verify model state."),
                 _ => (CsiErrorCode.INTERNAL_ERROR.ToString(), "Inspect health() and CSiBridge connection state.")
             };
             _toast?.NotifyComplete(toolName, ok: false, sw.ElapsedMilliseconds, $"{code}: {ex.Message}");
@@ -346,13 +427,13 @@ public sealed class McpServer
             {
                 error_code = code,
                 tool = toolName,
-                message = ex.Message,
+                message = SafeMessage(ex),
                 recovery_hint = hint
             }, PrettyJsonOpts);
             // An exception may follow a partial write. Never silently retry that mutation.
             if (reserved)
             {
-                var outcome = new Outcome(toolName, errPayload, true);
+                var outcome = new Outcome(toolName, digest, errPayload, true);
                 if (timedOutWorker is { IsCompleted: false })
                     _ = timedOutWorker.ContinueWith(_ => CompleteOperation(opId!, outcome), TaskScheduler.Default);
                 else
@@ -360,7 +441,20 @@ public sealed class McpServer
             }
             return new { content = new[] { new { type = "text", text = errPayload } }, isError = true };
         }
+        finally
+        {
+            if (acquired)
+            {
+                if (timedOutWorker is { IsCompleted: false })
+                    _ = timedOutWorker.ContinueWith(_ => Interlocked.Exchange(ref _active, 0), TaskScheduler.Default);
+                else Interlocked.Exchange(ref _active, 0);
+            }
+        }
     }
+
+    internal static string SafeMessage(Exception ex) => ex is ArgumentException or CsiError or TimeoutException
+        ? System.Text.RegularExpressions.Regex.Replace(ex.Message, @"(?:[A-Za-z]:\\|\\\\)[^'""\r\n]*", "[local path]")
+        : "Operation failed. Inspect local diagnostics and verify state before retrying.";
 
     private void CompleteOperation(string id, Outcome outcome)
     {

@@ -115,13 +115,14 @@ foreach ($product in 'csibridge','sap2000','etabs') {
 
 | `--profile` | Scope |
 | --- | --- |
-| `minimal` | Connection, basic model operations, tables, API lookup and calls |
+| `minimal` | Read-only connection, model context, tables, results and API lookup |
 | `modeling` | Model editing, checkpoints and change review |
 | `analysis` | Analysis, design and result retrieval |
 | `results` | Results, tables, reports and model inspection |
+| `advanced` | Reflection, argument inspection, table editing, checkpoints and batches |
 | `full` | All tools available for the selected product |
 
-Append `"--read-only"` to the argument array to restrict mutations. Append `"--no-toast"` to hide desktop activity notifications. The gateway deadline defaults to 300 seconds. Give the client a longer timeout so it can receive the gateway's error response.
+The `minimal` and `results` profiles enforce read-only model access. Use [host risk limits](engineering.md#permissions-and-recovery) for finer control. Append `"--read-only"` to the argument array to restrict mutations. Append `"--no-toast"` to hide desktop activity notifications. The gateway deadline defaults to 300 seconds. Give the client a longer timeout so it can receive the gateway's error response.
 
 ## Verify without starting CSI
 
