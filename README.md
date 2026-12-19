@@ -208,7 +208,9 @@ These are the versions used in earlier model tests. Other releases may expose di
 > [!IMPORTANT]
 > The v2.2.1 download includes only the CSiBridge plugin. For SAP2000 and ETABS, [build the gateway and matching plugin from this branch](docs/verification.md#in-process-plugins). Both new plugins passed compilation and offline checks. Loading them inside CSI remains unverified.
 
-When attaching to an existing session, csix prefers its matching plugin and falls back to COM if the plugin is unavailable. Check `transport` in the connection response. Starting a new application uses COM.
+When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
+
+Check `transport` in the connection response for `in-process-pipe` or `out-of-proc-com`. The tool list stays the same. The gateway only chooses a route when connecting. If a connection drops during an edit, check the model before retrying.
 
 ### Runtime and limits
 

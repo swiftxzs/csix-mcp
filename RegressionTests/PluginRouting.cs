@@ -15,8 +15,41 @@ internal static class PluginRouting
         }
     }
 
+    private static void CheckSelection()
+    {
+        void Expect(string mode, int? pid, int[] hosts, string expected)
+        {
+            var trace = new List<string>();
+            var result = CsiBridgeCom.RouteConnection<string>(mode, pid,
+                () =>
+                {
+                    trace.Add("discover");
+                    return hosts.Select(id => new PluginInstanceInfo { Pid = id }).ToList();
+                },
+                host =>
+                {
+                    trace.Add($"probe-{host.Pid}");
+                    return host.Pid == 1 ? null : $"plugin-{host.Pid}";
+                },
+                target => $"com-{target}", () => "start-com");
+            trace.Add(result);
+            if (string.Join(" ", trace) != expected)
+                throw new Exception($"Expected {expected}, got {string.Join(" ", trace)}");
+        }
+
+        Expect("start", null, [2], "start-com");
+        Expect("attach", null, [], "discover com-");
+        Expect("attach", null, [1, 2, 3], "discover probe-1 probe-2 plugin-2");
+        Expect("attach", null, [1], "discover probe-1 com-");
+        Expect("attach", 3, [2, 3], "discover probe-3 plugin-3");
+        Expect("attach", 1, [1, 2], "discover probe-1 com-1");
+        Expect("attach", 4, [2, 3], "discover com-4");
+        Console.WriteLine("Automatic transport selection, startup and PID fallback passed.");
+    }
+
     public static async Task Run(string root)
     {
+        CheckSelection();
         foreach (var product in ProductConfig.All)
         {
             var key = product.Key;

@@ -725,117 +725,127 @@ public sealed class CsiBridgeCom : IDisposable
         if (IsConnected)
             Disconnect(false);
 
-        if (mode == "attach")
+        return RouteConnection(mode, pid, DiscoverPluginInstances, TryAttachPlugin,
+            AttachCom, () => StartCom(programPath, visible, units));
+    }
+
+    // Only probe hosts during attachment. Never replay an API call on another transport.
+    internal static T RouteConnection<T>(string mode, int? pid,
+        Func<List<PluginInstanceInfo>> discover, Func<PluginInstanceInfo, T?> tryPlugin,
+        Func<int?, T> attachCom, Func<T> startCom) where T : class
+    {
+        if (mode == "start") return startCom();
+        if (mode != "attach") throw new CsiError("mode must be attach or start");
+        foreach (var plugin in discover())
         {
-            var plugins = DiscoverPluginInstances();
-            var match = pid.HasValue
-                ? plugins.FirstOrDefault(p => p.Pid == pid.Value)
-                : plugins.FirstOrDefault();
-
-            if (match is not null)
-            {
-                try
-                {
-                    _activePlugin = match;
-                    _pid = match.Pid;
-                    _startedHere = false;
-                    // Verify pipe responds
-                    Invoke("GetVersion");
-                    InvalidateMetadataCache();
-                    return Status();
-                }
-                catch
-                {
-                    ClosePersistentPipe();
-                    _activePlugin = null;
-                    _pid = null;
-                }
-            }
-
-            // Fallback to out-of-process COM
+            if (pid.HasValue && plugin.Pid != pid.Value) continue;
             StaExecutor.Token.ThrowIfCancellationRequested();
-            var h = GetHelper();
-            object? obj;
-            if (pid.HasValue)
-            {
-                var m = HelperIfaceType!.GetMethod("GetObjectProcess")
-                    ?? throw new CsiError($"GetObjectProcess is not supported by this {Product} version");
-                obj = m.Invoke(h, [ProgId, pid.Value]);
-            }
-            else
-            {
-                var m = HelperIfaceType!.GetMethod("GetObject")!;
-                obj = m.Invoke(h, [ProgId]);
-            }
-
-            if (obj is null)
-                throw new CsiError($"No running {Product} instance found to attach to");
-
-            var sapModelProp = OapiType!.GetProperty("SapModel")!;
-            _program = obj;
-            _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
-            _startedHere = false;
-            _pid = pid;
-            InvalidateMetadataCache();
-            return Status();
+            if (tryPlugin(plugin) is T connected) return connected;
         }
-        else if (mode == "start")
+        StaExecutor.Token.ThrowIfCancellationRequested();
+        return attachCom(pid);
+    }
+
+    private Dictionary<string, object?>? TryAttachPlugin(PluginInstanceInfo plugin)
+    {
+        _activePlugin = plugin;
+        _pid = plugin.Pid;
+        _startedHere = false;
+        try
         {
-            if (!Units.TryGetValue(units, out var unitCode))
-                throw new CsiError($"Unknown units {units}");
-
-            var h = GetHelper();
-            object? obj;
-            if (!string.IsNullOrWhiteSpace(programPath))
-            {
-                var m = HelperIfaceType!.GetMethod("CreateObject")!;
-                obj = m.Invoke(h, [programPath]);
-            }
-            else
-            {
-                var m = HelperIfaceType!.GetMethod("CreateObjectProgID")!;
-                obj = m.Invoke(h, [ProgId]);
-            }
-
-            if (obj is null)
-                throw new CsiError($"Failed to create {Product} COM object");
-
-            var startMethod = OapiType!.GetMethod("ApplicationStart")!;
-            StaExecutor.Token.ThrowIfCancellationRequested();
-            var startParams = startMethod.GetParameters();
-            object? retObj;
-            if (startParams.Length == 3)
-            {
-                var unitEnum = ConvertArg(unitCode, startParams[0].ParameterType);
-                retObj = startMethod.Invoke(obj, [unitEnum, visible, ""]);
-            }
-            else
-            {
-                retObj = startMethod.Invoke(obj, null);
-                if (!visible)
-                    OapiType.GetMethod("Hide")?.Invoke(obj, null);
-            }
-
-            var ret = Convert.ToInt32(retObj);
-            if (ret != 0)
-                throw new CsiError($"ApplicationStart returned {ret} (license or startup problem?)");
-
-            var sapModelProp = OapiType.GetProperty("SapModel")!;
-            _program = obj;
-            _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
-            _startedHere = true;
-            _pid = null;
-            // ETABS exposes a parameterless ApplicationStart. Apply the requested
-            // display units explicitly when the startup signature lacks them.
-            if (startParams.Length == 0)
-                Checked("SetPresentUnits", new object?[] { unitCode });
             InvalidateMetadataCache();
-            return Status();
+            return Status(); // Includes GetVersion and model status over this pipe.
+        }
+        catch
+        {
+            ClosePersistentPipe();
+            _activePlugin = null;
+            _pid = null;
+            StaExecutor.Token.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    private Dictionary<string, object?> AttachCom(int? pid)
+    {
+        var h = GetHelper();
+        object? obj;
+        if (pid.HasValue)
+        {
+            var m = HelperIfaceType!.GetMethod("GetObjectProcess")
+                ?? throw new CsiError($"GetObjectProcess is not supported by this {Product} version");
+            obj = m.Invoke(h, [ProgId, pid.Value]);
         }
         else
         {
-            throw new CsiError("mode must be attach or start");
+            var m = HelperIfaceType!.GetMethod("GetObject")!;
+            obj = m.Invoke(h, [ProgId]);
         }
+
+        if (obj is null)
+            throw new CsiError($"No running {Product} instance found to attach to");
+
+        var sapModelProp = OapiType!.GetProperty("SapModel")!;
+        _program = obj;
+        _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
+        _startedHere = false;
+        _pid = pid;
+        InvalidateMetadataCache();
+        return Status();
+    }
+
+    private Dictionary<string, object?> StartCom(string? programPath, bool visible, string units)
+    {
+        if (!Units.TryGetValue(units, out var unitCode))
+            throw new CsiError($"Unknown units {units}");
+
+        var h = GetHelper();
+        object? obj;
+        if (!string.IsNullOrWhiteSpace(programPath))
+        {
+            var m = HelperIfaceType!.GetMethod("CreateObject")!;
+            obj = m.Invoke(h, [programPath]);
+        }
+        else
+        {
+            var m = HelperIfaceType!.GetMethod("CreateObjectProgID")!;
+            obj = m.Invoke(h, [ProgId]);
+        }
+
+        if (obj is null)
+            throw new CsiError($"Failed to create {Product} COM object");
+
+        var startMethod = OapiType!.GetMethod("ApplicationStart")!;
+        StaExecutor.Token.ThrowIfCancellationRequested();
+        var startParams = startMethod.GetParameters();
+        object? retObj;
+        if (startParams.Length == 3)
+        {
+            var unitEnum = ConvertArg(unitCode, startParams[0].ParameterType);
+            retObj = startMethod.Invoke(obj, [unitEnum, visible, ""]);
+        }
+        else
+        {
+            retObj = startMethod.Invoke(obj, null);
+            if (!visible)
+                OapiType.GetMethod("Hide")?.Invoke(obj, null);
+        }
+
+        var ret = Convert.ToInt32(retObj);
+        if (ret != 0)
+            throw new CsiError($"ApplicationStart returned {ret} (license or startup problem?)");
+
+        var sapModelProp = OapiType.GetProperty("SapModel")!;
+        _program = obj;
+        _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
+        _startedHere = true;
+        _pid = null;
+        // ETABS exposes a parameterless ApplicationStart. Apply the requested
+        // display units explicitly when the startup signature lacks them.
+        if (startParams.Length == 0)
+            Checked("SetPresentUnits", new object?[] { unitCode });
+        InvalidateMetadataCache();
+        return Status();
     }
 
     public Dictionary<string, object?> Disconnect(bool closeApp = false)
