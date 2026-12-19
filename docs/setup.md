@@ -4,7 +4,29 @@
 
 These examples assume you extracted the Windows ZIP to `C:\Tools\csix-mcp`. Replace the executable path everywhere if you chose another folder. Each entry starts a separate stdio server using the same executable. Keep only the products you use.
 
-**Upgrading an existing client?** Update its existing entries in place. Avoid registering duplicate names for the same product. Merge the examples with your current settings and restart the client. The v2.2.0 installer uses a single hardcoded Codex entry, so use the TOML below for multiple products.
+## Automatic setup
+
+Close the clients you want to update. Open PowerShell in the extracted folder and run the preview, then the installation command.
+
+```powershell
+.\install.ps1 -Client codex,claude-code -Product all -Profile full -WhatIf
+.\install.ps1 -Client codex,claude-code -Product all -Profile full
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-Client` | Choose `codex`, `claude-code`, `claude` (Claude Desktop) or `antigravity`. Separate multiple choices with commas. |
+| `-Product` | Choose `csibridge` (default), `sap2000`, `etabs`, a comma-separated list or `all`. |
+| `-Profile` | Defaults to `minimal`. See the [profile table](#choose-a-profile). |
+| `-ReadOnly` | Remove tools marked as write-capable. Include this switch each time you reinstall if you want to keep that restriction. |
+| `-NoToast` | Hide activity notifications. |
+| `-WhatIf` | Preview target paths and products without writing any files. |
+
+The installer updates the command and argument list for each selected product. It reuses existing `csi-` or `csix-` entries and leaves other products alone. If both names exist for one product, consolidate them before installing. Existing Codex settings such as `enabled = false` are preserved. The examples assume standard user configuration paths. For custom client homes or project-specific settings, use the manual entries below.
+
+**Undo an update.** Before replacing an existing configuration, the installer saves its previous contents beside it with the suffix `.csix.bak`. Keep that file private. To roll back, close the client, review any later edits and restore the relevant entries from the backup. For a fresh installation, remove only the new server entries. Restart the client after any change.
+
+**Manual setup.** Merge the examples below with your settings if you prefer to edit them yourself. Skip this step if you used the installer.
 
 ## Codex
 
@@ -34,7 +56,7 @@ Run `codex mcp list` and check that all three entries are enabled and point to t
 
 ## Claude Code
 
-For a project, merge the following `mcpServers` entries into `.mcp.json`. For an existing user setup, update the matching entries in `%USERPROFILE%\.claude.json`. Keep machine-specific paths out of shared project files.
+The installer writes user-level settings to `%USERPROFILE%\.claude.json`. For a project, merge the following `mcpServers` entries into `.mcp.json`. Keep machine-specific paths out of shared project files.
 
 ```json
 {

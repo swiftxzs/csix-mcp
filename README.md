@@ -1,6 +1,8 @@
 # csix-mcp
 
-Connect **CSiBridge, SAP2000 and ETABS** to your MCP client or terminal. Use one Windows executable to inspect a model, run selected cases and extract results through the installed CSI API.
+Ask **Codex or Claude Code** to list the floors in an ETABS building, check how a SAP2000 frame vibrates, or find the largest bending moment at a CSiBridge section.
+
+**csix-mcp** is a Windows program that connects your chat client to your structural engineering software. It uses the Model Context Protocol (MCP), a standard way for AI assistants to call tools. Your CSI application performs the engineering calculations. You decide which tools the assistant can use.
 
 [![Build and verify](https://github.com/swiftxzs/csix-mcp/actions/workflows/build.yml/badge.svg)](https://github.com/swiftxzs/csix-mcp/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/swiftxzs/csix-mcp)](https://github.com/swiftxzs/csix-mcp/releases/latest)
@@ -12,9 +14,17 @@ Connect **CSiBridge, SAP2000 and ETABS** to your MCP client or terminal. Use one
 
 ## Get started
 
-1. Install the **.NET 10 Desktop Runtime** on Windows x64. For model work, install and license the CSI product you plan to use.
-2. Extract the [release ZIP](https://github.com/swiftxzs/csix-mcp/releases/latest) to a permanent folder. Keep `csix.exe` alongside its DLL and runtime files.
-3. Open PowerShell in the extracted folder. Check the gateway without opening a CSI application.
+### 1. Check what you need
+
+- A **64-bit Windows PC** with [Microsoft .NET 10 Desktop Runtime for Windows x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Choose **Desktop Runtime** on the download page. You only need the SDK if you plan to compile the project.
+- **Codex or Claude Code** for chat. If you prefer typing commands in PowerShell, you can skip the client setup.
+- A **licensed copy of the CSI application you use** for model work. You can start with just one product. The installation check works without opening a model.
+
+### 2. Download and check the files
+
+Download [csix-v2.2.1-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.2.1/csix-v2.2.1-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+
+Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
 ```powershell
 .\csix\csix.exe --product csibridge --profile full --selftest
@@ -22,15 +32,60 @@ Connect **CSiBridge, SAP2000 and ETABS** to your MCP client or terminal. Use one
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Check `headless_mcp_handshake_ok`, `version` and `mcp_tools_registered`. The separate `available` field tells you whether the gateway found the local API. A successful handshake alone cannot verify a license or solver run.
+Look for `"version": "2.2.1"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
-| v2.2.0 target | Tested desktop version | Full profile | Product-specific example |
-| --- | --- | ---: | --- |
-| CSiBridge | 27.1 | 52 | Read a moving-load envelope at a deck cut |
-| SAP2000 | 27.1 | 44 | Review modal mass participation in a frame |
-| ETABS | 22.7 | 45 | Compare story elevations and drift results |
+### 3. Connect your chat client
 
-[Configure Codex, Claude Code, Claude Desktop or Antigravity](docs/setup.md) with a separate server name for each product. For terminal use, run `.\csix\csix.exe --product etabs cli list` to see the available commands.
+Close the clients you plan to configure. In the same PowerShell window, choose **one** setup below.
+
+**First time using ETABS with Codex?** This example limits the server to inspection tools.
+
+```powershell
+.\install.ps1 -Client codex -Product etabs -Profile results -ReadOnly
+```
+
+**Want all three products in both clients?** Preview the changes with the first line. Run the second line to apply them. This configuration enables tools that can edit models and start analyses.
+
+```powershell
+.\install.ps1 -Client codex,claude-code -Product all -Profile full -WhatIf
+.\install.ps1 -Client codex,claude-code -Product all -Profile full
+```
+
+For just one client, use `-Client codex` or `-Client claude-code`. For just one product, replace `all` with `csibridge`, `sap2000` or `etabs`. If PowerShell blocks the script, follow the manual steps for [Codex](docs/setup.md#codex) or [Claude Code](docs/setup.md#claude-code). You can also configure [Claude Desktop and Antigravity](docs/setup.md#claude-desktop-and-antigravity).
+
+### 4. Ask your first question
+
+Reopen your client and start a new chat. Try this before connecting to a model.
+
+> List the CSI tools available to you. Group them by product. Do not open an application or run any tools.
+
+When you are ready, open a **copy** of a model in the matching CSI application. For example, with one ETABS model open, ask the following.
+
+> Attach to the open ETABS model. Show its file path and units, then list the story names and elevations. Do not edit, save or analyze the model.
+
+If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
+
+## Technical specifications
+
+| Product | Desktop version tested | Model file | Local API library | Full-profile tools |
+| --- | --- | --- | --- | ---: |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 52 |
+| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 44 |
+| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 45 |
+
+These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 44 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
+
+| Component | How it works |
+| --- | --- |
+| Gateway | `csix.exe` runs on Windows x64 using C# and .NET 10. One installation serves all three products. |
+| Client connection | Each configured entry starts a local process. MCP requests and replies use JSON-RPC over standard input and output (stdio). No server port is needed. |
+| CSI connection | The gateway uses Windows COM automation to call the installed application. The optional [CSiBridge 27 plugin](docs/verification.md#csibridge-plugin) runs inside CSiBridge on .NET 8 and communicates over an authenticated local named pipe. |
+| Access | Five [profiles](docs/setup.md#choose-a-profile) select tools. `-ReadOnly` filters out write-capable tools. `-NoToast` hides desktop notifications. |
+| Limits | The gateway defaults to 300 seconds per tool and a response budget of 120,000 characters. Use table filters or CSV export for large datasets. |
+| Results | Check the current model units. Modal periods are in seconds, frequencies in hertz and cumulative mass ratios are fractions. |
+| Privacy | The gateway checks GitHub for release updates. Your chat client determines which model data reaches its AI provider. Review its settings before using confidential files. |
+
+Prefer a terminal? The **command-line interface (CLI)** lets you call a tool directly. Run `.\csix\csix.exe --product etabs cli list` to see commands without opening ETABS.
 
 ## Showcase
 
@@ -46,7 +101,7 @@ Use `get_bridge_super_cut_results` with `kind="locations"` to check the one-base
 {"bridge_name":"BOBJ1","kind":"forces","cut_index":8,"cases":["MOVE1"]}
 ```
 
-On a 24 m concrete box girder, cut 8 returned **0.00 kN·m** for the minimum M3 and **5,446.52 kN·m** for the maximum. These are section results for that cut, not a bridge-wide maximum.
+On a 24 m concrete box girder, cut 8 returned **0.00 kN·m** for the minimum M3 and **5,446.52 kN·m** for the maximum. These values apply only to cut 8. Compare all cuts to find the maximum across the bridge.
 
 <details>
 <summary>Watch the earlier CSiBridge 27 desktop recording (v1.3.0)</summary>
@@ -75,8 +130,6 @@ Use `stories` for elevations and heights, then `get_results` with `{"function":"
 - **Confirm the target.** Use `connect` with a PID when several instances are open. Check `status` and `preflight_check` before saving a checkpoint or making changes.
 - **Check completion.** When you pass `cases` to `run_analysis`, inspect `requested_cases_finished` and `incomplete_requested_cases` before using results. A solver call can return successfully while a case remains unfinished.
 - **Review changes.** Compare `snapshot_model_state` and `diff_model_state`. If a request times out, [check the model before retrying](docs/verification.md#timeouts-and-safe-retries).
-
-The gateway uses local COM automation for all three products. CSiBridge 27 also supports an [optional .NET 8 plugin](docs/verification.md#csibridge-plugin) over an authenticated local named pipe. Your MCP client controls which tool results it sends to its model provider.
 
 ## License and credits
 

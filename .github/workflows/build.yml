@@ -21,6 +21,14 @@ jobs:
       - name: Build CSiBridge.Mcp (Release)
         run: dotnet build CSiBridge.Mcp/CSiBridge.Mcp.csproj -c Release
 
+      - name: Check installer with isolated client settings
+        run: |
+          foreach ($shell in 'pwsh.exe', 'powershell.exe') {
+            $env:TEST_POWERSHELL = $shell
+            python RegressionTests/installer.py
+            if ($LASTEXITCODE -ne 0) { throw "Installer checks failed in $shell" }
+          }
+
       - name: Headless regression checks
         run: |
           dotnet run --project RegressionTests -c Release
