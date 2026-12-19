@@ -1,26 +1,122 @@
-# csix-mcp
+<p align="center">
+  <img src="docs/images/csix-mark.svg" width="112" height="112" alt="Cross-braced structural frame" />
+</p>
 
-Ask **Codex or Claude Code** to list the floors in an ETABS building, check how a SAP2000 frame vibrates, or find the largest bending moment at a CSiBridge section.
+<h1 align="center">csix-mcp</h1>
 
-**csix-mcp** is a Windows program that connects your chat client to your structural engineering software. It uses the Model Context Protocol (MCP), a standard way for AI assistants to call tools. Your CSI application performs the engineering calculations. You decide which tools the assistant can use.
+<p align="center">
+  <strong>Ask questions about your structure. Get answers from your model.</strong><br/>
+  Connect Codex, Claude Code and other AI clients to CSiBridge, SAP2000 and ETABS.
+</p>
 
-[![Build and verify](https://github.com/swiftxzs/csix-mcp/actions/workflows/build.yml/badge.svg)](https://github.com/swiftxzs/csix-mcp/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/swiftxzs/csix-mcp)](https://github.com/swiftxzs/csix-mcp/releases/latest)
-[![License](https://img.shields.io/badge/license-MIT-128887)](LICENSE)
+<p align="center">
+  <a href="https://github.com/swiftxzs/csix-mcp/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/swiftxzs/csix-mcp?color=007d8c" /></a>
+  <a href="https://github.com/swiftxzs/csix-mcp/actions/workflows/build.yml"><img alt="Build and verification" src="https://github.com/swiftxzs/csix-mcp/actions/workflows/build.yml/badge.svg" /></a>
+  <a href="#technical-specifications"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1674ca" /></a>
+  <a href="#architecture"><img alt=".NET 10" src="https://img.shields.io/badge/.NET-10-6744b2" /></a>
+  <a href="docs/tools.md"><img alt="10 toolsets" src="https://img.shields.io/badge/MCP-10%20toolsets-087e82" /></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-365469" /></a>
+</p>
 
-![Three schematic workflows showing a moving load on a cable-stayed bridge, frame sway and a selected building story](docs/images/csix-showcase.svg)
+<p align="center">
+  <a href="https://github.com/swiftxzs/csix-mcp/releases/latest"><strong>Download for Windows</strong></a> &nbsp;·&nbsp;
+  <a href="#get-started">Get started</a> &nbsp;·&nbsp;
+  <a href="#showcase">Showcase</a> &nbsp;·&nbsp;
+  <a href="#technical-specifications">Specs</a> &nbsp;·&nbsp;
+  <a href="docs/tools.md">Tools</a> &nbsp;·&nbsp;
+  <a href="#documentation">Docs</a>
+</p>
 
-[Download for Windows x64](https://github.com/swiftxzs/csix-mcp/releases/latest) · [Client setup](docs/setup.md) · [Tool directory](docs/tools.md) · [Build and verification](docs/verification.md)
+![Illustrations of a moving load on a cable-stayed bridge, a swaying frame and a selected building story](docs/images/csix-showcase.svg)
+
+**csix-mcp** lets you work with a structural model from a chat or a terminal. Ask for story heights, compare load cases or export a table. Your AI client calls local tools through the **Model Context Protocol (MCP)**. Your installed CSI application performs the engineering calculations.
+
+> [!TIP]
+> **New to MCP?** Start with [read-only setup](#get-started). You can check the connection without opening a model, and you only need the CSI product you use.
+
+## Showcase
+
+### From a question to a bridge result
+
+> “For bridge BOBJ1, show the minimum and maximum bending moment M3 at cut 8 under moving load MOVE1. Include the units and leave the model unchanged.”
+
+An earlier test on a **24 m concrete box girder** returned these values. A cut is a section through the bridge where the software reports forces and moments.
+
+| Bridge | Cut | Load case | Minimum M3 | Maximum M3 |
+| :--- | ---: | :--- | ---: | ---: |
+| `BOBJ1` | 8 | `MOVE1` | 0.00 kN·m | **5,446.52 kN·m** |
+
+The maximum applies to **cut 8**. Compare results across all cuts to find the largest moment anywhere on the bridge.
+
+<details>
+<summary><strong>See the tool call behind the answer</strong></summary>
+
+First confirm the active file and units. Ask `get_bridge_super_cut_results` for `kind="locations"` to check the cut numbers, which start at 1. Then call the same tool with the following arguments.
+
+```json
+{
+  "bridge_name": "BOBJ1",
+  "kind": "forces",
+  "cut_index": 8,
+  "cases": ["MOVE1"]
+}
+```
+
+Read the `Min` and `Max` rows separately. The bridge, case and cut identifiers come from this example model.
+
+</details>
+
+<details>
+<summary>Watch the earlier CSiBridge 27 desktop recording (v1.3.0)</summary>
+
+![Five-step desktop recording of a separate three-span CSiBridge model, from connection to results](docs/images/csibridge-mcp-demo.gif)
+
+The recording uses a separate 30 + 42 + 30 m bridge. Its server name and tool count predate v2.2.0.
+
+</details>
+
+### Try it on your own model
+
+These examples use the `full` profile. Open a copy of a solved model and ask your client to confirm the file path and units first. Replace the example case names with yours.
+
+| Product | Prompt to try | Tools to look for |
+| --- | --- | --- |
+| **CSiBridge** | “List my spans, deck sections and bearings. Which bridge objects have pending updates?” | `bridge_summary` |
+| **SAP2000** | “Find the first vibration period and frequency. How much mass participates in X and Y across all modes?” | `list_load_cases` · `modal_summary` |
+| **ETABS** | “For EQX, which story has the largest absolute drift in each direction? Include its elevation and the governing step.” | `stories` · `get_results` |
+
+<details>
+<summary><strong>How to interpret the SAP2000 and ETABS results</strong></summary>
+
+**SAP2000.** Pass a solved modal case such as `{"cases":["CSIXMODES"]}` to `modal_summary`. An earlier 3 m cantilever example returned **3 modes** and a first period of **0.7413 s**. The cumulative mass ratios are fractions, so `1.0` means 100%.
+
+**ETABS.** Use `stories` for elevations, then `get_results` with `{"function":"story_drifts","cases":["EQX"]}`. Keep the original result rows so that the story, direction and step stay attached to each drift value.
+
+</details>
 
 ## Get started
 
-### 1. Check what you need
+### Ask your assistant to install it
+
+If your assistant can use a local terminal, copy this prompt. Replace the product and client names as needed.
+
+```text
+Install the latest stable Windows release from https://github.com/swiftxzs/csix-mcp
+for ETABS in Codex. Verify the ZIP checksum and check for .NET 10 Desktop Runtime.
+Use the results profile with read-only access. Preserve my other servers.
+Run only the headless self-test and show the version and tool count.
+Do not start CSI applications or open models.
+```
+
+### Install it yourself
+
+#### 1. Check what you need
 
 - A **64-bit Windows PC** with [Microsoft .NET 10 Desktop Runtime for Windows x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Choose **Desktop Runtime** on the download page. You only need the SDK if you plan to compile the project.
 - **Codex or Claude Code** for chat. If you prefer typing commands in PowerShell, you can skip the client setup.
 - A **licensed copy of the CSI application you use** for model work. You can start with just one product. The installation check works without opening a model.
 
-### 2. Download and check the files
+#### 2. Download and check the files
 
 Download [csix-v2.2.1-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.2.1/csix-v2.2.1-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
@@ -34,7 +130,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 
 Look for `"version": "2.2.1"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
-### 3. Connect your chat client
+#### 3. Connect your chat client
 
 Close the clients you plan to configure. In the same PowerShell window, choose **one** setup below.
 
@@ -53,7 +149,7 @@ Close the clients you plan to configure. In the same PowerShell window, choose *
 
 For just one client, use `-Client codex` or `-Client claude-code`. For just one product, replace `all` with `csibridge`, `sap2000` or `etabs`. If PowerShell blocks the script, follow the manual steps for [Codex](docs/setup.md#codex) or [Claude Code](docs/setup.md#claude-code). You can also configure [Claude Desktop and Antigravity](docs/setup.md#claude-desktop-and-antigravity).
 
-### 4. Ask your first question
+#### 4. Ask your first question
 
 Reopen your client and start a new chat. Try this before connecting to a model.
 
@@ -61,9 +157,29 @@ Reopen your client and start a new chat. Try this before connecting to a model.
 
 When you are ready, open a **copy** of a model in the matching CSI application. For example, with one ETABS model open, ask the following.
 
-> Attach to the open ETABS model. Show its file path and units, then list the story names and elevations. Do not edit, save or analyze the model.
+> Attach to the open ETABS model. Show its file path and units, then list the available tables that mention stories. Do not edit, save or analyze the model.
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
+
+## Capabilities
+
+| Task | What you can do | Example tools |
+| --- | --- | --- |
+| Inspect | Check the active model, its units and available load cases. | `status` · `list_load_cases` |
+| Model | Create a blank model or edit an unlocked model through CSI tables. | `new_blank_model` · `edit_table` |
+| Analyze | Run selected cases and check which ones finished. | `preflight_check` · `run_analysis` |
+| Review | Summarize results, filter table rows or export a CSV. | `summarize_results` · `get_table` |
+| Track changes | Save a checkpoint and compare model states before and after an edit. | `save_checkpoint` · `diff_model_state` |
+| Explore the API | Search installed help and check the arguments a method expects. | `search_api` · `api_doc` |
+
+[Browse all 10 toolsets and their access levels →](docs/tools.md)
+
+## Before changing a model
+
+- **Limit access.** Add `--read-only` for inspection. Profiles control tool visibility. Even `minimal` includes tools that can edit a model.
+- **Confirm the target.** Use `connect` with a PID when several instances are open. Check `status` and `preflight_check` before saving a checkpoint or making changes.
+- **Check completion.** When you pass `cases` to `run_analysis`, inspect `requested_cases_finished` and `incomplete_requested_cases` before using results. A solver call can return successfully while a case remains unfinished.
+- **Review changes.** Compare `snapshot_model_state` and `diff_model_state`. If a request times out, [check the model before retrying](docs/verification.md#timeouts-and-safe-retries).
 
 ## Technical specifications
 
@@ -74,6 +190,10 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 | ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 45 |
 
 These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 44 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
+
+## Architecture
+
+![A chat client or terminal starts csix.exe, which connects to one CSI product using COM or the optional CSiBridge plugin](docs/images/csix-architecture.svg)
 
 | Component | How it works |
 | --- | --- |
@@ -87,49 +207,17 @@ These are the versions used in earlier model tests. Other releases may expose di
 
 Prefer a terminal? The **command-line interface (CLI)** lets you call a tool directly. Run `.\csix\csix.exe --product etabs cli list` to see commands without opening ETABS.
 
-## Showcase
+## Documentation
 
-These examples use existing results. Start by asking the client to attach to the intended model, show its path and units, and stop if either is unexpected. The animated drawings above are illustrations. The numbers below come from earlier temporary-model runs.
+| I want to… | Open |
+| --- | --- |
+| Connect a client or undo an installation | [Setup and rollback](docs/setup.md) |
+| Decide which tools to enable | [Profiles](docs/setup.md#choose-a-profile) · [Tool directory](docs/tools.md) |
+| Use PowerShell instead of chat | [CLI examples](https://github.com/swiftxzs/csix-mcp/blob/main/CSiBridge.Mcp/SKILL.md) |
+| Load the plugin inside CSiBridge | [Plugin instructions](docs/verification.md#csibridge-plugin) |
+| Build the project or check test coverage | [Build and verification](docs/verification.md) · [GitHub Actions](https://github.com/swiftxzs/csix-mcp/actions) |
 
-### CSiBridge · Find the moving-load envelope
-
-> List the cuts on BOBJ1. For cut 8, show both MOVE1 envelope rows with their step types and M3 values. Keep the model unchanged.
-
-Use `get_bridge_super_cut_results` with `kind="locations"` to check the one-based cut index. Then request forces with these arguments.
-
-```json
-{"bridge_name":"BOBJ1","kind":"forces","cut_index":8,"cases":["MOVE1"]}
-```
-
-On a 24 m concrete box girder, cut 8 returned **0.00 kN·m** for the minimum M3 and **5,446.52 kN·m** for the maximum. These values apply only to cut 8. Compare all cuts to find the maximum across the bridge.
-
-<details>
-<summary>Watch the earlier CSiBridge 27 desktop recording (v1.3.0)</summary>
-
-![Five-step desktop recording of a separate three-span CSiBridge model, from connection to results](docs/images/csibridge-mcp-demo.gif)
-
-The recording uses a separate 30 + 42 + 30 m bridge. Its server name and tool count predate v2.2.0.
-
-</details>
-
-### SAP2000 · Check the first mode
-
-> Find the solved eigenvalue case. Report the first period, frequency and final cumulative X and Y mass fractions. Flag missing results and leave the solver idle.
-
-`modal_summary` accepts `{"cases":["CSIXMODES"]}`. Substitute the case name from `list_load_cases`. The 3 m cantilever example returned **3 modes** and a first period of **0.7413 s**. A cumulative mass fraction of `1.0` means 100%.
-
-### ETABS · Locate the governing story drift
-
-> List the stories and heights. For the selected lateral case, identify the largest absolute drift in each direction. Include the story, load case and step in the answer.
-
-Use `stories` for elevations and heights, then `get_results` with `{"function":"story_drifts","cases":["EQX"]}`. Replace `EQX` with a solved case. Keep the original rows when identifying the governing story. An envelope alone can lose the row context.
-
-## Before changing a model
-
-- **Limit access.** Add `--read-only` for inspection. Profiles control tool visibility. Even `minimal` includes tools that can edit a model.
-- **Confirm the target.** Use `connect` with a PID when several instances are open. Check `status` and `preflight_check` before saving a checkpoint or making changes.
-- **Check completion.** When you pass `cases` to `run_analysis`, inspect `requested_cases_finished` and `incomplete_requested_cases` before using results. A solver call can return successfully while a case remains unfinished.
-- **Review changes.** Compare `snapshot_model_state` and `diff_model_state`. If a request times out, [check the model before retrying](docs/verification.md#timeouts-and-safe-retries).
+**Found a problem?** [Open an issue](https://github.com/swiftxzs/csix-mcp/issues/new) with the csix version, CSI product and version, client, and steps to reproduce it. Remove private model paths and project data before sharing logs.
 
 ## License and credits
 

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="454" viewBox="0 0 1200 454" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="392" viewBox="0 62 1200 392" role="img" aria-labelledby="title desc">
   <title id="title">csix-mcp · Structural analysis from MCP and the command line</title>
   <desc id="desc">A moving load crosses a cable-stayed bridge, a frame sways in its first mode, and a floor is highlighted in a building. These are schematic illustrations.</desc>
   <style>
@@ -36,13 +36,14 @@
     </g>
     <path id="columns" d="M-102 0V-160M-62 11V-149M-22 21V-139M18 32V-128M60 16V-144M102 0V-160"/>
   </defs>
-  <rect width="1200" height="454" rx="18" fill="#091c2c"/>
-  <rect y="97" width="1200" height="264" fill="url(#grid)"/>
-  <path stroke="#335469" d="M0 96H1200M0 361H1200M400 120V338M800 120V338"/>
-  <path d="M42 65L64 28 86 65H42L75 46" fill="none" stroke="#91e2ef" stroke-width="3"/>
-  <circle cx="64" cy="28" r="5" fill="#ffbf62"/>
-  <text x="104" y="63" font-size="46" font-weight="700" letter-spacing="-1.6">csix-mcp</text>
-  <text x="1156" y="55" text-anchor="end" class="mono" letter-spacing="2">WINDOWS x64  /  MCP + CLI</text>
+  <rect y="62" width="1200" height="392" rx="18" fill="#091c2c"/>
+  <rect y="96" width="1200" height="265" fill="url(#grid)"/>
+  <path stroke="#335469" d="M0 361H1200M400 90V426M800 90V426"/>
+  <g class="mono" style="letter-spacing:2px">
+    <text x="28" y="99" style="fill:#ffbf62">01 / BRIDGE</text>
+    <text x="428" y="99" style="fill:#ffbf62">02 / FRAME</text>
+    <text x="828" y="99" style="fill:#ffbf62">03 / TOWER</text>
+  </g>
   <!-- Moving load -->
   <use xlink:href="#tower" x="124"/><use xlink:href="#tower" x="276"/>
   <path class="structure" d="M38 272H362L356 280H44Z" fill="#24516b"/>
