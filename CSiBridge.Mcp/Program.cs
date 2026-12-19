@@ -6,6 +6,8 @@ namespace CSiBridge.Mcp;
 
 internal static class Program
 {
+    internal static readonly string AppVersion = typeof(Program).Assembly.GetName().Version!.ToString(3);
+
     private static readonly Dictionary<string, HashSet<string>> Profiles = new(StringComparer.OrdinalIgnoreCase)
     {
         ["minimal"] = new(StringComparer.OrdinalIgnoreCase)
@@ -164,7 +166,7 @@ internal static class Program
         var docs = new CsiDocs(com.InstallDir, productCfg);
         var safety = new TargetSafety();
         var baker = new ToolBaker();
-        var server = new McpServer($"csix-{productCfg.Key}", "2.1.0", new McpServerOptions
+        var server = new McpServer($"csix-{productCfg.Key}", Program.AppVersion, new McpServerOptions
         {
             ReadOnlyMode = readOnly,
             EnabledToolsets = toolsets,
@@ -191,7 +193,7 @@ internal static class Program
         // Non-blocking background update check (never delays stdio startup or auto-installs)
         _ = Task.Run(async () =>
         {
-            var upd = await new UpdateChecker("2.1.0").CheckAsync();
+            var upd = await new UpdateChecker(Program.AppVersion).CheckAsync();
             if (upd.UpdateAvailable && !string.IsNullOrWhiteSpace(upd.LatestVersion))
             {
                 Console.Error.WriteLine($"[update] New version v{upd.LatestVersion} available (current v{upd.CurrentVersion}): {upd.ReleaseUrl}");

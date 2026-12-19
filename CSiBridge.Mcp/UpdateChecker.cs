@@ -30,7 +30,7 @@ public sealed class UpdateChecker
 
     static UpdateChecker()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("csix-mcp/2.1.0");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd($"csix-mcp/{Program.AppVersion}");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 

@@ -12,7 +12,7 @@ public static class RvtStyleTools
 {
     public static void RegisterAll(McpServer server, CsiBridgeCom com, CsiDocs docs, TargetSafety safety, ToolBaker baker)
     {
-        var updater = new UpdateChecker("2.1.0");
+        var updater = new UpdateChecker(Program.AppVersion);
 
         // --- Meta & Multi-Instance Target Pinning ---
         server.AddTool(new McpToolDef
@@ -38,7 +38,7 @@ public static class RvtStyleTools
                     return new Dictionary<string, object?>
                     {
                         ["ok"] = true,
-                        ["server"] = $"csix-{com.ProductCfg.Key} v2.1.0 (C# / .NET 10)",
+                        ["server"] = $"csix-{com.ProductCfg.Key} v{Program.AppVersion} (C# / .NET 10)",
                         ["product"] = com.Product,
                         ["read_only_mode"] = server.Options.ReadOnlyMode,
                         ["tools_registered"] = server.Tools.Count,
