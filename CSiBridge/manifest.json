@@ -1,0 +1,35 @@
+{
+  "manifest_version": "0.4",
+  "name": "csi-csibridge",
+  "display_name": "CSiBridge (unofficial)",
+  "version": "1.0.0",
+  "description": "Lets AI drive CSiBridge through the CSI API: build and edit bridge and structural models, run analyses and design, read database tables and results. Unofficial, not affiliated with Computers and Structures, Inc.",
+  "long_description": "Connects an MCP client to a local CSiBridge installation through its COM API (CSiBridge1). Attach to a running CSiBridge window or start a new instance, build or edit bridge and structural models (including Bridge Modeler layout lines, deck sections, lanes, abutments, bents and bridge objects), run analysis and concrete/steel/shell design, and read any database table or Results function including bridge superstructure cut forces and stresses. A generic call_api tool reaches every function of the API, and search_api/api_doc index both the core CSI OAPI and Bridge Modeler help files of your own installation. Requires Windows and a licensed CSiBridge. Unofficial tool, not affiliated with or endorsed by Computers and Structures, Inc.",
+  "author": {
+    "name": "Vassilis K. Papanikolaou (upstream csi-mcp) + CSiBridge port",
+    "url": "https://github.com/rclab-auth/csi-mcp"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rclab-auth/csi-mcp"
+  },
+  "homepage": "https://github.com/rclab-auth/csi-mcp",
+  "license": "MIT",
+  "icon": "icon.png",
+  "server": {
+    "type": "uv",
+    "entry_point": "src/csibridge_mcp.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "src/csibridge_mcp.py"]
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["win32"],
+    "runtimes": {
+      "python": ">=3.10"
+    }
+  },
+  "keywords": ["csibridge", "bridge-engineering", "structural-analysis", "finite-elements", "csi", "structural-engineering"]
+}

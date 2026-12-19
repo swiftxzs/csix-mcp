@@ -1,0 +1,10 @@
+dist/
+__pycache__/
+*.pyc
+.venv/
+uv.lock
+validation/models/
+bin/
+obj/
+.vs/
+*.user

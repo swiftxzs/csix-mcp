@@ -1,0 +1,652 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using static CSiBridge.Mcp.SchemaBuilder;
+
+namespace CSiBridge.Mcp;
+
+/// <summary>
+/// rvt-mcp-inspired governance, targeting, checkpointing, auditing, batching,
+/// ToolBaker, reporting tools, and built-in MCP workflow prompts.
+/// </summary>
+public static class RvtStyleTools
+{
+    public static void RegisterAll(McpServer server, CsiBridgeCom com, CsiDocs docs, TargetSafety safety, ToolBaker baker)
+    {
+        // --- Meta & Multi-Instance Target Pinning ---
+        server.AddTool(new McpToolDef
+        {
+            Name = "health",
+            Toolset = "meta",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Comprehensive gateway health check: server version, mode (--read-only, enabled toolsets), CSiBridge install/OAPI version, " +
+                          "running instances count, active connection & target pin status.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            {
+                var status = com.Status();
+                var running = TargetSafety.ListAvailableTargets();
+                return new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["server"] = "csi-csibridge (C# / .NET 10)",
+                    ["read_only_mode"] = server.Options.ReadOnlyMode,
+                    ["tools_registered"] = server.Tools.Count,
+                    ["prompts_registered"] = server.Prompts.Count,
+                    ["max_response_chars"] = server.Options.MaxResponseChars,
+                    ["running_csibridge_instances"] = running.Count,
+                    ["target_pin"] = safety.GetCurrentTarget(com),
+                    ["status"] = status
+                };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "list_available_targets",
+            Toolset = "meta",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "List running CSiBridge Windows instances with target_id, PID, window title, start time, and executable path.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => Task.FromResult<object?>(new Dictionary<string, object?>
+            {
+                ["targets"] = TargetSafety.ListAvailableTargets()
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "switch_target",
+            Toolset = "meta",
+            ReadOnly = true,
+            Description = "Bind this MCP server to a specific running CSiBridge instance by PID and pin its active model path. " +
+                          "Changing from an already-pinned instance or model requires rebind=true.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["pid"] = Int("Target CSiBridge process ID (omit to attach to active instance)"),
+                ["expected_model"] = Str("Optional expected full .bdb model path; fails if active model differs"),
+                ["verify"] = Bool("Verify host and active model for write operations", true),
+                ["rebind"] = Bool("Explicitly accept switching from an already-pinned instance or model", false)
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() => safety.SwitchTarget(
+                com,
+                GetIntOpt(args, "pid"),
+                GetStrOpt(args, "expected_model"),
+                GetBool(args, "verify", true),
+                GetBool(args, "rebind", false)))
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_current_target",
+            Toolset = "meta",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Inspect the current pinned CSiBridge PID, pinned model path, active model path, and whether the pin still matches.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() => safety.GetCurrentTarget(com))
+        });
+
+        // --- Local Checkpoints ---
+        server.AddTool(new McpToolDef
+        {
+            Name = "save_checkpoint",
+            Toolset = "checkpoints",
+            ReadOnly = false,
+            Description = "Save a timestamped local .bdb checkpoint snapshot of the active CSiBridge model before major edits.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["label"] = Str("Short checkpoint label (e.g. 'before-girder-resize')", null, "checkpoint"),
+                ["save_current_first"] = Bool("Save the active model to disk before copying checkpoint", true)
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() => safety.SaveCheckpoint(
+                com,
+                GetStr(args, "label", "checkpoint"),
+                GetBool(args, "save_current_first", true)))
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "manage_checkpoints",
+            Toolset = "checkpoints",
+            ReadOnly = false,
+            Description = "List, restore, delete, or prune local .bdb checkpoints for the active CSiBridge model.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["action"] = Str("Checkpoint action", ["list", "restore", "delete", "prune"], "list"),
+                ["checkpoint_id"] = Str("Checkpoint ID (required for restore/delete)"),
+                ["keep_latest"] = Int("Number of newest checkpoints to keep when action='prune'", 5)
+            }, ["action"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var action = RequireStr(args, "action");
+                string? modelFile = null;
+                try { modelFile = com.Status().GetValueOrDefault("model_file")?.ToString(); } catch { }
+
+                if (action == "list")
+                    return new Dictionary<string, object?> { ["checkpoints"] = safety.ListCheckpoints(modelFile) };
+
+                if (action == "restore")
+                    return safety.RestoreCheckpoint(com, RequireStr(args, "checkpoint_id"), modelFile);
+
+                if (action == "delete")
+                {
+                    var id = RequireStr(args, "checkpoint_id");
+                    return new Dictionary<string, object?> { ["deleted"] = safety.DeleteCheckpoint(id, modelFile), ["checkpoint_id"] = id };
+                }
+
+                if (action == "prune")
+                {
+                    int keep = Math.Max(0, GetInt(args, "keep_latest", 5));
+                    var all = safety.ListCheckpoints(modelFile);
+                    int removed = 0;
+                    foreach (var cp in all.Skip(keep))
+                        if (safety.DeleteCheckpoint(cp.Id, modelFile)) removed++;
+                    return new Dictionary<string, object?> { ["removed"] = removed, ["remaining"] = Math.Min(all.Count, keep) };
+                }
+
+                throw new CsiError($"Unknown checkpoint action '{action}'");
+            })
+        });
+
+        // --- Model Audit, Change Impact Survey & Change Ledger ---
+        server.AddTool(new McpToolDef
+        {
+            Name = "audit_model",
+            Toolset = "audit",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Comprehensive CSiBridge model health audit: lock state, bridge objects with pending updates, locked bridge objects, " +
+                          "unanalyzed/failed load cases, active bridge design codes, and element/component counts.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            {
+                var status = com.Status();
+                if (status["connected"] is not true)
+                    throw new CsiError("Not connected to CSiBridge : call connect first");
+
+                var warnings = new List<string>();
+                var pending = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges");
+                var lockedBridgeObjs = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsLockedForUpdate");
+                var bridges = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetNameList");
+
+                if (pending.Count > 0)
+                    warnings.Add($"{pending.Count} bridge object(s) have pending changes and need update_bridge_object: [{string.Join(", ", pending)}]");
+
+                var statusOut = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var cNames = (CsiBridgeCom.Pick(statusOut, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
+                var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
+                var notRun = new List<string>();
+                var failed = new List<string>();
+                for (int i = 0; i < Math.Min(cNames.Count, cCodes.Count); i++)
+                {
+                    if (cCodes[i] == 1) notRun.Add(cNames[i]);
+                    else if (cCodes[i] is 2 or 3) failed.Add(cNames[i]);
+                }
+
+                if (failed.Count > 0)
+                    warnings.Add($"{failed.Count} load case(s) could not start or did not finish: [{string.Join(", ", failed)}]");
+                if (string.IsNullOrWhiteSpace(status.GetValueOrDefault("model_file")?.ToString()))
+                    warnings.Add("Model has not been saved to disk yet (required before running analysis or checkpoints).");
+
+                int SafeCount(string path)
+                {
+                    try { return Convert.ToInt32(com.Invoke(path).Ret ?? 0); }
+                    catch { return -1; }
+                }
+
+                return new Dictionary<string, object?>
+                {
+                    ["model_file"] = status.GetValueOrDefault("model_file"),
+                    ["present_units"] = status.GetValueOrDefault("present_units"),
+                    ["model_locked"] = status.GetValueOrDefault("model_locked"),
+                    ["warnings_count"] = warnings.Count,
+                    ["warnings"] = warnings,
+                    ["bridge_objects"] = bridges,
+                    ["bridge_objects_pending_update"] = pending,
+                    ["bridge_objects_locked_for_update"] = lockedBridgeObjs,
+                    ["counts"] = new Dictionary<string, int>
+                    {
+                        ["points"] = SafeCount("PointObj.Count"),
+                        ["frames"] = SafeCount("FrameObj.Count"),
+                        ["areas"] = SafeCount("AreaObj.Count"),
+                        ["links"] = SafeCount("LinkObj.Count"),
+                        ["tendons"] = SafeCount("TendonObj.Count"),
+                        ["cables"] = SafeCount("CableObj.Count"),
+                        ["load_patterns"] = SafeNameList(com, "LoadPatterns.GetNameList").Count,
+                        ["load_cases"] = cNames.Count,
+                        ["load_combos"] = SafeNameList(com, "RespCombo.GetNameList").Count
+                    },
+                    ["load_cases_not_run"] = notRun,
+                    ["load_cases_failed_or_unfinished"] = failed
+                };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "survey_change_impact",
+            Toolset = "audit",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Survey what depends on a named item (material, deck_section, layout_line, load_pattern, load_case, bridge_object) before modifying or deleting it.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["item_type"] = Str("Type of item to survey", ["material", "deck_section", "layout_line", "load_pattern", "load_case", "bridge_object"]),
+                ["name"] = Str("Exact name of the item")
+            }, ["item_type", "name"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var itemType = RequireStr(args, "item_type");
+                var name = RequireStr(args, "name");
+                var impacts = new Dictionary<string, object?>
+                {
+                    ["item_type"] = itemType,
+                    ["name"] = name,
+                    ["model_locked"] = com.Status().GetValueOrDefault("model_locked")
+                };
+
+                var bridges = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetNameList");
+                if (itemType is "layout_line" or "deck_section" or "bridge_object")
+                {
+                    var dependentBridges = new List<string>();
+                    foreach (var b in bridges)
+                    {
+                        if (itemType == "bridge_object" && b.Equals(name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            dependentBridges.Add(b);
+                            continue;
+                        }
+                        if (itemType == "layout_line")
+                        {
+                            try
+                            {
+                                var ll = com.Invoke("BridgeModeler_1.BridgeObject.GetLayoutLine", new Dictionary<string, object?> { ["Name"] = b }).Outputs;
+                                if (ll.Values.OfType<string>().Any(v => v.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                                    dependentBridges.Add(b);
+                            }
+                            catch { }
+                        }
+                        else if (itemType == "deck_section")
+                        {
+                            try
+                            {
+                                var ds = com.Invoke("BridgeModeler_1.BridgeObject.GetDeckSectionAssigns", new Dictionary<string, object?> { ["Name"] = b }).Outputs;
+                                if (ds.Values.OfType<List<object?>>().Any(l => l.Any(v => string.Equals(v?.ToString(), name, StringComparison.OrdinalIgnoreCase))))
+                                    dependentBridges.Add(b);
+                            }
+                            catch { }
+                        }
+                    }
+                    impacts["dependent_bridge_objects"] = dependentBridges;
+                }
+
+                if (itemType is "load_pattern" or "load_case")
+                {
+                    var combos = SafeNameList(com, "RespCombo.GetNameList");
+                    var dependentCombos = new List<string>();
+                    foreach (var cb in combos)
+                    {
+                        try
+                        {
+                            var cl = com.Invoke("RespCombo.GetCaseList", new Dictionary<string, object?> { ["Name"] = cb }).Outputs;
+                            if (cl.Values.OfType<List<object?>>().Any(l => l.Any(v => string.Equals(v?.ToString(), name, StringComparison.OrdinalIgnoreCase))))
+                                dependentCombos.Add(cb);
+                        }
+                        catch { }
+                    }
+                    impacts["dependent_load_combos"] = dependentCombos;
+                }
+
+                impacts["recommendation"] = "Create a checkpoint with save_checkpoint before applying destructive edits; unlock model if locked, then run update_bridge_object if Bridge Modeler components changed.";
+                return impacts;
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "record_change",
+            Toolset = "audit",
+            ReadOnly = false,
+            Description = "Append an explicit entry to the local CSiBridge MCP change ledger (changes.jsonl) for traceability.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["category"] = Str("Change category (e.g. 'geometry', 'loads', 'sections', 'design')"),
+                ["summary"] = Str("One-line description of the change"),
+                ["affected_objects"] = ArrayOf("string", "Optional list of affected bridge/frame/load names"),
+                ["details"] = Str("Optional extra details")
+            }, ["category", "summary"]),
+            Handler = args => Task.FromResult<object?>(safety.RecordChange(
+                RequireStr(args, "category"),
+                RequireStr(args, "summary"),
+                null,
+                GetStrList(args, "affected_objects"),
+                GetStrOpt(args, "details")))
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_change_records",
+            Toolset = "audit",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Read recent entries from the local CSiBridge MCP change ledger.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["limit"] = Int("Maximum records to return", 50),
+                ["category"] = Str("Optional category filter")
+            }),
+            Handler = args => Task.FromResult<object?>(new Dictionary<string, object?>
+            {
+                ["records"] = safety.GetChangeRecords(GetInt(args, "limit", 50), GetStrOpt(args, "category"))
+            })
+        });
+
+        // --- Batch Execution ---
+        server.AddTool(new McpToolDef
+        {
+            Name = "batch_execute",
+            Toolset = "meta",
+            ReadOnly = false,
+            Description = "Execute a sequence of MCP tool calls (including call_api) in one round-trip with optional automatic pre-batch checkpoint and stop-on-error.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["steps"] = ArrayOf("object", "Ordered list of {tool: string, args: object} steps"),
+                ["stop_on_error"] = Bool("Stop executing remaining steps after the first error", true),
+                ["checkpoint_before"] = Bool("Save a local .bdb checkpoint before running the batch", false),
+                ["checkpoint_label"] = Str("Optional checkpoint label", null, "before_batch")
+            }, ["steps"]),
+            Handler = async args =>
+            {
+                if (args["steps"] is not JsonArray stepsArr || stepsArr.Count == 0)
+                    throw new CsiError("steps must be a non-empty array");
+
+                CheckpointMeta? cp = null;
+                if (GetBool(args, "checkpoint_before", false))
+                    cp = await com.Sta.RunAsync(() => safety.SaveCheckpoint(com, GetStr(args, "checkpoint_label", "before_batch")));
+
+                bool stopOnError = GetBool(args, "stop_on_error", true);
+                var results = new List<Dictionary<string, object?>>();
+                int succeeded = 0;
+
+                for (int i = 0; i < stepsArr.Count; i++)
+                {
+                    if (stepsArr[i] is not JsonObject stepObj)
+                        throw new CsiError($"Step {i + 1} must be an object with 'tool' and optional 'args'");
+
+                    var toolName = stepObj["tool"]?.GetValue<string>()
+                        ?? throw new CsiError($"Step {i + 1} is missing 'tool'");
+                    if (toolName == "batch_execute")
+                        throw new CsiError("Nested batch_execute is not allowed");
+
+                    var stepArgs = stepObj["args"] as JsonObject ?? new JsonObject();
+                    var sw = Stopwatch.StartNew();
+                    try
+                    {
+                        var outVal = await server.InvokeToolInternalAsync(toolName, stepArgs);
+                        sw.Stop();
+                        succeeded++;
+                        results.Add(new Dictionary<string, object?>
+                        {
+                            ["step"] = i + 1,
+                            ["tool"] = toolName,
+                            ["ok"] = true,
+                            ["elapsed_ms"] = sw.ElapsedMilliseconds,
+                            ["result"] = outVal
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        sw.Stop();
+                        results.Add(new Dictionary<string, object?>
+                        {
+                            ["step"] = i + 1,
+                            ["tool"] = toolName,
+                            ["ok"] = false,
+                            ["elapsed_ms"] = sw.ElapsedMilliseconds,
+                            ["error"] = ex.Message
+                        });
+                        if (stopOnError)
+                            break;
+                    }
+                }
+
+                return new Dictionary<string, object?>
+                {
+                    ["checkpoint"] = cp,
+                    ["steps_total"] = stepsArr.Count,
+                    ["steps_succeeded"] = succeeded,
+                    ["results"] = results
+                };
+            }
+        });
+
+        // --- Structured Task Reports ---
+        server.AddTool(new McpToolDef
+        {
+            Name = "report_task_result",
+            Toolset = "reports",
+            ReadOnly = true,
+            Description = "Save a structured Markdown engineering report for a completed, failed, or cancelled CSiBridge job. Local file only; never modifies any model.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["task_id"] = Str("Unique job identifier (resending replaces that report)"),
+                ["outcome"] = Str("Job outcome", ["completed", "failed", "cancelled"], "completed"),
+                ["summary"] = Str("One-line report summary"),
+                ["body"] = Str("Optional Markdown report body (tables, findings, results)")
+            }, ["task_id", "outcome", "summary"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                string? modelFile = null;
+                try { modelFile = com.Status().GetValueOrDefault("model_file")?.ToString(); } catch { }
+                return safety.SaveReport(
+                    RequireStr(args, "task_id"),
+                    RequireStr(args, "outcome"),
+                    RequireStr(args, "summary"),
+                    GetStrOpt(args, "body"),
+                    modelFile);
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_report_history",
+            Toolset = "reports",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "List previously saved CSiBridge task reports.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["limit"] = Int("Maximum reports to return", 20)
+            }),
+            Handler = args => Task.FromResult<object?>(new Dictionary<string, object?>
+            {
+                ["reports"] = safety.GetReportHistory(GetInt(args, "limit", 20))
+            })
+        });
+
+        // --- ToolBaker (Reusable Parameterized Workflows) ---
+        server.AddTool(new McpToolDef
+        {
+            Name = "save_baked_tool",
+            Toolset = "toolbaker",
+            ReadOnly = false,
+            Description = "Save a reusable parameterized CSiBridge workflow (steps of {tool, args, continue_on_error} with {{param}} placeholders).",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["name"] = Str("Unique baked tool name (letters, digits, - or _)"),
+                ["description"] = Str("What this baked workflow does"),
+                ["parameters"] = ArrayOf("string", "Optional list of parameter names used as {{param}} in step args"),
+                ["steps"] = ArrayOf("object", "List of {tool: string, args: object, continue_on_error?: bool}")
+            }, ["name", "description", "steps"]),
+            Handler = args =>
+            {
+                var steps = new List<BakedStep>();
+                if (args["steps"] is JsonArray ja)
+                {
+                    foreach (var item in ja)
+                    {
+                        if (item is JsonObject jo)
+                        {
+                            steps.Add(new BakedStep
+                            {
+                                Tool = jo["tool"]?.GetValue<string>() ?? "call_api",
+                                Args = (jo["args"] as JsonObject)?.DeepClone() as JsonObject ?? new JsonObject(),
+                                ContinueOnError = jo["continue_on_error"]?.GetValue<bool>() ?? false
+                            });
+                        }
+                    }
+                }
+                var def = baker.Save(RequireStr(args, "name"), RequireStr(args, "description"), GetStrList(args, "parameters") ?? [], steps);
+                return Task.FromResult<object?>(def);
+            }
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "list_baked_tools",
+            Toolset = "toolbaker",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "List all saved personal CSiBridge baked tools.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => Task.FromResult<object?>(new Dictionary<string, object?>
+            {
+                ["baked_tools"] = baker.List()
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "run_baked_tool",
+            Toolset = "toolbaker",
+            ReadOnly = false,
+            Description = "Execute a saved baked tool by name, substituting {{param}} placeholders with params.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["name"] = Str("Baked tool name"),
+                ["params"] = SchemaBuilder.Object()
+            }, ["name"]),
+            Handler = async args => await baker.RunAsync(server, RequireStr(args, "name"), args["params"] as JsonObject)
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "delete_baked_tool",
+            Toolset = "toolbaker",
+            ReadOnly = false,
+            Destructive = true,
+            Description = "Delete a saved baked tool by name.",
+            InputSchema = SchemaBuilder.Object(new() { ["name"] = Str("Baked tool name") }, ["name"]),
+            Handler = args =>
+            {
+                var name = RequireStr(args, "name");
+                return Task.FromResult<object?>(new Dictionary<string, object?>
+                {
+                    ["deleted"] = baker.Delete(name),
+                    ["name"] = name
+                });
+            }
+        });
+
+        // --- Built-in MCP Workflow Prompts ---
+        server.AddPrompt(new McpPromptDef
+        {
+            Name = "bridge_model_audit",
+            Description = "Run a comprehensive health, pending-update, load-case, and design-code audit of the open CSiBridge model.",
+            Render = _ =>
+                "1. Call `health` and `bridge_summary` to inspect the active CSiBridge model.\n" +
+                "2. Call `audit_model` to check pending bridge object updates, lock state, unanalyzed/failed load cases, and element counts.\n" +
+                "3. Call `list_load_patterns` and `list_load_cases`.\n" +
+                "4. Summarize all findings and warnings, and save a structured report via `report_task_result`."
+        });
+
+        server.AddPrompt(new McpPromptDef
+        {
+            Name = "safe_bridge_edit",
+            Description = "Safe CSiBridge edit workflow: checkpoint -> impact survey -> unlock -> edit -> update bridge object -> verify.",
+            Arguments = [new McpPromptArg { Name = "change_goal", Description = "Describe the intended model edit", Required = true }],
+            Render = args =>
+            {
+                var goal = args["change_goal"]?.GetValue<string>() ?? "(unspecified edit)";
+                return
+                    $"Goal: {goal}\n\n" +
+                    "Follow this safe CSiBridge editing loop:\n" +
+                    "1. Call `status` and `save_checkpoint` before making any modification.\n" +
+                    "2. Call `survey_change_impact` on the target material, deck section, layout line, load pattern, or bridge object.\n" +
+                    "3. If the model is locked, unlock it with `set_model_locked(locked=false)`.\n" +
+                    "4. Look up exact API signatures with `search_api` / `api_doc`, then apply edits via `call_api` or `edit_table`.\n" +
+                    "5. If Bridge Modeler objects were edited, call `update_bridge_object`.\n" +
+                    "6. Record the change with `record_change` and verify with `audit_model`.";
+            }
+        });
+
+        server.AddPrompt(new McpPromptDef
+        {
+            Name = "superstructure_results_review",
+            Description = "Review bridge superstructure cut forces, stresses, base reactions, and modal periods.",
+            Arguments = [new McpPromptArg { Name = "bridge_name", Description = "Bridge object name", Required = true }],
+            Render = args =>
+            {
+                var b = args["bridge_name"]?.GetValue<string>() ?? "BOBJ1";
+                return
+                    $"Review structural results for bridge object `{b}`:\n" +
+                    $"1. Call `get_bridge_super_cut_results(bridge_name='{b}', kind='locations')` to inspect cut stations.\n" +
+                    $"2. Query key cuts (abutments, mid-spans, piers) with `get_bridge_super_cut_results(kind='forces')` and `kind='longit_stress'`.\n" +
+                    "3. Call `get_results(function='base_react')` and `get_results(function='modal_periods')`.\n" +
+                    "4. Present a concise summary table and save it via `report_task_result`.";
+            }
+        });
+
+        server.AddPrompt(new McpPromptDef
+        {
+            Name = "staged_construction_check",
+            Description = "Inspect staged construction load cases, active segments, and survey point deflections.",
+            Render = _ =>
+                "1. Call `list_load_cases` and identify all Nonlinear Staged Construction load cases.\n" +
+                "2. Use `search_api('StagedConstruction')` and `api_doc('BridgeModeler_1.BridgeObject.GetActiveSegments')` / `GetSurveyPointsDeflections`.\n" +
+                "3. Inspect relevant database tables via `list_tables(contains='Stage')` and `get_table`.\n" +
+                "4. Summarize construction stage sequence, active segments, and key deflections."
+        });
+    }
+
+    private static List<string> SafeNameList(CsiBridgeCom com, string path)
+    {
+        try
+        {
+            var outDict = com.Invoke(path).Outputs;
+            foreach (var v in outDict.Values)
+            {
+                if (v is List<object?> list)
+                    return list.Select(x => x?.ToString() ?? "").Where(s => s.Length > 0).ToList();
+            }
+        }
+        catch { }
+        return [];
+    }
+
+    private static string RequireStr(JsonObject args, string key) =>
+        args[key]?.GetValue<string>() ?? throw new ArgumentException($"Missing required parameter '{key}'");
+
+    private static string GetStr(JsonObject args, string key, string fallback) =>
+        args[key]?.GetValue<string>() ?? fallback;
+
+    private static string? GetStrOpt(JsonObject args, string key) =>
+        args[key]?.GetValue<string>();
+
+    private static bool GetBool(JsonObject args, string key, bool fallback) =>
+        args[key]?.GetValue<bool>() ?? fallback;
+
+    private static int GetInt(JsonObject args, string key, int fallback) =>
+        args[key]?.GetValue<int>() ?? fallback;
+
+    private static int? GetIntOpt(JsonObject args, string key) =>
+        args[key] is JsonValue jv && jv.TryGetValue<int>(out var v) ? v : null;
+
+    private static List<string>? GetStrList(JsonObject args, string key)
+    {
+        if (args[key] is not JsonArray ja) return null;
+        return ja.Select(x => x?.GetValue<string>() ?? "").ToList();
+    }
+}

@@ -1,0 +1,1072 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json.Nodes;
+using static CSiBridge.Mcp.SchemaBuilder;
+
+namespace CSiBridge.Mcp;
+
+public static class CsiBridgeTools
+{
+    private static readonly Dictionary<string, int> ItemTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Object"] = 0, ["Element"] = 1, ["Group"] = 2, ["Selection"] = 3
+    };
+
+    private static readonly Dictionary<int, string> CaseStatusNames = new()
+    {
+        [1] = "not run", [2] = "could not start", [3] = "not finished", [4] = "finished"
+    };
+
+    private static readonly Dictionary<string, (string Obj, string StartMethod, string TableWord)> DesignKinds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["concrete"] = ("DesignConcrete", "StartDesign", "Concrete Design"),
+        ["steel"] = ("DesignSteel", "StartDesign", "Steel Design"),
+        ["concrete_shell"] = ("DesignConcreteShell", "StartDesign", "Shell Design")
+    };
+
+    private static readonly Dictionary<string, string> ResultAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["joint_displ"] = "JointDispl",
+        ["joint_react"] = "JointReact",
+        ["frame_force"] = "FrameForce",
+        ["base_react"] = "BaseReact",
+        ["base_react_centroid"] = "BaseReactWithCentroid",
+        ["modal_periods"] = "ModalPeriod",
+        ["modal_participating_mass"] = "ModalParticipatingMassRatios",
+        ["area_force_shell"] = "AreaForceShell",
+        ["joint_accel"] = "JointAcc",
+        ["section_cut_analysis"] = "SectionCutAnalysis",
+        ["section_cut_design"] = "SectionCutDesign",
+        ["link_force"] = "LinkForce",
+        ["link_deformation"] = "LinkDeformation"
+    };
+
+    public static void RegisterAll(McpServer server, CsiBridgeCom com, CsiDocs docs)
+    {
+        var outDir = Environment.GetEnvironmentVariable("CSI_MCP_OUT")
+            ?? Path.Combine(Path.GetTempPath(), "csibridge-mcp");
+
+        Dictionary<string, object?> LimitRows(List<Dictionary<string, object?>> rows, int maxRows, string? csvPath, string stem)
+        {
+            if (rows.Count <= maxRows && string.IsNullOrWhiteSpace(csvPath))
+                return new() { ["count"] = rows.Count, ["rows"] = rows };
+
+            var path = string.IsNullOrWhiteSpace(csvPath)
+                ? Path.Combine(outDir, $"{stem}_{DateTime.Now:yyyyMMdd_HHmmss}.csv")
+                : csvPath;
+
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            var fields = rows.Count > 0 ? rows[0].Keys.ToList() : [];
+            using (var sw = new StreamWriter(path, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)))
+            {
+                sw.WriteLine(string.Join(",", fields.Select(CsvEscape)));
+                foreach (var r in rows)
+                    sw.WriteLine(string.Join(",", fields.Select(f => CsvEscape(r.GetValueOrDefault(f)?.ToString() ?? ""))));
+            }
+
+            int shown = Math.Min(maxRows, 50);
+            return new()
+            {
+                ["count"] = rows.Count,
+                ["csv_path"] = path,
+                ["rows"] = rows.Take(shown).ToList(),
+                ["truncated"] = rows.Count > shown
+            };
+        }
+
+        // 1. Connection & Lifecycle
+        server.AddTool(new McpToolDef
+        {
+            Name = "connect",
+            Toolset = "core",
+            ReadOnly = true,
+            Description = "Connect to CSiBridge. mode 'attach' uses the running instance (or the one with process id pid), " +
+                          "mode 'start' launches a new instance (optionally a specific CSiBridge.exe in program_path). Returns status.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["mode"] = Str("attach or start", ["attach", "start"], "attach"),
+                ["pid"] = Int("Optional process ID for attach"),
+                ["program_path"] = Str("Optional path to CSiBridge.exe for start"),
+                ["visible"] = Bool("Whether the CSiBridge window is visible on start", true),
+                ["units"] = Str("Initial units when starting (e.g. kN_m_C, kip_ft_F)", null, "kN_m_C")
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() => com.Connect(
+                GetStr(args, "mode", "attach"),
+                GetIntOpt(args, "pid"),
+                GetStrOpt(args, "program_path"),
+                GetBool(args, "visible", true),
+                GetStr(args, "units", "kN_m_C")))
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "disconnect",
+            Toolset = "core",
+            ReadOnly = true,
+            Description = "Release the CSiBridge connection. close_app=true also closes CSiBridge without saving (only allowed if started by this server).",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["close_app"] = Bool("Close CSiBridge application if started by this server", false)
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() => com.Disconnect(GetBool(args, "close_app", false)))
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "status",
+            Toolset = "core",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Connection state, install directory, OAPI and program version, model file, present and database units, lock state.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() => com.Status())
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "open_model",
+            Description = "Open an existing CSiBridge model file (.bdb, .b2k, .$br).",
+            InputSchema = SchemaBuilder.Object(new() { ["path"] = Str("Full path to the model file") }, ["path"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                com.Checked("File.OpenFile", new Dictionary<string, object?> { ["FileName"] = RequireStr(args, "path") });
+                return com.Status();
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "new_blank_model",
+            Description = "Start a new blank CSiBridge model in the given units (e.g. kN_m_C, kN_mm_C, kip_ft_F). Discards unsaved changes.",
+            InputSchema = SchemaBuilder.Object(new() { ["units"] = Str("Units code", null, "kN_m_C") }),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var u = GetStr(args, "units", "kN_m_C");
+                if (!CsiBridgeCom.Units.TryGetValue(u, out var code))
+                    throw new CsiError($"Unknown units {u}");
+                com.Checked("InitializeNewModel", new Dictionary<string, object?> { ["Units"] = code });
+                com.Checked("File.NewBlank");
+                return com.Status();
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "new_bridge_model",
+            Description = "Create a new parametric bridge model via BridgeModeler_1.NewBridgeModel (layout line, deck section, abutments, bents, bridge object). " +
+                          "Use api_doc('BridgeModeler_1.NewBridgeModel') for SectionType enum options.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["units"] = Str("Units before creating the bridge model", null, "kN_m_C"),
+                ["start_station"] = Num("Start station along layout line", 0.0),
+                ["initial_bearing"] = Str("Initial bearing string (e.g. 'N90E' or '0')", null, "N90E"),
+                ["grade"] = Num("Longitudinal grade (%)", 0.0),
+                ["skew"] = Str("Support skew string (e.g. 'N0E' or '0')", null, "N0E"),
+                ["radius"] = Num("Horizontal curve radius (0 for straight)", 0.0),
+                ["superelevation"] = Num("Superelevation (%)", 0.0),
+                ["span_lengths"] = ArrayOf("number", "Array of span lengths in present units (e.g. [30, 30])"),
+                ["section_type"] = Int("Deck section type integer (use api_doc('BridgeModeler_1.NewBridgeModel'))", 0)
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var u = GetStr(args, "units", "kN_m_C");
+                if (CsiBridgeCom.Units.TryGetValue(u, out var code))
+                    com.Checked("InitializeNewModel", new Dictionary<string, object?> { ["Units"] = code });
+
+                double[] spans = args["span_lengths"] is JsonArray ja && ja.Count > 0
+                    ? ja.Select(x => x!.GetValue<double>()).ToArray()
+                    : [30.0];
+
+                var p = new Dictionary<string, object?>
+                {
+                    ["StartStation"] = GetNum(args, "start_station", 0.0),
+                    ["InitialBearing"] = GetStr(args, "initial_bearing", "N90E"),
+                    ["Grade"] = GetNum(args, "grade", 0.0),
+                    ["Skew"] = GetStr(args, "skew", "N0E"),
+                    ["Radius"] = GetNum(args, "radius", 0.0),
+                    ["Superelevation"] = GetNum(args, "superelevation", 0.0),
+                    ["SpanLength"] = spans,
+                    ["SectionType"] = GetInt(args, "section_type", 0)
+                };
+                var res = com.Checked("BridgeModeler_1.NewBridgeModel", p);
+                return new Dictionary<string, object?> { ["result"] = res, ["status"] = com.Status() };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "save_model",
+            Description = "Save the model to the given full path (.bdb). The path is mandatory.",
+            InputSchema = SchemaBuilder.Object(new() { ["path"] = Str("Full .bdb file path") }, ["path"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var path = RequireStr(args, "path");
+                com.Checked("File.Save", new Dictionary<string, object?> { ["FileName"] = path });
+                return new Dictionary<string, object?> { ["saved"] = path };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "set_units",
+            Description = "Set present units: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C.",
+            InputSchema = SchemaBuilder.Object(new() { ["units"] = Str("Units name") }, ["units"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var u = RequireStr(args, "units");
+                if (!CsiBridgeCom.Units.TryGetValue(u, out var code))
+                    throw new CsiError($"Unknown units {u}");
+                com.Checked("SetPresentUnits", new Dictionary<string, object?> { ["Units"] = code });
+                return new Dictionary<string, object?> { ["present_units"] = u };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "set_model_locked",
+            Description = "Lock or unlock the model (SetModelIsLocked). Unlocking deletes analysis results so the model can be edited.",
+            InputSchema = SchemaBuilder.Object(new() { ["locked"] = Bool("true to lock, false to unlock") }, ["locked"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var locked = GetBool(args, "locked", false);
+                com.Checked("SetModelIsLocked", new Dictionary<string, object?> { ["Lockit"] = locked });
+                return new Dictionary<string, object?> { ["model_locked"] = locked };
+            })
+        });
+
+        // 2. CSiBridge Parametric Bridge Modeler Tools
+        server.AddTool(new McpToolDef
+        {
+            Name = "bridge_summary",
+            Toolset = "bridge",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Complete overview of CSiBridge model components: bridge objects (with layout lines, span layout, pending changes), " +
+                          "layout lines, deck sections, variations, diaphragms, splices, bearings, restrainers, soil profiles, foundation springs, " +
+                          "abutments, bents, lanes, vehicles, vehicle classes, and active bridge design/rating/seismic codes.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            {
+                var bridgeNames = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetNameList");
+                if (bridgeNames.Count == 0)
+                    bridgeNames = SafeNameList(com, "BridgeObj.GetNameList");
+
+                var pending = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges")
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var lockedObjs = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsLockedForUpdate")
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                var bridges = new List<Dictionary<string, object?>>();
+                foreach (var name in bridgeNames)
+                {
+                    var item = new Dictionary<string, object?>
+                    {
+                        ["name"] = name,
+                        ["pending_changes"] = pending.Contains(name),
+                        ["locked_for_update"] = lockedObjs.Contains(name)
+                    };
+                    try
+                    {
+                        var ll = com.Invoke("BridgeModeler_1.BridgeObject.GetLayoutLine", new Dictionary<string, object?> { ["Name"] = name }).Outputs;
+                        item["layout_line"] = ll.Values.OfType<string>().FirstOrDefault();
+                    }
+                    catch { }
+                    try
+                    {
+                        var spans = com.Invoke("BridgeModeler_1.BridgeObject.GetSpanLayout", new Dictionary<string, object?> { ["Name"] = name }).Outputs;
+                        item["span_layout"] = spans;
+                    }
+                    catch { }
+                    bridges.Add(item);
+                }
+
+                return new Dictionary<string, object?>
+                {
+                    ["bridge_objects"] = bridges,
+                    ["layout_lines"] = SafeNameList(com, "BridgeModeler_1.LayoutLine.GetNameList"),
+                    ["deck_sections"] = SafeNameList(com, "BridgeModeler_1.DeckSection.GetNameList"),
+                    ["variations"] = SafeNameList(com, "BridgeModeler_1.Variation.GetNameList"),
+                    ["diaphragms"] = SafeNameList(com, "BridgeModeler_1.Diaphragm.GetNameList"),
+                    ["splices"] = SafeNameList(com, "BridgeModeler_1.Splice.GetNameList"),
+                    ["bearings"] = SafeNameList(com, "BridgeModeler_1.Bearing.GetNameList"),
+                    ["restrainers"] = SafeNameList(com, "BridgeModeler_1.Restrainer.GetNameList"),
+                    ["soil_profiles"] = SafeNameList(com, "BridgeModeler_1.SoilProfile.GetNameList"),
+                    ["foundation_springs"] = SafeNameList(com, "BridgeModeler_1.FoundationSpring.GetNameList"),
+                    ["abutments"] = SafeNameList(com, "BridgeModeler_1.Abutment.GetNameList"),
+                    ["bents"] = SafeNameList(com, "BridgeModeler_1.Bent.GetNameList"),
+                    ["lanes"] = SafeNameList(com, "BridgeModeler_1.Lane.GetNameList"),
+                    ["vehicles"] = SafeNameList(com, "BridgeModeler_1.Vehicle.GetNameList"),
+                    ["vehicle_classes"] = SafeNameList(com, "BridgeModeler_1.VehicleClass.GetNameList"),
+                    ["design_codes"] = new Dictionary<string, object?>
+                    {
+                        ["superstructure"] = SafeCode(com, "BridgeDesign.GetCodeSuper"),
+                        ["substructure"] = SafeCode(com, "BridgeDesign.GetCodeSubStructure"),
+                        ["rating"] = SafeCode(com, "BridgeDesign.GetCodeRating"),
+                        ["seismic"] = SafeCode(com, "BridgeDesign.GetCodeSeismic")
+                    }
+                };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "update_bridge_object",
+            Description = "Update the linked structural analysis model of a Bridge Object (spine, area, or solid) after Bridge Modeler edits. " +
+                          "If same_parameters=true, calls BridgeModeler_1.BridgeObject.UpdateWithSameParameters; otherwise calls Update.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["name"] = Str("Bridge object name"),
+                ["same_parameters"] = Bool("Reuse existing update parameters (UpdateWithSameParameters)", true),
+                ["action"] = Any("Update action enum or int (default 0 = Update Linked Model)"),
+                ["model_type"] = Any("ModelType enum or int (Spine/Area/Solid, used when same_parameters=false)"),
+                ["submesh_size"] = Num("Maximum submesh size in present units", 1.5),
+                ["max_deck_segment_length"] = Num("Max deck segment length", 3.0),
+                ["max_cap_segment_length"] = Num("Max cap beam segment length", 3.0),
+                ["max_column_segment_length"] = Num("Max column segment length", 3.0),
+                ["apply_area_prop_modifier"] = Bool("Apply area property modifier", false),
+                ["mesh_slab_at_steel_girders"] = Bool("Mesh slab at critical steel I-girder locations", false)
+            }, ["name"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var name = RequireStr(args, "name");
+                var action = args["action"] ?? JsonValue.Create(0);
+                if (GetBool(args, "same_parameters", true))
+                {
+                    return com.Checked("BridgeModeler_1.BridgeObject.UpdateWithSameParameters", new Dictionary<string, object?>
+                    {
+                        ["Name"] = name,
+                        ["Action"] = action
+                    });
+                }
+
+                return com.Checked("BridgeModeler_1.BridgeObject.Update", new Dictionary<string, object?>
+                {
+                    ["Name"] = name,
+                    ["Action"] = action,
+                    ["ModelType"] = args["model_type"] ?? JsonValue.Create(0),
+                    ["SubmeshSize"] = GetNum(args, "submesh_size", 1.5),
+                    ["ApplyAreaPropModifier"] = GetBool(args, "apply_area_prop_modifier", false),
+                    ["MaxDeckSegmentLength"] = GetNum(args, "max_deck_segment_length", 3.0),
+                    ["MaxCapSegmentLength"] = GetNum(args, "max_cap_segment_length", 3.0),
+                    ["MaxColumnSegmentLength"] = GetNum(args, "max_column_segment_length", 3.0),
+                    ["MeshSlabAtCriticalSteelIGirderLocations"] = GetBool(args, "mesh_slab_at_steel_girders", false)
+                });
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "generate_default_bridge_loads",
+            Description = "Generate default bridge load cases and design/rating/tendon requests for a bridge object via BridgeModeler_1.DefaultBridgeLoadCasesAndRequests.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["name"] = Str("Bridge object name"),
+                ["generate_nllc"] = Bool("Generate nonlinear load cases", false),
+                ["generate_wlc"] = Bool("Generate wind load cases", false),
+                ["generate_super_design_req"] = Bool("Generate superstructure design requests", true),
+                ["generate_super_rating_req"] = Bool("Generate superstructure rating requests", false),
+                ["generate_tendon_design_req"] = Bool("Generate tendon design requests", false)
+            }, ["name"]),
+            Handler = args => com.Sta.RunAsync<object?>(() => com.Checked("BridgeModeler_1.DefaultBridgeLoadCasesAndRequests", new Dictionary<string, object?>
+            {
+                ["Name"] = RequireStr(args, "name"),
+                ["GenerateNLLC"] = GetBool(args, "generate_nllc", false),
+                ["GenerateWLC"] = GetBool(args, "generate_wlc", false),
+                ["GenerateSuperDesignReq"] = GetBool(args, "generate_super_design_req", true),
+                ["GenerateSuperRatingReq"] = GetBool(args, "generate_super_rating_req", false),
+                ["GenerateTendonDesignReg"] = GetBool(args, "generate_tendon_design_req", false)
+            }))
+        });
+
+        // 3. Load Patterns & Load Cases
+        server.AddTool(new McpToolDef
+        {
+            Name = "list_load_patterns",
+            Toolset = "bridge",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "List all load patterns with their load type, self-weight multiplier, and auto seismic/wind codes.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            {
+                var names = SafeNameList(com, "LoadPatterns.GetNameList");
+                var rows = new List<Dictionary<string, object?>>();
+                foreach (var n in names)
+                {
+                    var row = new Dictionary<string, object?> { ["name"] = n };
+                    try { row["load_type"] = com.Invoke("LoadPatterns.GetLoadType", new Dictionary<string, object?> { ["Name"] = n }).Outputs.GetValueOrDefault("MyType"); } catch { }
+                    try { row["self_wt_multiplier"] = com.Invoke("LoadPatterns.GetSelfWTMultiplier", new Dictionary<string, object?> { ["Name"] = n }).Outputs.GetValueOrDefault("SelfWTMultiplier"); } catch { }
+                    try { row["auto_seismic_code"] = com.Invoke("LoadPatterns.GetAutoSeismicCode", new Dictionary<string, object?> { ["Name"] = n }).Outputs.GetValueOrDefault("CodeName"); } catch { }
+                    try { row["auto_wind_code"] = com.Invoke("LoadPatterns.GetAutoWindCode", new Dictionary<string, object?> { ["Name"] = n }).Outputs.GetValueOrDefault("CodeName"); } catch { }
+                    rows.Add(row);
+                }
+                return new Dictionary<string, object?> { ["count"] = rows.Count, ["load_patterns"] = rows };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "list_load_cases",
+            Toolset = "bridge",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "List all load cases (Static, Nonlinear, Staged Construction, Moving Load, Modal, Response Spectrum, Time History, Buckling, etc.) with their types and analysis run status.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            {
+                var statusOut = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var sNames = (CsiBridgeCom.Pick(statusOut, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
+                var sCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
+                var statusMap = sNames.Zip(sCodes).ToDictionary(x => x.First, x => CaseStatusNames.GetValueOrDefault(x.Second, x.Second.ToString()));
+
+                var names = SafeNameList(com, "LoadCases.GetNameList");
+                var rows = new List<Dictionary<string, object?>>();
+                foreach (var n in names)
+                {
+                    var row = new Dictionary<string, object?>
+                    {
+                        ["name"] = n,
+                        ["status"] = statusMap.GetValueOrDefault(n, "unknown")
+                    };
+                    try
+                    {
+                        var t = com.Invoke("LoadCases.GetTypeOAPI_1", new Dictionary<string, object?> { ["Name"] = n }).Outputs;
+                        foreach (var kv in t) row[kv.Key] = kv.Value;
+                    }
+                    catch { }
+                    rows.Add(row);
+                }
+                return new Dictionary<string, object?> { ["count"] = rows.Count, ["load_cases"] = rows };
+            })
+        });
+
+        // 4. Analysis & Design
+        server.AddTool(new McpToolDef
+        {
+            Name = "run_analysis",
+            Description = "Run structural analysis. With cases, only those load cases are run; otherwise current run flags are used. Model must be saved first.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["cases"] = ArrayOf("string", "Optional list of load case names to run")
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var cases = GetStrList(args, "cases");
+                if (cases is { Count: > 0 })
+                {
+                    com.Checked("Analyze.SetRunCaseFlag", new Dictionary<string, object?> { ["Name"] = "", ["Run"] = false, ["All"] = true });
+                    foreach (var c in cases)
+                        com.Checked("Analyze.SetRunCaseFlag", new Dictionary<string, object?> { ["Name"] = c, ["Run"] = true });
+                }
+
+                var sw = Stopwatch.StartNew();
+                com.Checked("Analyze.RunAnalysis");
+                sw.Stop();
+
+                var outDict = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var names = (CsiBridgeCom.Pick(outDict, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
+                var codes = (CsiBridgeCom.Pick(outDict, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
+                var casesMap = new Dictionary<string, object?>();
+                for (int i = 0; i < Math.Min(names.Count, codes.Count); i++)
+                    casesMap[names[i]] = CaseStatusNames.GetValueOrDefault(codes[i], codes[i].ToString());
+
+                return new Dictionary<string, object?>
+                {
+                    ["elapsed_s"] = Math.Round(sw.Elapsed.TotalSeconds, 1),
+                    ["cases"] = casesMap
+                };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "run_design",
+            Description = "Run a design check (concrete, steel, concrete_shell) with the code and preferences already set in the model. Returns matching design result table keys.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["kind"] = Str("Design kind", ["concrete", "steel", "concrete_shell"])
+            }, ["kind"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var kind = RequireStr(args, "kind");
+                if (!DesignKinds.TryGetValue(kind, out var spec))
+                    throw new CsiError($"Unknown design kind {kind}, use one of [{string.Join(", ", DesignKinds.Keys)}]");
+
+                com.Checked($"{spec.Obj}.{spec.StartMethod}");
+                var outDict = com.Invoke("DatabaseTables.GetAvailableTables").Outputs;
+                var keys = (CsiBridgeCom.Pick(outDict, "key") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
+                var matching = keys.Where(k => k.Contains(spec.TableWord, StringComparison.OrdinalIgnoreCase)).ToList();
+                return new Dictionary<string, object?> { ["design"] = kind, ["result_tables"] = matching };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "bridge_design_codes",
+            Description = "Read or update active CSiBridge superstructure, substructure, rating, and seismic design codes, and list configured bridge design requests.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["superstructure_code"] = Str("Optional new superstructure design code name"),
+                ["substructure_code"] = Str("Optional new substructure design code name"),
+                ["rating_code"] = Str("Optional new superstructure rating code name"),
+                ["seismic_code"] = Str("Optional new bridge seismic design code name")
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var super = GetStrOpt(args, "superstructure_code");
+                var sub = GetStrOpt(args, "substructure_code");
+                var rating = GetStrOpt(args, "rating_code");
+                var seismic = GetStrOpt(args, "seismic_code");
+
+                if (!string.IsNullOrWhiteSpace(super)) com.Checked("BridgeDesign.SetCodeSuper", new Dictionary<string, object?> { ["CodeName"] = super });
+                if (!string.IsNullOrWhiteSpace(sub)) com.Checked("BridgeDesign.SetCodeSubStructure", new Dictionary<string, object?> { ["CodeName"] = sub });
+                if (!string.IsNullOrWhiteSpace(rating)) com.Checked("BridgeDesign.SetCodeRating", new Dictionary<string, object?> { ["CodeName"] = rating });
+                if (!string.IsNullOrWhiteSpace(seismic)) com.Checked("BridgeDesign.SetCodeSeismic", new Dictionary<string, object?> { ["CodeName"] = seismic });
+
+                return new Dictionary<string, object?>
+                {
+                    ["superstructure_code"] = SafeCode(com, "BridgeDesign.GetCodeSuper"),
+                    ["substructure_code"] = SafeCode(com, "BridgeDesign.GetCodeSubStructure"),
+                    ["rating_code"] = SafeCode(com, "BridgeDesign.GetCodeRating"),
+                    ["seismic_code"] = SafeCode(com, "BridgeDesign.GetCodeSeismic"),
+                    ["design_requests"] = SafeNameList(com, "BridgeDesign.Request.GetNameList")
+                };
+            })
+        });
+
+        // 5. Database Tables
+        server.AddTool(new McpToolDef
+        {
+            Name = "list_tables",
+            Toolset = "tables",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "List database tables. available_only=true lists only tables with data in the current model. contains filters table keys (case insensitive).",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["available_only"] = Bool("Only tables with data in current model", true),
+                ["contains"] = Str("Optional case-insensitive filter substring")
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var fn = GetBool(args, "available_only", true) ? "DatabaseTables.GetAvailableTables" : "DatabaseTables.GetAllTables";
+                var outDict = com.Invoke(fn).Outputs;
+                var rows = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
+                var contains = GetStrOpt(args, "contains");
+                if (!string.IsNullOrWhiteSpace(contains))
+                    rows = rows.Where(r => (CsiBridgeCom.Pick(r, "key")?.ToString() ?? "").Contains(contains, StringComparison.OrdinalIgnoreCase)).ToList();
+
+                return new Dictionary<string, object?> { ["count"] = rows.Count, ["tables"] = rows };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "table_fields",
+            Toolset = "tables",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Fields (columns) of a database table, with units and whether each is importable (editable).",
+            InputSchema = SchemaBuilder.Object(new() { ["table_key"] = Str("Database table key") }, ["table_key"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var key = RequireStr(args, "table_key");
+                var outDict = com.Invoke("DatabaseTables.GetAllFieldsInTable", new Dictionary<string, object?> { ["TableKey"] = key }).Outputs;
+                return new Dictionary<string, object?>
+                {
+                    ["table"] = key,
+                    ["fields"] = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict))
+                };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_table",
+            Toolset = "tables",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Read a database table as rows. Above max_rows (or when csv_path is given) writes full CSV and returns first rows.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["table_key"] = Str("Database table key"),
+                ["fields"] = ArrayOf("string", "Optional column filter"),
+                ["group"] = Str("Group name", null, "All"),
+                ["load_cases"] = ArrayOf("string", "Optional load cases selected for display"),
+                ["combos"] = ArrayOf("string", "Optional load combinations selected for display"),
+                ["max_rows"] = Int("Maximum rows to inline before writing CSV", 500),
+                ["csv_path"] = Str("Optional explicit CSV output path")
+            }, ["table_key"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var tableKey = RequireStr(args, "table_key");
+                var loadCases = GetStrList(args, "load_cases");
+                var combos = GetStrList(args, "combos");
+                if (loadCases is not null)
+                    com.Checked("DatabaseTables.SetLoadCasesSelectedForDisplay", new object?[] { loadCases.ToArray() });
+                if (combos is not null)
+                    com.Checked("DatabaseTables.SetLoadCombinationsSelectedForDisplay", new object?[] { combos.ToArray() });
+
+                var fields = GetStrList(args, "fields");
+                var outDict = com.Checked("DatabaseTables.GetTableForDisplayArray", new Dictionary<string, object?>
+                {
+                    ["TableKey"] = tableKey,
+                    ["FieldKeyList"] = (fields is { Count: > 0 } ? fields : [""]).ToArray(),
+                    ["GroupName"] = GetStr(args, "group", "All")
+                }).Outputs;
+
+                var cols = (CsiBridgeCom.Pick(outDict, "included") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
+                var data = CsiBridgeCom.Pick(outDict, "tabledata") as List<object?> ?? [];
+                var num = Convert.ToInt32(CsiBridgeCom.Pick(outDict, "number") ?? 0);
+                var rows = CsiBridgeCom.RowsFromFlat(cols, data, num);
+                var stem = new string(tableKey.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
+                if (stem.Length > 60) stem = stem[..60];
+
+                var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), stem);
+                res["table"] = tableKey;
+                return res;
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "edit_table",
+            Description = "Edit an importable database table and apply it to the model. mode 'merge' updates matching rows on key_fields and appends others; " +
+                          "mode 'replace' replaces the whole table. Unlock the model first if locked.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["table_key"] = Str("Database table key"),
+                ["rows"] = ArrayOf("object", "List of {field: value} row objects"),
+                ["mode"] = Str("merge or replace", ["merge", "replace"], "merge"),
+                ["key_fields"] = ArrayOf("string", "Key columns for merge (default: first column)"),
+                ["apply"] = Bool("Apply edited tables immediately", true)
+            }, ["table_key", "rows"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var tableKey = RequireStr(args, "table_key");
+                var inputRows = new List<Dictionary<string, string>>();
+                if (args["rows"] is JsonArray ja)
+                {
+                    foreach (var item in ja)
+                    {
+                        if (item is JsonObject jo)
+                            inputRows.Add(jo.ToDictionary(kv => kv.Key, kv => kv.Value?.ToString() ?? ""));
+                    }
+                }
+
+                var outDict = com.Checked("DatabaseTables.GetTableForEditingArray", new Dictionary<string, object?>
+                {
+                    ["TableKey"] = tableKey,
+                    ["GroupName"] = "All"
+                }).Outputs;
+
+                var version = Convert.ToInt32(CsiBridgeCom.Pick(outDict, "version") ?? 0);
+                var fields = (CsiBridgeCom.Pick(outDict, "included") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
+                var fieldSet = fields.ToHashSet(StringComparer.Ordinal);
+                var current = CsiBridgeCom.RowsFromFlat(
+                    fields,
+                    CsiBridgeCom.Pick(outDict, "tabledata") as List<object?> ?? [],
+                    Convert.ToInt32(CsiBridgeCom.Pick(outDict, "number") ?? 0));
+
+                var unknown = inputRows.SelectMany(r => r.Keys).Where(k => !fieldSet.Contains(k)).Distinct().OrderBy(x => x).ToList();
+                if (unknown.Count > 0)
+                    throw new CsiError($"Unknown fields [{string.Join(", ", unknown)}] for {tableKey}, fields are [{string.Join(", ", fields)}]");
+
+                var mode = GetStr(args, "mode", "merge");
+                List<Dictionary<string, string>> merged;
+                if (mode == "replace")
+                {
+                    merged = inputRows.Select(r => fields.ToDictionary(f => f, f => r.GetValueOrDefault(f, ""))).ToList();
+                }
+                else
+                {
+                    var keyFields = GetStrList(args, "key_fields") ?? fields.Take(1).ToList();
+                    merged = current.Select(r => fields.ToDictionary(f => f, f => r.GetValueOrDefault(f)?.ToString() ?? "")).ToList();
+                    var index = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+                    foreach (var r in merged)
+                        index[string.Join('\u001F', keyFields.Select(k => r.GetValueOrDefault(k, "")))] = r;
+
+                    foreach (var r in inputRows)
+                    {
+                        var k = string.Join('\u001F', keyFields.Select(kf => r.GetValueOrDefault(kf, "")));
+                        if (index.TryGetValue(k, out var hit))
+                        {
+                            foreach (var kv in r) hit[kv.Key] = kv.Value;
+                        }
+                        else
+                        {
+                            var nr = fields.ToDictionary(f => f, f => r.GetValueOrDefault(f, ""));
+                            merged.Add(nr);
+                            index[k] = nr;
+                        }
+                    }
+                }
+
+                var flat = merged.SelectMany(r => fields.Select(f => r.GetValueOrDefault(f, ""))).ToArray();
+                try
+                {
+                    com.Checked("DatabaseTables.SetTableForEditingArray", new object?[] { tableKey, version, fields.ToArray(), merged.Count, flat });
+                }
+                catch
+                {
+                    try { com.Invoke("DatabaseTables.CancelTableEditing"); } catch { }
+                    throw;
+                }
+
+                if (!GetBool(args, "apply", true))
+                    return new Dictionary<string, object?> { ["staged"] = tableKey, ["records"] = merged.Count };
+
+                var log = com.Invoke("DatabaseTables.ApplyEditedTables", new Dictionary<string, object?> { ["FillImportLog"] = true });
+                var result = new Dictionary<string, object?>
+                {
+                    ["table"] = tableKey,
+                    ["records"] = merged.Count,
+                    ["ret"] = log.Ret
+                };
+                foreach (var kv in log.Outputs) result[kv.Key] = kv.Value;
+                return result;
+            })
+        });
+
+        // 6. Results & Bridge Superstructure/Substructure Results
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_results",
+            Toolset = "results",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = $"Analysis results via the Results API, one row per result. Aliases: {string.Join(", ", ResultAliases.Keys)}. " +
+                          "For BridgeSuperCutForces / BridgeSuperCutLongitStress / BridgeSuperCutPrincStressWeb, use get_bridge_super_cut_results.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["function"] = Str("Results function name or alias"),
+                ["name"] = Str("Object/Element/Group name", null, "All"),
+                ["item_type"] = Str("Selection scope", ["Object", "Element", "Group", "Selection"], "Group"),
+                ["cases"] = ArrayOf("string", "Load cases to select for output"),
+                ["combos"] = ArrayOf("string", "Load combinations to select for output"),
+                ["max_rows"] = Int("Max inline rows before writing CSV", 500),
+                ["csv_path"] = Str("Optional explicit CSV output path")
+            }, ["function"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var fnInput = RequireStr(args, "function");
+                var fn = ResultAliases.GetValueOrDefault(fnInput, fnInput);
+                SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
+
+                var lookup = com.FindMethod($"Results.{fn}");
+                var paramNames = lookup.Method.GetParameters().Select(p => p.Name!.ToLowerInvariant()).ToHashSet();
+                var callArgs = new Dictionary<string, object?>();
+                if (paramNames.Contains("name"))
+                    callArgs["Name"] = GetStr(args, "name", "All");
+                if (paramNames.Contains("itemtypeelm"))
+                    callArgs["ItemTypeElm"] = ItemTypes[GetStr(args, "item_type", "Group")];
+
+                var outDict = com.Checked($"Results.{fn}", callArgs).Outputs;
+                var rows = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
+                var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), fn);
+                res["function"] = fn;
+                return res;
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_bridge_super_cut_results",
+            Toolset = "results",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Bridge superstructure cut results: 'locations' lists cut count/locations via BridgeAdvancedSuper, " +
+                          "'forces' calls Results.BridgeSuperCutForces, 'longit_stress' calls Results.BridgeSuperCutLongitStress, " +
+                          "'princ_stress_web' calls Results.BridgeSuperCutPrincStressWeb.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["bridge_name"] = Str("Bridge object name"),
+                ["kind"] = Str("Result kind", ["locations", "forces", "longit_stress", "princ_stress_web"], "forces"),
+                ["cut_index"] = Int("Superstructure cut index (1-based; omit to query cut 1)", 1),
+                ["point_index"] = Int("Stress point index (for longit_stress / princ_stress_web)", 1),
+                ["response_type"] = Int("ResponseType for BridgeSuperCutForces (0 = Entire Section, 1 = Girder, etc.)", 0),
+                ["cases"] = ArrayOf("string", "Load cases to select for output"),
+                ["combos"] = ArrayOf("string", "Load combinations to select for output"),
+                ["max_rows"] = Int("Max inline rows before writing CSV", 500),
+                ["csv_path"] = Str("Optional explicit CSV output path")
+            }, ["bridge_name"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var bridge = RequireStr(args, "bridge_name");
+                var kind = GetStr(args, "kind", "forces");
+
+                if (kind == "locations")
+                {
+                    var countOut = com.Checked("BridgeAdvancedSuper.CountSuperCut", new Dictionary<string, object?> { ["Name"] = bridge }).Outputs;
+                    int count = Convert.ToInt32(countOut.Values.FirstOrDefault() ?? 0);
+                    var cuts = new List<Dictionary<string, object?>>();
+                    for (int i = 1; i <= count; i++)
+                    {
+                        var loc = com.Invoke("BridgeAdvancedSuper.GetSuperCutLocation", new Dictionary<string, object?>
+                        {
+                            ["Name"] = bridge,
+                            ["CutIndex"] = i
+                        }).Outputs;
+                        loc["CutIndex"] = i;
+                        cuts.Add(loc);
+                    }
+                    return new Dictionary<string, object?> { ["bridge_name"] = bridge, ["cut_count"] = count, ["cuts"] = cuts };
+                }
+
+                SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
+                int cutIdx = GetInt(args, "cut_index", 1);
+
+                InvokeResult inv = kind switch
+                {
+                    "forces" => com.Checked("Results.BridgeSuperCutForces", new Dictionary<string, object?>
+                    {
+                        ["Name"] = bridge,
+                        ["CutIndex"] = cutIdx,
+                        ["ResultF1"] = true, ["ResultF2"] = true, ["ResultF3"] = true,
+                        ["ResultM1"] = true, ["ResultM2"] = true, ["ResultM3"] = true,
+                        ["ResponseType"] = GetInt(args, "response_type", 0)
+                    }),
+                    "longit_stress" => com.Checked("Results.BridgeSuperCutLongitStress", new Dictionary<string, object?>
+                    {
+                        ["Name"] = bridge,
+                        ["CutIndex"] = cutIdx,
+                        ["PointIndex"] = GetInt(args, "point_index", 1)
+                    }),
+                    "princ_stress_web" => com.Checked("Results.BridgeSuperCutPrincStressWeb", new Dictionary<string, object?>
+                    {
+                        ["Name"] = bridge,
+                        ["CutIndex"] = cutIdx,
+                        ["PointIndex"] = GetInt(args, "point_index", 1)
+                    }),
+                    _ => throw new CsiError($"Unknown kind {kind}")
+                };
+
+                var rows = CsiBridgeCom.RowsFromColumns(inv.Outputs, CsiBridgeCom.CountKey(inv.Outputs));
+                var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), $"bridge_super_{kind}");
+                res["bridge_name"] = bridge;
+                res["kind"] = kind;
+                res["cut_index"] = cutIdx;
+                return res;
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_bridge_substructure_results",
+            Toolset = "results",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Query bridge substructure design request bents and column stations/forces via BridgeAdvancedSubstr.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["request_name"] = Str("Bridge substructure design request name"),
+                ["range_index"] = Int("Optional bent/range index (1-based) to query column stations")
+            }, ["request_name"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var req = RequireStr(args, "request_name");
+                var bents = com.Invoke("BridgeAdvancedSubstr.GetRequestedBents", new Dictionary<string, object?> { ["ReqName"] = req }).Outputs;
+                var result = new Dictionary<string, object?> { ["request_name"] = req, ["bents"] = bents };
+                var rangeIdx = GetIntOpt(args, "range_index");
+                if (rangeIdx.HasValue)
+                {
+                    result["column_stations"] = com.Invoke("BridgeAdvancedSubstr.GetRequestedColumnStations", new Dictionary<string, object?>
+                    {
+                        ["ReqName"] = req,
+                        ["RangeIndex"] = rangeIdx.Value
+                    }).Outputs;
+                }
+                return result;
+            })
+        });
+
+        // 7. Generic Whole-API & Docs
+        server.AddTool(new McpToolDef
+        {
+            Name = "call_api",
+            Description = "Call ANY CSiBridge SapModel API function by dotted path (e.g. 'FrameObj.AddByCoord', 'BridgeModeler_1.LayoutLine.AddNew', " +
+                          "'LoadCases.Moving.SetLoads', 'LoadPatterns.AutoWindBridge.SetAASHTO2020'). args is a named JSON object or positional JSON array. " +
+                          "Read api_doc first for exact parameters and enum values.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["path"] = Str("Dotted path under SapModel"),
+                ["args"] = Any("Named object {param: value} or positional array")
+            }, ["path"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var res = com.Invoke(RequireStr(args, "path"), args["args"]);
+                bool ok = res.Ret is not int code || code == 0;
+                return new Dictionary<string, object?>
+                {
+                    ["function"] = res.Function,
+                    ["ret"] = res.Ret,
+                    ["ok"] = ok,
+                    ["outputs"] = res.Outputs
+                };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "search_api",
+            Toolset = "docs",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Search both CSiBridge API help files (CSI_OAPI_Documentation.chm and CSI_OAPI_Bridge_Modeler.chm) by keywords.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["query"] = Str("Search keywords"),
+                ["limit"] = Int("Maximum results", 20)
+            }, ["query"]),
+            Handler = async args =>
+            {
+                var q = RequireStr(args, "query");
+                var limit = GetInt(args, "limit", 20);
+                var classMap = await com.Sta.RunAsync(() => com.ClassPaths());
+                var hits = await Task.Run(() => docs.Search(q, limit, classMap));
+                return new Dictionary<string, object?> { ["query"] = q, ["count"] = hits.Count, ["results"] = hits };
+            }
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "api_doc",
+            Toolset = "docs",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Documentation of one CSiBridge API function (dotted path) plus live .NET reflection parameters, directions, defaults, and enum values.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["path"] = Str("Dotted path like 'BridgeModeler_1.BridgeObject.Update' or 'FrameObj.AddByCoord'"),
+                ["include_example"] = Bool("Include VBA/C# code example from help", false)
+            }, ["path"]),
+            Handler = async args =>
+            {
+                var path = RequireStr(args, "path");
+                string? iface = null;
+                object typelib;
+                try
+                {
+                    var lookup = await com.Sta.RunAsync(() => com.FindMethod(path));
+                    iface = lookup.InterfaceName;
+                    path = string.Join('.', lookup.CanonicalParts);
+                    typelib = CsiBridgeCom.Describe(lookup.Method);
+                }
+                catch (Exception ex)
+                {
+                    typelib = $"not resolved: {ex.Message}";
+                }
+
+                var entry = await Task.Run(() => docs.Lookup(path, iface));
+                var doc = new Dictionary<string, object?>
+                {
+                    ["path"] = path,
+                    ["typelib_parameters"] = typelib
+                };
+                if (entry is not null)
+                {
+                    doc["signature"] = entry.Signature;
+                    doc["parameters"] = entry.Parameters;
+                    if (!string.IsNullOrEmpty(entry.Returns)) doc["returns"] = entry.Returns;
+                    doc["remarks"] = entry.Remarks;
+                    if (!string.IsNullOrEmpty(entry.ReleaseNotes)) doc["release_notes"] = entry.ReleaseNotes;
+                    if (GetBool(args, "include_example", false)) doc["example"] = entry.Example;
+                }
+                else
+                {
+                    doc["note"] = "No help topic found";
+                }
+                return doc;
+            }
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "list_manuals",
+            Toolset = "docs",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "List the local CSiBridge PDF manuals installed under Manuals\\BridgeDocs.xml (filterable by keyword, e.g. 'seismic', 'wind', 'rating', 'AASHTO', 'Eurocode', 'segmental').",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["contains"] = Str("Optional keyword filter")
+            }),
+            Handler = args => Task.FromResult<object?>(new Dictionary<string, object?>
+            {
+                ["manuals"] = docs.ListManuals(GetStrOpt(args, "contains"))
+            })
+        });
+    }
+
+    private static void SelectOutputCasesAndCombos(CsiBridgeCom com, List<string>? cases, List<string>? combos)
+    {
+        com.Checked("Results.Setup.DeselectAllCasesAndCombosForOutput");
+        if (cases is not null)
+            foreach (var c in cases)
+                com.Checked("Results.Setup.SetCaseSelectedForOutput", new Dictionary<string, object?> { ["Name"] = c });
+        if (combos is not null)
+            foreach (var c in combos)
+                com.Checked("Results.Setup.SetComboSelectedForOutput", new Dictionary<string, object?> { ["Name"] = c });
+    }
+
+    private static List<string> SafeNameList(CsiBridgeCom com, string path)
+    {
+        try
+        {
+            var outDict = com.Invoke(path).Outputs;
+            foreach (var v in outDict.Values)
+            {
+                if (v is List<object?> list)
+                    return list.Select(x => x?.ToString() ?? "").Where(s => s.Length > 0).ToList();
+            }
+        }
+        catch { }
+        return [];
+    }
+
+    private static string? SafeCode(CsiBridgeCom com, string path)
+    {
+        try
+        {
+            var outDict = com.Invoke(path).Outputs;
+            return outDict.Values.OfType<string>().FirstOrDefault();
+        }
+        catch { return null; }
+    }
+
+    private static string CsvEscape(string s)
+    {
+        if (s.Contains(',') || s.Contains('"') || s.Contains('\n') || s.Contains('\r'))
+            return "\"" + s.Replace("\"", "\"\"") + "\"";
+        return s;
+    }
+
+    private static string RequireStr(JsonObject args, string key) =>
+        args[key]?.GetValue<string>() ?? throw new ArgumentException($"Missing required parameter '{key}'");
+
+    private static string GetStr(JsonObject args, string key, string fallback) =>
+        args[key]?.GetValue<string>() ?? fallback;
+
+    private static string? GetStrOpt(JsonObject args, string key) =>
+        args[key]?.GetValue<string>();
+
+    private static bool GetBool(JsonObject args, string key, bool fallback) =>
+        args[key]?.GetValue<bool>() ?? fallback;
+
+    private static int GetInt(JsonObject args, string key, int fallback) =>
+        args[key]?.GetValue<int>() ?? fallback;
+
+    private static int? GetIntOpt(JsonObject args, string key) =>
+        args[key] is JsonValue jv && jv.TryGetValue<int>(out var v) ? v : null;
+
+    private static double GetNum(JsonObject args, string key, double fallback) =>
+        args[key]?.GetValue<double>() ?? fallback;
+
+    private static List<string>? GetStrList(JsonObject args, string key)
+    {
+        if (args[key] is not JsonArray ja) return null;
+        return ja.Select(x => x?.GetValue<string>() ?? "").ToList();
+    }
+}
