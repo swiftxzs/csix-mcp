@@ -29,6 +29,6 @@ jobs:
           if ($text -notmatch '"headless_mcp_handshake_ok":\s*true') {
             throw "Headless MCP handshake failed!"
           }
-          if ($text -notmatch '"mcp_tools_registered":\s*49') {
-            throw "Expected 49 MCP tools registered!"
+          if ($text -notmatch '"mcp_tools_registered":\s*51') {
+            throw "Expected 51 MCP tools registered for CSiBridge!"
           }

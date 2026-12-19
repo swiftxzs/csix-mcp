@@ -28,6 +28,7 @@ public sealed class DocEntry
 public sealed class CsiDocs
 {
     private readonly string _installDir;
+    private readonly ProductConfig _product;
     private readonly string _cacheDir;
     private readonly string _docsDir;
     private readonly string _indexPath;
@@ -39,11 +40,12 @@ public sealed class CsiDocs
         PropertyNameCaseInsensitive = true
     };
 
-    public CsiDocs(string installDir)
+    public CsiDocs(string installDir, ProductConfig? product = null)
     {
         _installDir = installDir;
+        _product = product ?? ProductConfig.CSiBridge;
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        _cacheDir = System.IO.Path.Combine(localApp, "csibridge-mcp-cs");
+        _cacheDir = System.IO.Path.Combine(localApp, $"{_product.Key}-mcp-cs");
         _docsDir = System.IO.Path.Combine(_cacheDir, "docs");
         _indexPath = System.IO.Path.Combine(_cacheDir, "index.json");
     }
@@ -67,7 +69,7 @@ public sealed class CsiDocs
             if (_index is not null)
                 return _index;
 
-            var existing = CsiBridgeCom.ChmFiles
+            var existing = _product.ChmFiles
                 .Select(name => System.IO.Path.Combine(_installDir, name))
                 .Where(File.Exists)
                 .ToList();

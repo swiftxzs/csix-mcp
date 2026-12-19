@@ -6,6 +6,8 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string[]]$Client = @(),
+    [ValidateSet('csibridge', 'sap2000', 'etabs')]
+    [string]$Product = 'csibridge',
     [ValidateSet('minimal', 'modeling', 'analysis', 'results', 'full')]
     [string]$Profile = 'minimal',
     [switch]$ReadOnly,
@@ -23,9 +25,10 @@ if (-not (Test-Path $exe)) {
     throw "CSiBridge.Mcp.exe not found. Run 'dotnet build CSiBridge.Mcp\CSiBridge.Mcp.csproj -c Release' first or extract a Release ZIP."
 }
 
-$argsList = @('--profile', $Profile, '--tool-timeout-sec', '300')
+$argsList = @('--product', $Product, '--profile', $Profile, '--tool-timeout-sec', '300')
 if ($ReadOnly) { $argsList += '--read-only' }
 if ($NoToast)  { $argsList += '--no-toast' }
+$serverName = "csi-$Product"
 
 Write-Host "Using gateway: $exe"
 Write-Host "Args: $($argsList -join ' ')"
@@ -41,9 +44,9 @@ function Upsert-JsonMcpConfig([string]$Path, [bool]$IncludeTimeout) {
     }
     if ($IncludeTimeout) { $entry.timeoutSeconds = 600 }
 
-    if ($PSCmdlet.ShouldProcess($Path, "Write 'csi-csibridge' MCP server entry")) {
+    if ($PSCmdlet.ShouldProcess($Path, "Write '$serverName' MCP server entry")) {
         New-Item -ItemType Directory -Force $dir | Out-Null
-        $cfg.mcpServers | Add-Member -Force -NotePropertyName 'csi-csibridge' -NotePropertyValue ([pscustomobject]$entry)
+        $cfg.mcpServers | Add-Member -Force -NotePropertyName $serverName -NotePropertyValue ([pscustomobject]$entry)
         $cfg | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 $Path
         Write-Host "Updated $Path"
     }

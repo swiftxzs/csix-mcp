@@ -88,6 +88,7 @@ internal static class Program
         bool benchmark = false;
         bool readOnly = false;
         bool noToast = false;
+        string productName = "csibridge";
         string profile = "full";
         HashSet<string>? toolsets = null;
         int maxResponseChars = 120_000;
@@ -110,6 +111,9 @@ internal static class Program
                     break;
                 case "--read-only":
                     readOnly = true;
+                    break;
+                case "--product" when i + 1 < args.Length:
+                    productName = args[++i];
                     break;
                 case "--profile" when i + 1 < args.Length:
                     profile = args[++i].ToLowerInvariant();
@@ -148,15 +152,16 @@ internal static class Program
             Console.SetOut(Console.Error);
         }
 
-        Console.Error.WriteLine("\nCSiBridge MCP / CLI Gateway (C# / .NET 10)");
-        Console.Error.WriteLine($"Mode : {(readOnly ? "READ-ONLY" : "FULL")} | Profile : {profile} | Timeout : {toolTimeoutSec}s\n");
+        var productCfg = ProductConfig.Resolve(productName);
+        Console.Error.WriteLine($"\n{productCfg.DisplayName} MCP / CLI Gateway (C# / .NET 10)");
+        Console.Error.WriteLine($"Product : {productCfg.DisplayName} | Mode : {(readOnly ? "READ-ONLY" : "FULL")} | Profile : {profile} | Timeout : {toolTimeoutSec}s\n");
 
-        using var toast = new ActivityToast(enabled: !noToast && !selftest && !benchmark);
-        using var com = new CsiBridgeCom();
-        var docs = new CsiDocs(com.InstallDir);
+        using var toast = new ActivityToast(enabled: !noToast && !selftest && !benchmark, productCfg.DisplayName);
+        using var com = new CsiBridgeCom(productCfg);
+        var docs = new CsiDocs(com.InstallDir, productCfg);
         var safety = new TargetSafety();
         var baker = new ToolBaker();
-        var server = new McpServer("csi-csibridge", "1.4.0", new McpServerOptions
+        var server = new McpServer($"csi-{productCfg.Key}", "2.0.0", new McpServerOptions
         {
             ReadOnlyMode = readOnly,
             EnabledToolsets = toolsets,
@@ -179,6 +184,17 @@ internal static class Program
             await RunSelftestAsync(com, docs, server);
             return 0;
         }
+
+        // Non-blocking background update check (never delays stdio startup or auto-installs)
+        _ = Task.Run(async () =>
+        {
+            var upd = await new UpdateChecker("2.0.0").CheckAsync();
+            if (upd.UpdateAvailable && !string.IsNullOrWhiteSpace(upd.LatestVersion))
+            {
+                Console.Error.WriteLine($"[update] New version v{upd.LatestVersion} available (current v{upd.CurrentVersion}): {upd.ReleaseUrl}");
+                toast.NotifyComplete($"Update available: v{upd.LatestVersion}", ok: true, 0, upd.ReleaseUrl);
+            }
+        });
 
         await server.RunStdioAsync(Console.OpenStandardInput(), rawStdout);
         return 0;
@@ -264,7 +280,7 @@ internal static class Program
         var promptsResp = await server.HandleLineAsync(
             """{"jsonrpc":"2.0","id":3,"method":"prompts/list","params":{}}""");
 
-        bool handshakeOk = initResp is not null && initResp.Contains("csi-csibridge") &&
+        bool handshakeOk = initResp is not null && initResp.Contains($"csi-{com.ProductCfg.Key}") &&
                            toolsResp is not null && toolsResp.Contains("\"annotations\"") &&
                            promptsResp is not null && promptsResp.Contains("bridge_model_audit");
 
@@ -272,7 +288,7 @@ internal static class Program
         {
             var info = new Dictionary<string, object?>
             {
-                ["product"] = CsiBridgeCom.Product,
+                ["product"] = com.Product,
                 ["install_dir"] = com.InstallDir,
                 ["available"] = com.IsAvailable,
                 ["init_error"] = com.InitError,
@@ -288,7 +304,7 @@ internal static class Program
             if (com.IsAvailable)
             {
                 info["interfaces_reachable"] = com.ClassPaths().Count;
-                foreach (var p in SelftestPaths)
+                foreach (var p in com.ProductCfg.SelftestPaths)
                 {
                     var lookup = com.FindMethod(p);
                     info[p] = CsiBridgeCom.Describe(lookup.Method)
@@ -323,8 +339,9 @@ internal static class Program
               CSiBridge.Mcp cli <tool> ['{"k":"v"}']  Invoke any tool directly from the shell (zero MCP token overhead)
 
             Options:
-              --read-only                  Expose only read-only query, audit, results & docs tools (29 tools)
-              --profile <name>             minimal (21), modeling (26), analysis (18), results (18), or full (49, default)
+              --product <name>             csibridge (default), sap2000, or etabs
+              --read-only                  Expose only read-only query, audit, results & docs tools
+              --profile <name>             minimal, modeling, analysis, results, or full (default)
               --no-toast                   Disable the live bottom-right Activity Toast HUD window
               --toolsets <csv>             Comma-separated toolsets: core,bridge,tables,results,docs,meta,audit,checkpoints,reports,toolbaker
               --max-response-chars <int>   Spill oversized JSON responses to temp file (default 120000)

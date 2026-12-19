@@ -28,16 +28,13 @@ public sealed class PluginInstanceInfo
 /// </summary>
 public sealed class CsiBridgeCom : IDisposable
 {
-    public const string Product = "CSiBridge";
-    public const string ProgId = "CSI.CSiBridge.API.SapObject";
-    public const string FileExt = ".bdb";
     public const string CsiBaseDir = @"C:\Program Files\Computers and Structures";
 
-    public static readonly string[] ChmFiles =
-    [
-        "CSI_OAPI_Documentation.chm",
-        "CSI_OAPI_Bridge_Modeler.chm"
-    ];
+    public ProductConfig ProductCfg { get; }
+    public string Product => ProductCfg.DisplayName;
+    public string ProgId => ProductCfg.ProgId;
+    public string FileExt => ProductCfg.FileExt;
+    public string[] ChmFiles => ProductCfg.ChmFiles;
 
     public static readonly Dictionary<string, int> Units = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -92,49 +89,51 @@ public sealed class CsiBridgeCom : IDisposable
         PropertyNameCaseInsensitive = true
     };
 
-    public CsiBridgeCom()
+    public CsiBridgeCom(ProductConfig? product = null)
     {
+        ProductCfg = product ?? ProductConfig.CSiBridge;
         try
         {
-            InstallDir = FindInstallDir();
-            var dllPath = Path.Combine(InstallDir, "CSiBridge1.dll");
+            InstallDir = FindInstallDir(ProductCfg);
+            var dllPath = Path.Combine(InstallDir, ProductCfg.DllName);
             if (!File.Exists(dllPath))
-                throw new CsiError($"CSiBridge1.dll not found in {InstallDir}");
+                throw new CsiError($"{ProductCfg.DllName} not found in {InstallDir}");
 
             ApiAssembly = Assembly.LoadFrom(dllPath);
-            SapModelType = ApiAssembly.GetType("CSiBridge1.cSapModel")
-                ?? throw new CsiError("CSiBridge1.cSapModel type not found");
-            OapiType = ApiAssembly.GetType("CSiBridge1.cOAPI")
-                ?? throw new CsiError("CSiBridge1.cOAPI type not found");
-            HelperClassType = ApiAssembly.GetType("CSiBridge1.Helper")
-                ?? throw new CsiError("CSiBridge1.Helper type not found");
-            HelperIfaceType = ApiAssembly.GetType("CSiBridge1.cHelper")
-                ?? throw new CsiError("CSiBridge1.cHelper type not found");
+            var ns = ProductCfg.Namespace;
+            SapModelType = ApiAssembly.GetType($"{ns}.cSapModel")
+                ?? throw new CsiError($"{ns}.cSapModel type not found");
+            OapiType = ApiAssembly.GetType($"{ns}.cOAPI")
+                ?? throw new CsiError($"{ns}.cOAPI type not found");
+            HelperClassType = ApiAssembly.GetType($"{ns}.Helper")
+                ?? throw new CsiError($"{ns}.Helper type not found");
+            HelperIfaceType = ApiAssembly.GetType($"{ns}.cHelper")
+                ?? throw new CsiError($"{ns}.cHelper type not found");
         }
         catch (Exception ex)
         {
             InitError = ex.Message;
-            Console.Error.WriteLine($"[warn] CSiBridge initialization deferred: {ex.Message}");
+            Console.Error.WriteLine($"[warn] {ProductCfg.DisplayName} initialization deferred: {ex.Message}");
         }
     }
 
     private void EnsureAvailable()
     {
         if (!IsAvailable)
-            throw new CsiError($"CSiBridge is not available: {InitError ?? "CSiBridge1.dll not loaded"}");
+            throw new CsiError($"{ProductCfg.DisplayName} is not available: {InitError ?? $"{ProductCfg.DllName} not loaded"}");
     }
 
-    private static string FindInstallDir()
+    private static string FindInstallDir(ProductConfig cfg)
     {
-        var forced = Environment.GetEnvironmentVariable("CSIBRIDGE_DIR")?.Trim();
+        var forced = Environment.GetEnvironmentVariable(cfg.EnvVar)?.Trim();
         if (!string.IsNullOrEmpty(forced) && Directory.Exists(forced))
             return forced;
 
         if (!Directory.Exists(CsiBaseDir))
-            throw new CsiError($"No CSiBridge installation found in {CsiBaseDir}; set CSIBRIDGE_DIR.");
+            throw new CsiError($"No {cfg.DisplayName} installation found in {CsiBaseDir}; set {cfg.EnvVar}.");
 
         var found = new List<(int Version, string Dir)>();
-        foreach (var d in Directory.GetDirectories(CsiBaseDir, "CSiBridge *"))
+        foreach (var d in Directory.GetDirectories(CsiBaseDir, cfg.FolderPrefix + " *"))
         {
             var m = Regex.Match(d, @" (\d+)$");
             if (m.Success && int.TryParse(m.Groups[1].Value, out var ver))
@@ -142,7 +141,7 @@ public sealed class CsiBridgeCom : IDisposable
         }
 
         if (found.Count == 0)
-            throw new CsiError($"No CSiBridge installation found in {CsiBaseDir}; set CSIBRIDGE_DIR.");
+            throw new CsiError($"No {cfg.DisplayName} installation found in {CsiBaseDir}; set {cfg.EnvVar}.");
 
         return found.OrderByDescending(x => x.Version).First().Dir;
     }

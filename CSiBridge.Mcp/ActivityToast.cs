@@ -15,7 +15,7 @@ public sealed class ActivityToast : IDisposable
     private ToastForm? _form;
     private readonly ManualResetEventSlim _ready = new(false);
 
-    public ActivityToast(bool enabled)
+    public ActivityToast(bool enabled, string productName = "CSiBridge")
     {
         _enabled = enabled && OperatingSystem.IsWindows();
         if (!_enabled) return;
@@ -25,7 +25,7 @@ public sealed class ActivityToast : IDisposable
             try
             {
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-                _form = new ToastForm();
+                _form = new ToastForm(productName);
                 // Force handle creation while keeping hidden
                 _ = _form.Handle;
                 _ready.Set();
@@ -90,6 +90,7 @@ public sealed class ActivityToast : IDisposable
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
 
+        private readonly string _productName;
         private readonly Panel _accentBar;
         private readonly Label _headerLabel;
         private readonly Label _toolLabel;
@@ -108,8 +109,9 @@ public sealed class ActivityToast : IDisposable
             }
         }
 
-        public ToastForm()
+        public ToastForm(string productName)
         {
+            _productName = productName;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
@@ -187,10 +189,10 @@ public sealed class ActivityToast : IDisposable
 
             (_accentBar.BackColor, _headerLabel.Text) = state switch
             {
-                ToastState.Running => (Color.FromArgb(56, 189, 248), "CSiBridge MCP  •  RUNNING"),
-                ToastState.Success => (Color.FromArgb(74, 222, 128), "CSiBridge MCP  •  DONE"),
-                ToastState.Error => (Color.FromArgb(248, 113, 113), "CSiBridge MCP  •  ERROR"),
-                _ => (Color.FromArgb(56, 189, 248), "CSiBridge MCP")
+                ToastState.Running => (Color.FromArgb(56, 189, 248), $"{_productName} MCP  •  RUNNING"),
+                ToastState.Success => (Color.FromArgb(74, 222, 128), $"{_productName} MCP  •  DONE"),
+                ToastState.Error => (Color.FromArgb(248, 113, 113), $"{_productName} MCP  •  ERROR"),
+                _ => (Color.FromArgb(56, 189, 248), $"{_productName} MCP")
             };
 
             _toolLabel.Text = toolName;

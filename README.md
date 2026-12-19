@@ -5,16 +5,16 @@
 <h1 align="center">csibridge-mcp</h1>
 
 <p align="center">
-  Local Model Context Protocol (MCP) &amp; CLI gateway for Computers and Structures, Inc. <strong>CSiBridge 23–27</strong> (with in-process plugin support, plus SAP2000 &amp; ETABS Python servers).
+  Unified C# (.NET 10) Model Context Protocol (MCP) &amp; CLI gateway for <strong>CSiBridge 23–27</strong>, <strong>SAP2000 23–27</strong>, and <strong>ETABS 18–23</strong> (with in-process CSiBridge plugin support).
 </p>
 
 <p align="center">
   <a href="https://github.com/swiftxzs/csibridge-mcp/actions/workflows/build.yml"><img src="https://github.com/swiftxzs/csibridge-mcp/actions/workflows/build.yml/badge.svg" alt="build" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license" /></a>
   <a href="https://github.com/swiftxzs/csibridge-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/swiftxzs/csibridge-mcp" alt="latest release" /></a>
-  <img src="https://img.shields.io/badge/CSiBridge-23--27-0B5FFF" alt="CSiBridge 23-27" />
+  <img src="https://img.shields.io/badge/CSiBridge%20|%20SAP2000%20|%20ETABS-Supported-0B5FFF" alt="CSiBridge SAP2000 ETABS" />
   <img src="https://img.shields.io/badge/.NET-10%20C%23-512BD4" alt=".NET 10 C#" />
-  <img src="https://img.shields.io/badge/MCP-49%20tools-6C47FF" alt="MCP 49 tools" />
+  <img src="https://img.shields.io/badge/MCP-51%20tools-6C47FF" alt="MCP 51 tools" />
   <img src="https://img.shields.io/badge/Zero-NuGet%20Deps-10B981" alt="Zero NuGet Deps" />
 </p>
 
@@ -30,11 +30,11 @@ Build and edit parametric bridges (layout lines, deck sections, lanes, vehicles,
 
 | Aspect | Details |
 |---|---|
-| **Host application** | CSiBridge 23–27 (Windows x64; tested on **CSiBridge 27**, OAPI `2.015`, 445 reachable interfaces) |
-| **Architecture** | `.NET 10` zero-dependency C# MCP/CLI gateway (`CSiBridge.Mcp`) + optional in-process `cPlugin` Named Pipe host (`CSiBridge.Plugin`) with automatic COM fallback |
-| **Local transport** | Persistent, Windows-SID-ACL, token-authenticated Named Pipe (`\\.\pipe\csibridge-mcp-<pid>`) when plugin is active, or single-STA out-of-process COM (`CSiBridge1.Helper`) |
-| **Tool surface** | **49 typed tools** across 10 toolsets (`--profile minimal\|modeling\|analysis\|results\|full`; `--read-only` exposes 29 read-only tools) + **4 built-in MCP prompts** |
-| **Live Activity HUD** | Non-focus-stealing bottom-right Activity Toast window pops up automatically when tools run, shows live status/elapsed time, and auto-hides when idle (`--no-toast` to disable) |
+| **Host applications** | **CSiBridge 23–27** (tested v27, OAPI `2.015`, 445 interfaces), **SAP2000 23–27** (tested v27, OAPI `2.015`, 159 interfaces), **ETABS 18–23** (tested v22, OAPI `2.01`, 112 interfaces) via `--product csibridge\|sap2000\|etabs` |
+| **Architecture** | Pure `.NET 10` zero-dependency C# MCP/CLI gateway (`CSiBridge.Mcp`) + in-process `cPlugin` Named Pipe host (`CSiBridge.Plugin`) with automatic COM fallback |
+| **Local transport** | Persistent, Windows-SID-ACL, token-authenticated Named Pipe (`\\.\pipe\csibridge-mcp-<pid>`) when plugin is active, or single-STA out-of-process COM |
+| **Tool surface** | **51 tools** (CSiBridge) / **43 tools** (SAP2000) / **44 tools** (ETABS) across 10 toolsets + **4 built-in MCP prompts** |
+| **Live Activity HUD & Updates** | Non-focus-stealing bottom-right Activity Toast (`--no-toast` to disable) + non-blocking GitHub Release update notifier (`health(check_updates=true)`) |
 | **Documentation** | Indexes both local CHM help files (`CSI_OAPI_Documentation.chm` + `CSI_OAPI_Bridge_Modeler.chm`, **2,986 functions**) and the `Manuals\BridgeDocs.xml` PDF catalog (**189 manuals**) |
 | **Safety controls** | `--read-only`, 5 named profiles, Windows SID ACL Named Pipe, `operation_id` deduplication, formal `CsiErrorCode` taxonomy, `preflight_check`, result provenance, lock/unit guards, local `.bdb` checkpoints, SHA-256 hash-chained change ledger |
 | **License** | MIT (adapted from [rclab-auth/csi-mcp](https://github.com/rclab-auth/csi-mcp); gateway & safety patterns inspired by [bimwright/rvt-mcp](https://github.com/bimwright/rvt-mcp)) |
@@ -184,14 +184,14 @@ CSiBridge.Mcp.exe cli get_table '{"table_key":"Bridge Object Definitions 01 - Ge
 | `core` | 3 | 12 | `connect`, `disconnect`, `status`, `open_model`, `new_blank_model`, `new_bridge_model`, `save_model`, `set_units`, `set_model_locked`, `run_analysis`, `run_design`, `call_api` |
 | `bridge` | 4 | 7 | `get_bridge_context`, `bridge_summary`, `update_bridge_object`, `generate_default_bridge_loads`, `list_load_patterns`, `list_load_cases`, `bridge_design_codes` |
 | `tables` | 3 | 4 | `list_tables`, `table_fields` *(cached)*, `get_table` *(CSV spillover + provenance)*, `edit_table` *(lock-guarded)* |
-| `results` | 3 | 3 | `get_results`, `get_bridge_super_cut_results`, `get_bridge_substructure_results` *(all include provenance)* |
+| `results` | 4 | 4 | `get_results`, `summarize_results` *(governing min/max/abs_max envelope)*, `get_bridge_super_cut_results`, `get_bridge_substructure_results` |
 | `docs` | 3 | 3 | `search_api`, `api_doc`, `list_manuals` |
-| `meta` | 4 | 5 | `health`, `list_available_targets`, `switch_target`, `get_current_target`, `batch_execute` |
-| `audit` | 6 | 7 | `preflight_check`, `snapshot_model_state`, `diff_model_state`, `audit_model`, `survey_change_impact`, `record_change` *(SHA-256 hash-chained)*, `get_change_records` |
+| `meta` | 4 | 5 | `health` *(with `check_updates`)*, `list_available_targets`, `switch_target`, `get_current_target`, `batch_execute` |
+| `audit` | 7 | 8 | `preflight_check`, `snapshot_model_state`, `diff_model_state`, `audit_model`, `survey_change_impact`, `record_change`, `get_change_records`, `verify_ledger_integrity` |
 | `checkpoints` | 0 | 2 | `save_checkpoint`, `manage_checkpoints` (`list`, `restore`, `delete`, `prune`) |
 | `reports` | 2 | 2 | `report_task_result`, `get_report_history` |
 | `toolbaker` | 1 | 4 | `save_baked_tool`, `list_baked_tools`, `run_baked_tool`, `delete_baked_tool` |
-| **Total** | **29** | **49** | Plus **4 built-in MCP prompts**: `bridge_model_audit`, `safe_bridge_edit`, `superstructure_results_review`, `staged_construction_check` |
+| **Total** | **31** | **51** | CSiBridge: 51 tools · SAP2000: 43 tools · ETABS: 44 tools (incl. `stories`) + **4 built-in MCP prompts** |
 
 ---
 
@@ -209,14 +209,12 @@ CSiBridge.Mcp.exe cli get_table '{"table_key":"Bridge Object Definitions 01 - Ge
 ## Repository Layout
 
 ```text
-CSiBridge.Mcp/     C# (.NET 10) MCP & CLI gateway (45 tools, 4 prompts, SKILL.md)
-CSiBridge.Plugin/  In-process CSiBridge cPluginContract Named Pipe host (10-50x faster)
-CSiBridge/         Python uv MCP server + manifest.json for .mcpb packaging
-SAP2000/           Upstream Python MCP server for SAP2000 (from rclab-auth/csi-mcp)
-ETABS/             Upstream Python MCP server for ETABS (from rclab-auth/csi-mcp)
-common/            Shared Python COM layer, multi-CHM indexer, and MCP tools
-docs/images/       Logo and animated HL-93 simulation showcase GIF
-build.ps1          Builds dist/*.mcpb bundles for Claude Desktop
+CSiBridge.Mcp/     Unified C# (.NET 10) MCP & CLI gateway for CSiBridge, SAP2000 & ETABS + SKILL.md
+CSiBridge.Plugin/  In-process CSiBridge cPluginContract Named Pipe host
+docs/images/       Logo and live CSiBridge 27 desktop capture showcase GIF
+install.ps1        One-command installer for Antigravity, Claude Desktop, and OpenAI Codex
+release.ps1        Packages dist/CSiBridge.Mcp-v<ver>-win-x64.zip + SHA256 and publishes GitHub Releases
+.github/workflows/ Automated Windows .NET 10 build & headless MCP selftest CI
 ```
 
 ## License and Attribution

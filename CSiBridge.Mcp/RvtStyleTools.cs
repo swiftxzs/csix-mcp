@@ -12,6 +12,8 @@ public static class RvtStyleTools
 {
     public static void RegisterAll(McpServer server, CsiBridgeCom com, CsiDocs docs, TargetSafety safety, ToolBaker baker)
     {
+        var updater = new UpdateChecker("2.0.0");
+
         // --- Meta & Multi-Instance Target Pinning ---
         server.AddTool(new McpToolDef
         {
@@ -19,26 +21,36 @@ public static class RvtStyleTools
             Toolset = "meta",
             ReadOnly = true,
             Idempotent = true,
-            Description = "Comprehensive gateway health check: server version, mode (--read-only, enabled toolsets), CSiBridge install/OAPI version, " +
-                          "running instances count, active connection & target pin status.",
-            InputSchema = SchemaBuilder.Object(),
-            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            Description = "Comprehensive gateway health check: server version, product (CSiBridge/SAP2000/ETABS), mode, install/OAPI version, " +
+                          "running CSI instances, active connection & target pin, and optional GitHub release update check (check_updates=true).",
+            InputSchema = SchemaBuilder.Object(new()
             {
-                var status = com.Status();
-                var running = TargetSafety.ListAvailableTargets();
-                return new Dictionary<string, object?>
+                ["check_updates"] = Bool("Check GitHub Releases for a newer version of csibridge-mcp (read-only, cached 12h)", false)
+            }),
+            Handler = async args =>
+            {
+                var checkUpdates = GetBool(args, "check_updates", false);
+                var updateInfo = checkUpdates ? await updater.CheckAsync() : updater.NotChecked();
+                return await com.Sta.RunAsync<object?>(() =>
                 {
-                    ["ok"] = true,
-                    ["server"] = "csi-csibridge (C# / .NET 10)",
-                    ["read_only_mode"] = server.Options.ReadOnlyMode,
-                    ["tools_registered"] = server.Tools.Count,
-                    ["prompts_registered"] = server.Prompts.Count,
-                    ["max_response_chars"] = server.Options.MaxResponseChars,
-                    ["running_csibridge_instances"] = running.Count,
-                    ["target_pin"] = safety.GetCurrentTarget(com),
-                    ["status"] = status
-                };
-            })
+                    var status = com.Status();
+                    var running = TargetSafety.ListAvailableTargets();
+                    return new Dictionary<string, object?>
+                    {
+                        ["ok"] = true,
+                        ["server"] = $"csi-{com.ProductCfg.Key} v2.0.0 (C# / .NET 10)",
+                        ["product"] = com.Product,
+                        ["read_only_mode"] = server.Options.ReadOnlyMode,
+                        ["tools_registered"] = server.Tools.Count,
+                        ["prompts_registered"] = server.Prompts.Count,
+                        ["max_response_chars"] = server.Options.MaxResponseChars,
+                        ["running_csi_instances"] = running.Count,
+                        ["target_pin"] = safety.GetCurrentTarget(com),
+                        ["update"] = updateInfo,
+                        ["status"] = status
+                    };
+                });
+            }
         });
 
         server.AddTool(new McpToolDef
@@ -225,6 +237,7 @@ public static class RvtStyleTools
             })
         });
 
+        if (com.ProductCfg.IsBridge)
         server.AddTool(new McpToolDef
         {
             Name = "get_bridge_context",
@@ -555,7 +568,7 @@ public static class RvtStyleTools
             Toolset = "audit",
             ReadOnly = true,
             Idempotent = true,
-            Description = "Read recent entries from the local CSiBridge MCP change ledger.",
+            Description = "Read recent entries from the local CSI MCP change ledger.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["limit"] = Int("Maximum records to return", 50),
@@ -565,6 +578,17 @@ public static class RvtStyleTools
             {
                 ["records"] = safety.GetChangeRecords(GetInt(args, "limit", 50), GetStrOpt(args, "category"))
             })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "verify_ledger_integrity",
+            Toolset = "audit",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Verify the SHA-256 hash chain across all entries in changes.jsonl to detect tampering or corruption.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => Task.FromResult<object?>(safety.VerifyLedgerIntegrity())
         });
 
         // --- Batch Execution ---

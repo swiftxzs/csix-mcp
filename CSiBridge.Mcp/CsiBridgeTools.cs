@@ -17,34 +17,27 @@ public static class CsiBridgeTools
         [1] = "not run", [2] = "could not start", [3] = "not finished", [4] = "finished"
     };
 
-    private static readonly Dictionary<string, (string Obj, string StartMethod, string TableWord)> DesignKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["concrete"] = ("DesignConcrete", "StartDesign", "Concrete Design"),
-        ["steel"] = ("DesignSteel", "StartDesign", "Steel Design"),
-        ["concrete_shell"] = ("DesignConcreteShell", "StartDesign", "Shell Design")
-    };
-
-    private static readonly Dictionary<string, string> ResultAliases = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, string> CommonResultAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["joint_displ"] = "JointDispl",
         ["joint_react"] = "JointReact",
         ["frame_force"] = "FrameForce",
         ["base_react"] = "BaseReact",
-        ["base_react_centroid"] = "BaseReactWithCentroid",
         ["modal_periods"] = "ModalPeriod",
         ["modal_participating_mass"] = "ModalParticipatingMassRatios",
         ["area_force_shell"] = "AreaForceShell",
-        ["joint_accel"] = "JointAcc",
-        ["section_cut_analysis"] = "SectionCutAnalysis",
-        ["section_cut_design"] = "SectionCutDesign",
-        ["link_force"] = "LinkForce",
-        ["link_deformation"] = "LinkDeformation"
+        ["joint_accel"] = "JointAcc"
     };
 
     public static void RegisterAll(McpServer server, CsiBridgeCom com, CsiDocs docs)
     {
+        var prod = com.ProductCfg;
+        var designKinds = prod.DesignKinds;
+        var resultAliases = new Dictionary<string, string>(CommonResultAliases, StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in prod.ExtraResultAliases) resultAliases[kv.Key] = kv.Value;
+
         var outDir = Environment.GetEnvironmentVariable("CSI_MCP_OUT")
-            ?? Path.Combine(Path.GetTempPath(), "csibridge-mcp");
+            ?? Path.Combine(Path.GetTempPath(), $"{prod.Key}-mcp");
 
         Dictionary<string, object?> LimitRows(List<Dictionary<string, object?>> rows, int maxRows, string? csvPath, string stem)
         {
@@ -154,6 +147,7 @@ public static class CsiBridgeTools
             })
         });
 
+        if (prod.IsBridge)
         server.AddTool(new McpToolDef
         {
             Name = "new_bridge_model",
@@ -240,7 +234,9 @@ public static class CsiBridgeTools
             })
         });
 
-        // 2. CSiBridge Parametric Bridge Modeler Tools
+        // 2. CSiBridge Parametric Bridge Modeler Tools (CSiBridge only)
+        if (prod.IsBridge)
+        {
         server.AddTool(new McpToolDef
         {
             Name = "bridge_summary",
@@ -384,6 +380,33 @@ public static class CsiBridgeTools
                 ["GenerateTendonDesignReg"] = GetBool(args, "generate_tendon_design_req", false)
             }))
         });
+        } // end IsBridge
+
+        // ETABS-specific Stories Tool
+        if (prod.IsEtabs)
+        {
+            server.AddTool(new McpToolDef
+            {
+                Name = "stories",
+                Toolset = "core",
+                ReadOnly = true,
+                Idempotent = true,
+                Description = "ETABS story data: name, elevation, height, master story, similar to, splice (in present units).",
+                InputSchema = SchemaBuilder.Object(),
+                Handler = _ => com.Sta.RunAsync<object?>(() =>
+                {
+                    var outDict = com.Invoke("Story.GetStories_2").Outputs;
+                    int n = Convert.ToInt32(outDict.GetValueOrDefault("NumberStories") ?? 0);
+                    return new Dictionary<string, object?>
+                    {
+                        ["base_elevation"] = outDict.GetValueOrDefault("BaseElevation"),
+                        ["count"] = n,
+                        ["present_units"] = com.GetPresentUnitsName(),
+                        ["stories"] = CsiBridgeCom.RowsFromColumns(outDict, "NumberStories")
+                    };
+                })
+            });
+        }
 
         // 3. Load Patterns & Load Cases
         server.AddTool(new McpToolDef
@@ -497,16 +520,16 @@ public static class CsiBridgeTools
         server.AddTool(new McpToolDef
         {
             Name = "run_design",
-            Description = "Run a design check (concrete, steel, concrete_shell) with the code and preferences already set in the model. Returns matching design result table keys.",
+            Description = $"Run a design check ({string.Join(", ", designKinds.Keys)}) with the code and preferences already set in the model. Returns matching design result table keys.",
             InputSchema = SchemaBuilder.Object(new()
             {
-                ["kind"] = Str("Design kind", ["concrete", "steel", "concrete_shell"])
+                ["kind"] = Str("Design kind", designKinds.Keys.ToArray())
             }, ["kind"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var kind = RequireStr(args, "kind");
-                if (!DesignKinds.TryGetValue(kind, out var spec))
-                    throw new CsiError($"Unknown design kind {kind}, use one of [{string.Join(", ", DesignKinds.Keys)}]");
+                if (!designKinds.TryGetValue(kind, out var spec))
+                    throw new CsiError($"Unknown design kind {kind}, use one of [{string.Join(", ", designKinds.Keys)}]");
 
                 com.Checked($"{spec.Obj}.{spec.StartMethod}");
                 var outDict = com.Invoke("DatabaseTables.GetAvailableTables").Outputs;
@@ -516,6 +539,7 @@ public static class CsiBridgeTools
             })
         });
 
+        if (prod.IsBridge)
         server.AddTool(new McpToolDef
         {
             Name = "bridge_design_codes",
@@ -791,8 +815,7 @@ public static class CsiBridgeTools
             Toolset = "results",
             ReadOnly = true,
             Idempotent = true,
-            Description = $"Analysis results via the Results API, one row per result. Aliases: {string.Join(", ", ResultAliases.Keys)}. " +
-                          "For BridgeSuperCutForces / BridgeSuperCutLongitStress / BridgeSuperCutPrincStressWeb, use get_bridge_super_cut_results.",
+            Description = $"Analysis results via the Results API, one row per result. Aliases: {string.Join(", ", resultAliases.Keys)}.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["function"] = Str("Results function name or alias"),
@@ -806,7 +829,7 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var fnInput = RequireStr(args, "function");
-                var fn = ResultAliases.GetValueOrDefault(fnInput, fnInput);
+                var fn = resultAliases.GetValueOrDefault(fnInput, fnInput);
                 SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
 
                 var lookup = com.FindMethod($"Results.{fn}");
@@ -826,6 +849,81 @@ public static class CsiBridgeTools
             })
         });
 
+        server.AddTool(new McpToolDef
+        {
+            Name = "summarize_results",
+            Toolset = "results",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Compute compact governing envelope (min, max, abs_max + controlling row) across all numeric columns of a Results function in one low-token call.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["function"] = Str("Results function name or alias (e.g. frame_force, base_react, joint_displ, story_drifts)"),
+                ["name"] = Str("Object/Element/Group name", null, "All"),
+                ["item_type"] = Str("Selection scope", ["Object", "Element", "Group", "Selection"], "Group"),
+                ["cases"] = ArrayOf("string", "Load cases to select for output"),
+                ["combos"] = ArrayOf("string", "Load combinations to select for output")
+            }, ["function"]),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var fnInput = RequireStr(args, "function");
+                var fn = resultAliases.GetValueOrDefault(fnInput, fnInput);
+                SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
+
+                var lookup = com.FindMethod($"Results.{fn}");
+                var paramNames = lookup.Method.GetParameters().Select(p => p.Name!.ToLowerInvariant()).ToHashSet();
+                var callArgs = new Dictionary<string, object?>();
+                if (paramNames.Contains("name")) callArgs["Name"] = GetStr(args, "name", "All");
+                if (paramNames.Contains("itemtypeelm")) callArgs["ItemTypeElm"] = ItemTypes[GetStr(args, "item_type", "Group")];
+
+                var outDict = com.Checked($"Results.{fn}", callArgs).Outputs;
+                var rows = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
+                var envelope = new Dictionary<string, object?>();
+
+                if (rows.Count > 0)
+                {
+                    foreach (var col in rows[0].Keys)
+                    {
+                        double minV = double.PositiveInfinity, maxV = double.NegativeInfinity, absMaxV = -1;
+                        Dictionary<string, object?>? minRow = null, maxRow = null, absRow = null;
+                        int numericCount = 0;
+                        foreach (var r in rows)
+                        {
+                            if (r[col] is double or float or int or long)
+                            {
+                                double v = Convert.ToDouble(r[col]);
+                                if (double.IsNaN(v) || double.IsInfinity(v)) continue;
+                                numericCount++;
+                                if (v < minV) { minV = v; minRow = r; }
+                                if (v > maxV) { maxV = v; maxRow = r; }
+                                if (Math.Abs(v) > absMaxV) { absMaxV = Math.Abs(v); absRow = r; }
+                            }
+                        }
+                        if (numericCount > 0)
+                        {
+                            envelope[col] = new Dictionary<string, object?>
+                            {
+                                ["min"] = Math.Round(minV, 6),
+                                ["max"] = Math.Round(maxV, 6),
+                                ["abs_max"] = Math.Round(absMaxV, 6),
+                                ["abs_max_case"] = absRow?.GetValueOrDefault("LoadCase") ?? absRow?.GetValueOrDefault("OutputCase"),
+                                ["abs_max_obj"] = absRow?.GetValueOrDefault("Obj") ?? absRow?.GetValueOrDefault("Elm") ?? absRow?.GetValueOrDefault("Story")
+                            };
+                        }
+                    }
+                }
+
+                return new Dictionary<string, object?>
+                {
+                    ["function"] = fn,
+                    ["rows_scanned"] = rows.Count,
+                    ["envelope"] = envelope,
+                    ["provenance"] = com.BuildProvenance()
+                };
+            })
+        });
+
+        if (prod.IsBridge)
         server.AddTool(new McpToolDef
         {
             Name = "get_bridge_super_cut_results",
@@ -908,6 +1006,7 @@ public static class CsiBridgeTools
             })
         });
 
+        if (prod.IsBridge)
         server.AddTool(new McpToolDef
         {
             Name = "get_bridge_substructure_results",

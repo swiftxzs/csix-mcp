@@ -85,28 +85,32 @@ public sealed class TargetSafety
     public static List<Dictionary<string, object?>> ListAvailableTargets()
     {
         var results = new List<Dictionary<string, object?>>();
-        foreach (var proc in Process.GetProcessesByName("CSiBridge"))
+        foreach (var cfg in ProductConfig.All)
         {
-            try
+            foreach (var proc in Process.GetProcessesByName(cfg.ProcessName))
             {
-                string? startUtc = null;
-                string? exe = null;
-                try { startUtc = proc.StartTime.ToUniversalTime().ToString("O"); } catch { }
-                try { exe = proc.MainModule?.FileName; } catch { }
-
-                results.Add(new Dictionary<string, object?>
+                try
                 {
-                    ["target_id"] = $"csibridge-{proc.Id}",
-                    ["pid"] = proc.Id,
-                    ["window_title"] = proc.MainWindowTitle,
-                    ["start_time_utc"] = startUtc,
-                    ["executable"] = exe
-                });
-            }
-            catch { }
-            finally
-            {
-                proc.Dispose();
+                    string? startUtc = null;
+                    string? exe = null;
+                    try { startUtc = proc.StartTime.ToUniversalTime().ToString("O"); } catch { }
+                    try { exe = proc.MainModule?.FileName; } catch { }
+
+                    results.Add(new Dictionary<string, object?>
+                    {
+                        ["product"] = cfg.DisplayName,
+                        ["target_id"] = $"{cfg.Key}-{proc.Id}",
+                        ["pid"] = proc.Id,
+                        ["window_title"] = proc.MainWindowTitle,
+                        ["start_time_utc"] = startUtc,
+                        ["executable"] = exe
+                    });
+                }
+                catch { }
+                finally
+                {
+                    proc.Dispose();
+                }
             }
         }
         return results;
@@ -334,6 +338,53 @@ public sealed class TargetSafety
             }
             list.Reverse();
             return list.Take(limit).ToList();
+        }
+    }
+
+    public Dictionary<string, object?> VerifyLedgerIntegrity()
+    {
+        lock (_lock)
+        {
+            if (!File.Exists(_changesPath))
+                return new() { ["valid"] = true, ["records_checked"] = 0, ["note"] = "No change ledger file exists yet." };
+
+            int checkedCount = 0;
+            string expectedPrev = "GENESIS";
+            var errors = new List<string>();
+
+            foreach (var line in File.ReadLines(_changesPath))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                checkedCount++;
+                try
+                {
+                    var rec = JsonSerializer.Deserialize<ChangeRecord>(line, CompactJsonOpts);
+                    if (rec is null) { errors.Add($"Line {checkedCount}: null record"); continue; }
+                    if (string.IsNullOrEmpty(rec.Hash))
+                    {
+                        // Legacy pre-v1.3.0 entry without hash
+                        continue;
+                    }
+                    if (!string.Equals(rec.PrevHash, expectedPrev, StringComparison.Ordinal))
+                        errors.Add($"Line {checkedCount} ({rec.Id}): prev_hash mismatch");
+                    var canonical = $"{rec.PrevHash}|{rec.Id}|{rec.TimestampUtc:O}|{rec.Category}|{rec.Summary}|{rec.ModelFile}";
+                    var computed = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+                    if (!string.Equals(rec.Hash, computed, StringComparison.Ordinal))
+                        errors.Add($"Line {checkedCount} ({rec.Id}): SHA-256 hash mismatch");
+                    expectedPrev = rec.Hash;
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"Line {checkedCount}: parse error ({ex.Message})");
+                }
+            }
+
+            return new Dictionary<string, object?>
+            {
+                ["valid"] = errors.Count == 0,
+                ["records_checked"] = checkedCount,
+                ["errors"] = errors
+            };
         }
     }
 
