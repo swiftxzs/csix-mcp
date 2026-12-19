@@ -7,7 +7,8 @@ param(
     [ValidateSet('minimal', 'modeling', 'analysis', 'results', 'full')]
     [string]$Profile = 'minimal',
     [switch]$ReadOnly,
-    [switch]$NoToast
+    [switch]$NoToast,
+    [switch]$SkipPlugins
 )
 
 $ErrorActionPreference = 'Stop'
@@ -105,6 +106,84 @@ function Update-JsonConfig([string]$Text, [string]$ClientName) {
     return (ConvertTo-Json -InputObject $cfg -Depth 100 -WarningAction Stop) + [Environment]::NewLine
 }
 
+function Read-PluginXml([string]$Text) {
+    $doc = [Xml.XmlDocument]::new()
+    $doc.XmlResolver = $null
+    if ($Text.Contains('<!DOCTYPE')) { throw 'Unexpected DTD in CSI plugin settings.' }
+    $doc.LoadXml($Text.TrimStart([char]0xFEFF))
+    return $doc
+}
+
+function Update-PluginList([string]$Text, [string]$Name, [string]$Dll) {
+    # CSI stores escaped XML strings inside an escaped ArrayOfString.
+    $outer = Read-PluginXml $Text
+    $nodes = $outer.SelectNodes('/Settings/PlugIn')
+    $blocks = [regex]::Matches($Text, '(?s)<PlugIn>.*?</PlugIn>')
+    if ($nodes.Count -ne 1 -or $blocks.Count -ne 1) { throw 'Unsupported CSI PlugIn settings layout.' }
+    $list = Read-PluginXml $nodes[0].InnerText
+    if ($list.DocumentElement.Name -cne 'ArrayOfString') { throw 'Unsupported plugin list.' }
+    $existing = $null
+    foreach ($node in $list.SelectNodes('/ArrayOfString/string')) {
+        $entry = Read-PluginXml $node.InnerText
+        if ($entry.PlugIn.m_name -eq $Name) {
+            if ($existing) { throw "Multiple registrations for $Name." }
+            if ($entry.PlugIn.ClassID -ne 'S_PlugIn' -or $entry.PlugIn.ClassVersion -ne '2' -or
+                !$entry.SelectSingleNode('/PlugIn/m_Path')) { throw "Unexpected record for $Name." }
+            $existing = $node
+            $record = $entry
+        } elseif ($entry.PlugIn.m_Text -eq 'csix MCP') {
+            throw 'The csix MCP menu name belongs to another plugin.'
+        }
+    }
+    if (!$existing) {
+        $record = Read-PluginXml '<?xml version="1.0" encoding="utf-8"?><PlugIn><ClassID>S_PlugIn</ClassID><ClassVersion>2</ClassVersion><m_name/><m_Path/><m_Text>csix MCP</m_Text><m_found>true</m_found><m_Info/><m_Hide>false</m_Hide></PlugIn>'
+        $record.SelectSingleNode('/PlugIn/m_name').InnerText = $Name
+        $existing = $list.DocumentElement.AppendChild($list.CreateElement('string'))
+    }
+    $pathNode = $record.SelectSingleNode('/PlugIn/m_Path')
+    if ($pathNode.InnerText -ceq $Dll) { return $Text }
+    $pathNode.InnerText = $Dll
+    $existing.InnerText = [string][char]0xFEFF + $record.OuterXml
+    $nodes[0].InnerText = $list.OuterXml
+    # Keep all bytes outside the plugin list, including unrelated preferences.
+    $block = $blocks[0]
+    return $Text.Remove($block.Index, $block.Length).Insert($block.Index, $nodes[0].OuterXml)
+}
+
+function Register-CsiPlugin([string]$App, [int]$Major) {
+    $name = "$App.Plugin"
+    $dll = Join-Path $PSScriptRoot "$name\$name.dll"
+    if (![IO.File]::Exists($dll)) {
+        $dll = Join-Path $PSScriptRoot "$name\bin\Release\net8.0-windows\$name.dll"
+    }
+    $file = Join-Path $env:LOCALAPPDATA "Computers and Structures\$App $Major\${App}v$Major.settings"
+    if (![IO.File]::Exists($file)) {
+        Write-Host "Skipped $App $Major plugin (no user settings). Open and close the application once, then rerun setup."
+        return
+    }
+    if (![IO.File]::Exists($dll)) { throw "Missing $name.dll. Extract the full ZIP or build $name." }
+    if ([Reflection.AssemblyName]::GetAssemblyName($dll).Name -cne $name) { throw "Unexpected assembly in $dll." }
+    if (Get-Process -Name $App -ErrorAction SilentlyContinue) { throw "Close $App before registering its plugin." }
+    $bytes = [IO.File]::ReadAllBytes($file)
+    $text = $utf8.GetString($bytes)
+    $updated = Update-PluginList $text $name $dll
+    if ($text -ceq $updated) { Write-Host "Already registered: $name"; return }
+    if ((Update-PluginList $updated $name $dll) -cne $updated) { throw "Cannot validate $name registration." }
+    if (!$PSCmdlet.ShouldProcess($file, "Register $dll")) { return }
+    $tmp = Join-Path (Split-Path -Parent $file) ([IO.Path]::GetRandomFileName())
+    try {
+        [IO.File]::WriteAllText($tmp, $updated, $utf8)
+        if ((Get-Process -Name $App -ErrorAction SilentlyContinue) -or
+            !$text.Equals($utf8.GetString([IO.File]::ReadAllBytes($file)))) {
+            throw "$App settings changed or the application opened. Close it and retry."
+        }
+        [IO.File]::Replace($tmp, $file, "$file.csix.bak")
+        Write-Host "Registered $name in $file"
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
+}
+
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 Write-Host "Using gateway: $exe"
 foreach ($c in $clients) {
@@ -130,4 +209,17 @@ foreach ($c in $clients) {
     }
     Write-Host "Updated $path"
 }
-if (!$WhatIfPreference) { Write-Host 'Restart the configured clients to load the changes.' }
+if (!$SkipPlugins) {
+    foreach ($p in $products) {
+        try {
+            switch ($p) {
+                'csibridge' { Register-CsiPlugin CSiBridge 27 }
+                'sap2000'   { Register-CsiPlugin SAP2000 27 }
+                'etabs'     { Register-CsiPlugin ETABS 22 }
+            }
+        } catch {
+            Write-Warning "Skipped $p plugin. $($_.Exception.Message) COM remains available."
+        }
+    }
+}
+if (!$WhatIfPreference) { Write-Host 'Restart the configured clients. Launch csix MCP from the CSI Tools menu to use a registered plugin.' }

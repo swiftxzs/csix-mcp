@@ -6,7 +6,7 @@ These examples assume you extracted the Windows ZIP to `C:\Tools\csix-mcp`. Repl
 
 ## Automatic setup
 
-Close the clients you want to update. Open PowerShell in the extracted folder and run the preview, then the installation command.
+Save your work and close the clients and CSI applications you want to update. Open PowerShell in the extracted folder and run the preview, then the installation command.
 
 ```powershell
 .\install.ps1 -Client codex,claude-code -Product all -Profile full -WhatIf
@@ -20,13 +20,30 @@ Close the clients you want to update. Open PowerShell in the extracted folder an
 | `-Profile` | Defaults to `minimal`. See the [profile table](#choose-a-profile). |
 | `-ReadOnly` | Remove tools marked as write-capable. Include this switch each time you reinstall if you want to keep that restriction. |
 | `-NoToast` | Hide activity notifications. |
+| `-SkipPlugins` | Configure the clients without changing CSI plugin registrations. Existing registrations remain in place. |
 | `-WhatIf` | Preview target paths and products without writing any files. |
 
 The installer updates the command and argument list for each selected product. It reuses existing `csi-` or `csix-` entries and leaves other products alone. If both names exist for one product, consolidate them before installing. Existing Codex settings such as `enabled = false` are preserved. The examples assume standard user configuration paths. For custom client homes or project-specific settings, use the manual entries below.
 
 **Undo an update.** Before replacing an existing configuration, the installer saves its previous contents beside it with the suffix `.csix.bak`. Keep that file private. To roll back, close the client, review any later edits and restore the relevant entries from the backup. For a fresh installation, remove only the new server entries. Restart the client after any change.
 
-**Manual setup.** Merge the examples below with your settings if you prefer to edit them yourself. Skip this step if you used the installer.
+## Plugin registration
+
+The installer registers the selected products once per Windows user, even if you configure multiple clients. It updates the DLL path for an existing csix entry, preserves its menu label and other plugins, and skips unchanged files. It does not launch CSI, run a plugin or dismiss any application warnings.
+
+| Application | Settings file under `%LOCALAPPDATA%\Computers and Structures` |
+| --- | --- |
+| CSiBridge 27 | `CSiBridge 27\CSiBridgev27.settings` |
+| SAP2000 27 | `SAP2000 27\SAP2000v27.settings` |
+| ETABS 22 | `ETABS 22\ETABSv22.settings` |
+
+**If a plugin is skipped**, read the installer message. Missing settings usually mean that the application has never been opened under this Windows account. After its first normal use, close it and rerun the same installer command. Running applications, missing DLLs, conflicting entries and unsupported settings formats also prevent registration. COM remains available. See [manual registration](verification.md#in-process-plugins) if needed.
+
+**To undo registration**, remove the csix entry through the application's Add/Show Plugins menu. To restore an earlier path instead, close the application and review its `.settings.csix.bak` backup before restoring. The backup contains the entire previous settings file and may include private settings. Restoring it also rolls back subsequent changes. Keep it private.
+
+## Manual client setup
+
+Merge the examples below with your settings if you prefer to edit them yourself. Skip this step if you used the installer.
 
 ## Codex
 

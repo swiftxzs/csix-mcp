@@ -61,7 +61,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-Use the gateway built from the same checkout. The v2.2.1 gateway only discovers CSiBridge plugins. For source builds, run the following from the repository root and choose the plugin projects for your installed products. Each requires the .NET 8 Windows Desktop targeting pack and the matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.2.2 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release
@@ -78,8 +78,8 @@ dotnet build ETABS.Plugin -c Release
 
 For a custom installation, set the appropriate environment variable before building, for example `$env:SAP2000_DIR = 'D:\CSI\SAP2000 27'`. The full release packaging script requires all three SDK libraries. It excludes proprietary CSI binaries.
 
-1. Point your client at `CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe` with the appropriate `--product` argument. Restart the client. The installer does not register plugins.
-2. Open **Tools → Add/Show Plugins** in SAP2000 or ETABS, or **Advanced → Tools → Add/Show Plugins** in CSiBridge. Choose the matching DLL as a .NET plugin, add it and launch its new Tools menu entry.
+1. Use the installer or point your client at `csix\csix.exe` from the ZIP (source build: `CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe`) with the appropriate `--product` argument. Restart the client.
+2. For manual registration only, open **Tools → Add/Show Plugins** in SAP2000 or ETABS, or **Advanced → Tools → Add/Show Plugins** in CSiBridge. Select the matching DLL in its product folder as a .NET plugin. After either installation method, launch **csix MCP** from the Tools menu when you want to activate it.
 3. Leave the MCP Host window open. Call `connect` with `{"mode":"attach","pid":1234}`, replacing 1234 with the process ID shown in that window. Check the returned product, PID and model path.
 4. Look for `transport: "in-process-pipe"`. If you see `out-of-proc-com`, confirm the gateway build, plugin and PID match, disconnect and attach again. A connection made before plugin startup stays on COM until you reconnect.
 5. Disconnect the client and close the MCP Host window to stop the plugin. The gateway cannot close a plugin-hosted CSI session.

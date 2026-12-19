@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.2.1-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.2.1/csix-v2.2.1-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download [csix-v2.2.2-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.2.2/csix-v2.2.2-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,11 +128,13 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.2.1"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Look for `"version": "2.2.2"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
-Close the clients you plan to configure. In the same PowerShell window, choose **one** setup below.
+Save your work and close the clients and CSI applications you want to configure. In the same PowerShell window, choose **one** setup below.
+
+The installer adds a **csix MCP** menu entry for each selected product with an existing settings file. It does not start CSI or activate plugins. Add `-SkipPlugins` to leave all CSI settings untouched.
 
 **First time using ETABS with Codex?** This example limits the server to inspection tools.
 
@@ -148,6 +150,8 @@ Close the clients you plan to configure. In the same PowerShell window, choose *
 ```
 
 For just one client, use `-Client codex` or `-Client claude-code`. For just one product, replace `all` with `csibridge`, `sap2000` or `etabs`. If PowerShell blocks the script, follow the manual steps for [Codex](docs/setup.md#codex) or [Claude Code](docs/setup.md#claude-code). You can also configure [Claude Desktop and Antigravity](docs/setup.md#claude-desktop-and-antigravity).
+
+Look for a registration message for each selected application. If the installer skips one, you can still use COM. See [registration and rollback](docs/setup.md#plugin-registration) for details.
 
 #### 4. Ask your first question
 
@@ -199,14 +203,14 @@ These are the versions used in earlier model tests. Other releases may expose di
 
 **Blue lines** show the standard Windows COM connection. It works without a plugin. **Dashed orange lines** show the optional route through a plugin running inside each CSI application. Use the DLL that matches your product.
 
-| Application | Plugin DLL | Registration menu |
+| Application | Plugin DLL | Launch after registration |
 | --- | --- | --- |
-| CSiBridge 27 | `CSiBridge.Plugin.dll` | Advanced → Tools → Add/Show Plugins |
-| SAP2000 27 | `SAP2000.Plugin.dll` | Tools → Add/Show Plug Ins |
-| ETABS 22 | `ETABS.Plugin.dll` | Tools → Add/Show Plugins |
+| CSiBridge 27 | `CSiBridge.Plugin.dll` | Advanced → Tools → csix MCP |
+| SAP2000 27 | `SAP2000.Plugin.dll` | Tools → csix MCP |
+| ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.2.1 download includes only the CSiBridge plugin. For SAP2000 and ETABS, [build the gateway and matching plugin from this branch](docs/verification.md#in-process-plugins). Both new plugins passed compilation and offline checks. Loading them inside CSI remains unverified.
+> The v2.2.2 ZIP includes all three plugins. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. This release was checked offline. Native activation inside SAP2000 and ETABS remains unverified.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 

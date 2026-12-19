@@ -14,7 +14,8 @@ products = ("csibridge", "sap2000", "etabs")
 
 
 def install(home, *options, success=True):
-    env = dict(os.environ, USERPROFILE=str(home), APPDATA=str(home / "Roaming"))
+    env = dict(os.environ, USERPROFILE=str(home), APPDATA=str(home / "Roaming"),
+               LOCALAPPDATA=str(home / "Local"))
     result = subprocess.run(
         [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
          "-File", str(installer), *options],
