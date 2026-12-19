@@ -161,7 +161,7 @@ internal static class Program
         var docs = new CsiDocs(com.InstallDir, productCfg);
         var safety = new TargetSafety();
         var baker = new ToolBaker();
-        var server = new McpServer($"csi-{productCfg.Key}", "2.0.0", new McpServerOptions
+        var server = new McpServer($"csix-{productCfg.Key}", "2.1.0", new McpServerOptions
         {
             ReadOnlyMode = readOnly,
             EnabledToolsets = toolsets,
@@ -188,7 +188,7 @@ internal static class Program
         // Non-blocking background update check (never delays stdio startup or auto-installs)
         _ = Task.Run(async () =>
         {
-            var upd = await new UpdateChecker("2.0.0").CheckAsync();
+            var upd = await new UpdateChecker("2.1.0").CheckAsync();
             if (upd.UpdateAvailable && !string.IsNullOrWhiteSpace(upd.LatestVersion))
             {
                 Console.Error.WriteLine($"[update] New version v{upd.LatestVersion} available (current v{upd.CurrentVersion}): {upd.ReleaseUrl}");
@@ -280,7 +280,7 @@ internal static class Program
         var promptsResp = await server.HandleLineAsync(
             """{"jsonrpc":"2.0","id":3,"method":"prompts/list","params":{}}""");
 
-        bool handshakeOk = initResp is not null && initResp.Contains($"csi-{com.ProductCfg.Key}") &&
+        bool handshakeOk = initResp is not null && initResp.Contains($"csix-{com.ProductCfg.Key}") &&
                            toolsResp is not null && toolsResp.Contains("\"annotations\"") &&
                            promptsResp is not null && promptsResp.Contains("bridge_model_audit");
 
@@ -332,11 +332,11 @@ internal static class Program
     {
         Console.Error.WriteLine("""
             Usage:
-              CSiBridge.Mcp [options]                 Run MCP stdio server
-              CSiBridge.Mcp --selftest [options]      Verify headless MCP handshake, COM reflection & CHM index
-              CSiBridge.Mcp --benchmark               Benchmark p50/p95/p99 latency on active COM or Named Pipe session
-              CSiBridge.Mcp cli list                  List all available CLI/MCP tools
-              CSiBridge.Mcp cli <tool> ['{"k":"v"}']  Invoke any tool directly from the shell (zero MCP token overhead)
+              csix [options]                          Run MCP stdio server
+              csix --selftest [options]               Verify headless MCP handshake, COM reflection & CHM index
+              csix --benchmark [options]              Benchmark p50/p95/p99 latency on active COM or Named Pipe session
+              csix cli list                           List all available CLI/MCP tools
+              csix cli <tool> ['{"k":"v"}']           Invoke any tool directly from the shell (zero MCP token overhead)
 
             Options:
               --product <name>             csibridge (default), sap2000, or etabs

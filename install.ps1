@@ -16,19 +16,19 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$exe = Join-Path $root 'CSiBridge.Mcp\bin\Release\net10.0-windows\CSiBridge.Mcp.exe'
+$exe = Join-Path $root 'CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe'
 if (-not (Test-Path $exe)) {
-    $altExe = Join-Path $root 'CSiBridge.Mcp\CSiBridge.Mcp.exe'
+    $altExe = Join-Path $root 'csix\csix.exe'
     if (Test-Path $altExe) { $exe = $altExe }
 }
 if (-not (Test-Path $exe)) {
-    throw "CSiBridge.Mcp.exe not found. Run 'dotnet build CSiBridge.Mcp\CSiBridge.Mcp.csproj -c Release' first or extract a Release ZIP."
+    throw "csix.exe not found. Run 'dotnet build CSiBridge.Mcp\CSiBridge.Mcp.csproj -c Release' first or extract a Release ZIP."
 }
 
 $argsList = @('--product', $Product, '--profile', $Profile, '--tool-timeout-sec', '300')
 if ($ReadOnly) { $argsList += '--read-only' }
 if ($NoToast)  { $argsList += '--no-toast' }
-$serverName = "csi-$Product"
+$serverName = "csix-$Product"
 
 Write-Host "Using gateway: $exe"
 Write-Host "Args: $($argsList -join ' ')"

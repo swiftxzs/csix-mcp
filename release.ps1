@@ -17,7 +17,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = $PSScriptRoot
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist "release-v$Version"
-$zipPath = Join-Path $dist "CSiBridge.Mcp-v$Version-win-x64.zip"
+$zipPath = Join-Path $dist "csix-v$Version-win-x64.zip"
 $shaPath = "$zipPath.sha256"
 
 New-Item -ItemType Directory -Force $dist | Out-Null
@@ -30,7 +30,7 @@ if ($LASTEXITCODE -ne 0) { throw "CSiBridge.Mcp build failed" }
 dotnet build (Join-Path $root 'CSiBridge.Plugin\CSiBridge.Plugin.csproj') -c Release --no-restore
 if ($LASTEXITCODE -ne 0) { throw "CSiBridge.Plugin build failed" }
 
-$mcpStage = Join-Path $stage 'CSiBridge.Mcp'
+$mcpStage = Join-Path $stage 'csix'
 $pluginStage = Join-Path $stage 'CSiBridge.Plugin'
 New-Item -ItemType Directory -Force $mcpStage, $pluginStage | Out-Null
 
@@ -54,7 +54,7 @@ if ($Publish) {
     $mcpb = Join-Path $dist "csi-csibridge-1.0.0.mcpb"
     if (Test-Path $mcpb) { $assets += $mcpb }
 
-    gh release create $tag @assets --title "csibridge-mcp $tag" --generate-notes
+    gh release create $tag @assets --title "csix-mcp $tag" --generate-notes
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
     Write-Host "Published GitHub Release $tag"
 }

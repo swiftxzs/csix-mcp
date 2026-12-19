@@ -19,7 +19,7 @@ public sealed class UpdateCheckResult
 /// </summary>
 public sealed class UpdateChecker
 {
-    private const string RepoApiUrl = "https://api.github.com/repos/swiftxzs/csibridge-mcp/releases/latest";
+    private const string RepoApiUrl = "https://api.github.com/repos/swiftxzs/csix-mcp/releases/latest";
     private readonly string _currentVersion;
     private readonly string _cachePath;
 
@@ -30,7 +30,7 @@ public sealed class UpdateChecker
 
     static UpdateChecker()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("csibridge-mcp/2.0.0");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("csix-mcp/2.1.0");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 
@@ -62,7 +62,7 @@ public sealed class UpdateChecker
             var body = await resp.Content.ReadAsStringAsync();
             var node = JsonNode.Parse(body) as JsonObject;
             var tag = node?["tag_name"]?.GetValue<string>()?.TrimStart('v', 'V');
-            var url = node?["html_url"]?.GetValue<string>() ?? "https://github.com/swiftxzs/csibridge-mcp/releases/latest";
+            var url = node?["html_url"]?.GetValue<string>() ?? "https://github.com/swiftxzs/csix-mcp/releases/latest";
             if (string.IsNullOrWhiteSpace(tag))
                 return Unavailable();
 

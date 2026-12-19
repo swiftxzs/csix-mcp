@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>CSiBridge.Plugin</AssemblyName>
     <RootNamespace>CSiBridge.Plugin</RootNamespace>
-    <Version>2.0.0</Version>
+    <Version>2.1.0</Version>
     <Description>In-process CSiBridge cPlugin Named Pipe host for CSiBridge.Mcp (10-50x faster than out-of-proc COM)</Description>
     <CSiBridgeDir Condition="'$(CSiBridgeDir)' == '' and '$(CSIBRIDGE_DIR)' != ''">$(CSIBRIDGE_DIR)</CSiBridgeDir>
     <CSiBridgeDir Condition="'$(CSiBridgeDir)' == ''">C:\Program Files\Computers and Structures\CSiBridge 27</CSiBridgeDir>

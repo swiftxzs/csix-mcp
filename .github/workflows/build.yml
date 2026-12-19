@@ -21,9 +21,9 @@ jobs:
       - name: Build CSiBridge.Mcp (Release)
         run: dotnet build CSiBridge.Mcp/CSiBridge.Mcp.csproj -c Release
 
-      - name: Headless MCP Selftest (no CSiBridge required)
+      - name: Headless MCP Selftest (no CSI install required)
         run: |
-          $out = .\CSiBridge.Mcp\bin\Release\net10.0-windows\CSiBridge.Mcp.exe --selftest
+          $out = .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --selftest
           $text = $out -join "`n"
           Write-Host $text
           if ($text -notmatch '"headless_mcp_handshake_ok":\s*true') {

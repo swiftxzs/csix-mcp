@@ -29,5 +29,5 @@
   <circle cx="90" cy="67" r="5" fill="#38BDF8"/>
   <circle cx="48" cy="84" r="4" fill="#A5B4FC"/>
   <circle cx="132" cy="84" r="4" fill="#A5B4FC"/>
-  <text x="90" y="166" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#E2E8F0" letter-spacing="1.5">CSiBridge MCP</text>
+  <text x="90" y="166" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#E2E8F0" letter-spacing="2">csix-mcp</text>
 </svg>
