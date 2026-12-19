@@ -299,6 +299,7 @@ internal static class Program
             var info = new Dictionary<string, object?>
             {
                 ["product"] = com.Product,
+                ["version"] = AppVersion,
                 ["install_dir"] = com.InstallDir,
                 ["available"] = com.IsAvailable,
                 ["init_error"] = com.InitError,
@@ -326,16 +327,16 @@ internal static class Program
             return info;
         });
 
-        Console.WriteLine(JsonSerializer.Serialize(comSummary, opts));
-
         if (com.IsAvailable)
         {
             var sw = Stopwatch.StartNew();
             var idx = docs.GetIndex();
             sw.Stop();
-            Console.WriteLine($"docs index : {idx.Count} functions in {sw.Elapsed.TotalSeconds:F1} s");
-            Console.WriteLine($"manuals catalog : {docs.ListManuals().Count} PDF manuals indexed from BridgeDocs.xml");
+            comSummary["docs_index_functions"] = idx.Count;
+            comSummary["docs_index_seconds"] = sw.Elapsed.TotalSeconds;
+            comSummary["pdf_manuals"] = docs.ListManuals().Count;
         }
+        Console.WriteLine(JsonSerializer.Serialize(comSummary, opts));
     }
 
     private static void PrintHelp()
