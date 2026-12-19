@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Csix.Transport;
 
 namespace CSiBridge.Mcp;
 
@@ -15,6 +16,7 @@ public sealed record InvokeResult(string Function, object? Ret, Dictionary<strin
 
 public sealed class PluginInstanceInfo
 {
+    public string? Product { get; set; }
     public int Pid { get; set; }
     public string PipeName { get; set; } = "";
     public string Token { get; set; } = "";
@@ -22,8 +24,7 @@ public sealed class PluginInstanceInfo
 }
 
 /// <summary>
-/// C# COM + Reflection + In-Process Named Pipe layer for CSiBridge1.dll.
-/// Prefers the in-process CSiBridge.Plugin Named Pipe when active (10-50x faster),
+/// Prefers the selected product's in-process plugin when attaching,
 /// and transparently falls back to out-of-process COM on a dedicated STA thread.
 /// </summary>
 public sealed class CsiBridgeCom : IDisposable
@@ -146,27 +147,31 @@ public sealed class CsiBridgeCom : IDisposable
         return found.OrderByDescending(x => x.Version).First().Dir;
     }
 
-    public static string InstancesDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "csibridge-mcp-cs", "instances");
+    public List<PluginInstanceInfo> DiscoverPluginInstances() => DiscoverPluginInstances(ProductCfg);
 
-    public static List<PluginInstanceInfo> DiscoverPluginInstances()
+    internal static List<PluginInstanceInfo> DiscoverPluginInstances(ProductConfig product, string? root = null)
     {
         var list = new List<PluginInstanceInfo>();
-        if (!Directory.Exists(InstancesDir)) return list;
+        var dir = PluginEndpoint.DirectoryFor(product.Key, root);
+        if (!Directory.Exists(dir)) return list;
 
-        foreach (var f in Directory.EnumerateFiles(InstancesDir, "csibridge-*.json"))
+        foreach (var f in Directory.EnumerateFiles(dir, $"{product.Key}-*.json"))
         {
             try
             {
                 var info = JsonSerializer.Deserialize<PluginInstanceInfo>(File.ReadAllText(f), PipeJsonOpts);
-                if (info is null || info.Pid <= 0 || string.IsNullOrWhiteSpace(info.PipeName)) continue;
+                // Only pre-existing CSiBridge plugins omit the product field.
+                if (info is null || info.Pid <= 0 || string.IsNullOrWhiteSpace(info.Token) ||
+                    (info.Product != product.Key && !(product.IsBridge && info.Product is null)) ||
+                    info.PipeName != PluginEndpoint.PipeName(product.Key, info.Pid) ||
+                    Path.GetFileName(f) != PluginEndpoint.FileName(product.Key, info.Pid)) continue;
                 try
                 {
                     using var p = System.Diagnostics.Process.GetProcessById(info.Pid);
                     if (!p.HasExited)
                         list.Add(info);
                 }
-                catch
+                catch (ArgumentException)
                 {
                     // Stale discovery file from exited process
                     try { File.Delete(f); } catch { }
@@ -183,7 +188,7 @@ public sealed class CsiBridgeCom : IDisposable
         if (_helper is null)
         {
             _helper = Activator.CreateInstance(HelperClassType!)
-                ?? throw new CsiError("Failed to instantiate CSiBridge1.Helper");
+                ?? throw new CsiError($"Failed to instantiate {ProductCfg.Namespace}.Helper");
         }
         return _helper;
     }
@@ -199,7 +204,7 @@ public sealed class CsiBridgeCom : IDisposable
     private object RequireModel()
     {
         if (_model is null)
-            throw new CsiError("Not connected to CSiBridge : call connect first");
+            throw new CsiError($"Call connect before using {Product}");
         return _model;
     }
 
@@ -522,6 +527,7 @@ public sealed class CsiBridgeCom : IDisposable
         var req = new JsonObject
         {
             ["protocolVersion"] = "1.0",
+            ["product"] = ProductCfg.Key,
             ["requestId"] = Guid.NewGuid().ToString("N")[..12],
             ["token"] = plugin.Token,
             ["op"] = "invoke",
@@ -548,12 +554,20 @@ public sealed class CsiBridgeCom : IDisposable
         }
 
         if (line is null)
-            throw new CsiError("In-process CSiBridge plugin closed the pipe unexpectedly", CsiErrorCode.CONNECTION_LOST);
+            throw new CsiError($"In-process {Product} plugin closed the pipe unexpectedly", CsiErrorCode.CONNECTION_LOST);
 
-        var resp = JsonNode.Parse(line) as JsonObject ?? throw new CsiError("Invalid response from CSiBridge plugin");
+        var resp = JsonNode.Parse(line) as JsonObject ?? throw new CsiError($"Invalid response from {Product} plugin");
 
         if (resp["ok"]?.GetValue<bool>() != true)
             throw new CsiError(resp["error"]?.GetValue<string>() ?? "Unknown plugin error");
+
+        var responseProduct = resp["product"]?.GetValue<string>();
+        if ((responseProduct != ProductCfg.Key && !(ProductCfg.IsBridge && responseProduct is null && plugin.Product is null)) ||
+            resp["requestId"]?.GetValue<string>() != req["requestId"]!.GetValue<string>())
+        {
+            ClosePersistentPipe();
+            throw new CsiError("Plugin response does not match the requested product or request ID");
+        }
 
         var fn = resp["function"]?.GetValue<string>() ?? path;
         var ret = ConvertJsonResultValue(resp["ret"]);
@@ -713,8 +727,7 @@ public sealed class CsiBridgeCom : IDisposable
 
         if (mode == "attach")
         {
-            // Prefer in-process CSiBridge.Plugin Named Pipe when active
-            var plugins = ProductCfg.IsBridge ? DiscoverPluginInstances() : [];
+            var plugins = DiscoverPluginInstances();
             var match = pid.HasValue
                 ? plugins.FirstOrDefault(p => p.Pid == pid.Value)
                 : plugins.FirstOrDefault();
@@ -746,7 +759,7 @@ public sealed class CsiBridgeCom : IDisposable
             if (pid.HasValue)
             {
                 var m = HelperIfaceType!.GetMethod("GetObjectProcess")
-                    ?? throw new CsiError("GetObjectProcess is not supported by this CSiBridge version");
+                    ?? throw new CsiError($"GetObjectProcess is not supported by this {Product} version");
                 obj = m.Invoke(h, [ProgId, pid.Value]);
             }
             else
@@ -756,7 +769,7 @@ public sealed class CsiBridgeCom : IDisposable
             }
 
             if (obj is null)
-                throw new CsiError("No running CSiBridge instance found to attach to");
+                throw new CsiError($"No running {Product} instance found to attach to");
 
             var sapModelProp = OapiType!.GetProperty("SapModel")!;
             _program = obj;
@@ -785,7 +798,7 @@ public sealed class CsiBridgeCom : IDisposable
             }
 
             if (obj is null)
-                throw new CsiError("Failed to create CSiBridge COM object");
+                throw new CsiError($"Failed to create {Product} COM object");
 
             var startMethod = OapiType!.GetMethod("ApplicationStart")!;
             StaExecutor.Token.ThrowIfCancellationRequested();
@@ -838,7 +851,7 @@ public sealed class CsiBridgeCom : IDisposable
         }
         else if (_activePlugin is not null && closeApp)
         {
-            throw new CsiError("Cannot close an attached in-process CSiBridge session from the gateway");
+            throw new CsiError($"Cannot close an attached in-process {Product} session from the gateway");
         }
 
         ClosePersistentPipe();
@@ -882,7 +895,7 @@ public sealed class CsiBridgeCom : IDisposable
             ["connected"] = IsConnected,
             ["transport"] = TransportMode,
             ["oapi_version"] = GetOapiVersion(),
-            ["plugin_instances_detected"] = ProductCfg.IsBridge ? DiscoverPluginInstances().Count : 0
+            ["plugin_instances_detected"] = DiscoverPluginInstances().Count
         };
 
         if (!IsConnected)

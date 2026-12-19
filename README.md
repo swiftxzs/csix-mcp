@@ -193,13 +193,30 @@ These are the versions used in earlier model tests. Other releases may expose di
 
 ## Architecture
 
-![A chat client or terminal starts csix.exe, which connects to one CSI product using COM or the optional CSiBridge plugin](docs/images/csix-architecture.svg)
+![Each gateway can connect to CSiBridge, SAP2000 or ETABS using COM or a matching in-process plugin](docs/images/csix-architecture.svg)
+
+### Optional in-process plugins
+
+**Blue lines** show the standard Windows COM connection. It works without a plugin. **Dashed orange lines** show the optional route through a plugin running inside each CSI application. Use the DLL that matches your product.
+
+| Application | Plugin DLL | Registration menu |
+| --- | --- | --- |
+| CSiBridge 27 | `CSiBridge.Plugin.dll` | Advanced → Tools → Add/Show Plugins |
+| SAP2000 27 | `SAP2000.Plugin.dll` | Tools → Add/Show Plug Ins |
+| ETABS 22 | `ETABS.Plugin.dll` | Tools → Add/Show Plugins |
+
+> [!IMPORTANT]
+> The v2.2.1 download includes only the CSiBridge plugin. For SAP2000 and ETABS, [build the gateway and matching plugin from this branch](docs/verification.md#in-process-plugins). Both new plugins passed compilation and offline checks. Loading them inside CSI remains unverified.
+
+When attaching to an existing session, csix prefers its matching plugin and falls back to COM if the plugin is unavailable. Check `transport` in the connection response. Starting a new application uses COM.
+
+### Runtime and limits
 
 | Component | How it works |
 | --- | --- |
 | Gateway | `csix.exe` runs on Windows x64 using C# and .NET 10. One installation serves all three products. |
 | Client connection | Each configured entry starts a local process. MCP requests and replies use JSON-RPC over standard input and output (stdio). No server port is needed. |
-| CSI connection | The gateway uses Windows COM automation to call the installed application. The optional [CSiBridge 27 plugin](docs/verification.md#csibridge-plugin) runs inside CSiBridge on .NET 8 and communicates over an authenticated local named pipe. |
+| CSI connection | Each optional .NET 8 plugin communicates with the gateway over a local, token-authenticated named pipe specific to the product and process ID. |
 | Access | Five [profiles](docs/setup.md#choose-a-profile) select tools. `-ReadOnly` filters out write-capable tools. `-NoToast` hides desktop notifications. |
 | Limits | The gateway defaults to 300 seconds per tool and a response budget of 120,000 characters. Use table filters or CSV export for large datasets. |
 | Results | Check the current model units. Modal periods are in seconds, frequencies in hertz and cumulative mass ratios are fractions. |
@@ -214,7 +231,7 @@ Prefer a terminal? The **command-line interface (CLI)** lets you call a tool dir
 | Connect a client or undo an installation | [Setup and rollback](docs/setup.md) |
 | Decide which tools to enable | [Profiles](docs/setup.md#choose-a-profile) · [Tool directory](docs/tools.md) |
 | Use PowerShell instead of chat | [CLI examples](https://github.com/swiftxzs/csix-mcp/blob/main/CSiBridge.Mcp/SKILL.md) |
-| Load the plugin inside CSiBridge | [Plugin instructions](docs/verification.md#csibridge-plugin) |
+| Load a plugin in CSiBridge, SAP2000 or ETABS | [Plugin instructions](docs/verification.md#in-process-plugins) |
 | Build the project or check test coverage | [Build and verification](docs/verification.md) · [GitHub Actions](https://github.com/swiftxzs/csix-mcp/actions) |
 
 **Found a problem?** [Open an issue](https://github.com/swiftxzs/csix-mcp/issues/new) with the csix version, CSI product and version, client, and steps to reproduce it. Remove private model paths and project data before sharing logs.

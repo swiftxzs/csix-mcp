@@ -95,6 +95,7 @@ try
     await TestDeadlines();
     await TestRequests();
     await TestPipe();
+    await PluginRouting.Run(temp.FullName);
     if (args.Contains("--installed"))
     {
         foreach (var product in ProductConfig.All)

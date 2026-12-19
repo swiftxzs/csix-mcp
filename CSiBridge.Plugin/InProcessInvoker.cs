@@ -3,11 +3,10 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace CSiBridge.Plugin;
+namespace Csix.Transport;
 
 /// <summary>
-/// In-process reflection invoker operating directly on CSiBridge's live cSapModel object
-/// on the CSiBridge UI thread (zero cross-process COM marshaling).
+/// Invokes the selected product's cSapModel interface on the application UI thread.
 /// </summary>
 internal static class InProcessInvoker
 {
@@ -32,7 +31,7 @@ internal static class InProcessInvoker
     public static JsonObject Invoke(object sapModel, Type sapModelType, string path, JsonNode? argsNode)
     {
         var parts = path.Split('.', StringSplitOptions.RemoveEmptyEntries).ToList();
-        if (parts.Count > 0 && parts[0] is "SapObject" or "CSiBridgeObject") parts.RemoveAt(0);
+        if (parts.Count > 0 && parts[0] is "SapObject" or "EtabsObject" or "ETABSObject" or "CSiBridgeObject") parts.RemoveAt(0);
         if (parts.Count > 0 && parts[0].Equals("SapModel", StringComparison.OrdinalIgnoreCase)) parts.RemoveAt(0);
         if (parts.Count == 0) throw new InvalidOperationException("Empty API path");
         if (parts[^1].Equals("ApplicationExit", StringComparison.OrdinalIgnoreCase))

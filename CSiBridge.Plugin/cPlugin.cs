@@ -7,19 +7,39 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows.Forms;
+using Csix.Transport;
+#if SAP2000
+using SAP2000v1;
+namespace SAP2000.Plugin;
+#elif ETABS
+using ETABSv1;
+namespace ETABS.Plugin;
+#else
 using CSiBridge1;
-
 namespace CSiBridge.Plugin;
+#endif
+
+internal static class HostProduct
+{
+    // Each host uses its product-specific API contract, even if multiple apps are open.
+    internal static readonly string Name = typeof(cSapModel).Namespace! switch
+    {
+        "CSiBridge1" => "CSiBridge",
+        "SAP2000v1" => "SAP2000",
+        "ETABSv1" => "ETABS",
+        _ => throw new NotSupportedException("Unknown CSI API namespace")
+    };
+    internal static readonly string Key = Name.ToLowerInvariant();
+}
 
 /// <summary>
-/// Official CSiBridge in-process plugin entry point (Tools -> Add/Show Plugins).
-/// Starts a token-authenticated local Named Pipe server marshaling calls onto the CSiBridge UI thread.
+/// CSI plugin entry point. Dispatches authenticated pipe calls on the application UI thread.
 /// </summary>
 public sealed class cPlugin : cPluginContract
 {
     public int Info(ref string Text)
     {
-        Text = "CSiBridge MCP In-Process Host (Named Pipe) — enables high-speed in-process AI/CLI automation via CSiBridge.Mcp.";
+        Text = $"{HostProduct.Name} MCP in-process host for csix (local named pipe)";
         return 0;
     }
 
@@ -47,16 +67,14 @@ internal sealed class PluginHostForm : Form
         _callback = callback;
 
         int pid = Process.GetCurrentProcess().Id;
-        _pipeName = $"csibridge-mcp-{pid}";
+        _pipeName = PluginEndpoint.PipeName(HostProduct.Key, pid);
         _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
 
-        var instancesDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "csibridge-mcp-cs", "instances");
+        var instancesDir = PluginEndpoint.DirectoryFor(HostProduct.Key);
         Directory.CreateDirectory(instancesDir);
-        _discoveryPath = Path.Combine(instancesDir, $"csibridge-{pid}.json");
+        _discoveryPath = Path.Combine(instancesDir, PluginEndpoint.FileName(HostProduct.Key, pid));
 
-        Text = $"CSiBridge MCP Host (PID {pid})";
+        Text = $"{HostProduct.Name} MCP Host (PID {pid})";
         Width = 520;
         Height = 320;
         StartPosition = FormStartPosition.CenterScreen;
@@ -79,6 +97,8 @@ internal sealed class PluginHostForm : Form
         Controls.Add(_logList);
         Controls.Add(header);
 
+        // Ensure Invoke can marshal calls even when a client attaches immediately.
+        _ = Handle;
         WriteDiscoveryFile(pid);
         Log($"Started in-process Named Pipe host on {_pipeName}");
         _ = Task.Run(() => ServePipeLoopAsync(_cts.Token));
@@ -89,6 +109,7 @@ internal sealed class PluginHostForm : Form
         var payload = new
         {
             pid,
+            product = HostProduct.Key,
             pipeName = _pipeName,
             token = _token,
             startedAtUtc = DateTimeOffset.UtcNow.ToString("O")
@@ -196,11 +217,15 @@ internal sealed class PluginHostForm : Form
                 ?? throw new InvalidOperationException("Missing API path");
             var args = req["args"];
 
-            // Marshal directly onto CSiBridge UI thread
+            if (req["product"] is JsonNode product && product.GetValue<string>() != HostProduct.Key)
+                throw new InvalidOperationException("Wrong CSI product");
+
+            // Marshal directly onto the CSI UI thread.
             JsonObject result = (JsonObject)Invoke(() =>
                 InProcessInvoker.Invoke(_sapModel, typeof(cSapModel), path, args));
 
             result["requestId"] = req["requestId"]?.DeepClone();
+            result["product"] = HostProduct.Key;
             int count = Interlocked.Increment(ref _callCount);
             Log($"#{count} {path}");
             return result;

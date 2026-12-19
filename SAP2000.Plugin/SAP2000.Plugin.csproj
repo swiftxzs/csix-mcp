@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);SAP2000</DefineConstants>
+    <Version>2.2.1</Version>
+    <SAP2000_DIR Condition="'$(SAP2000_DIR)' == ''">C:\Program Files\Computers and Structures\SAP2000 27</SAP2000_DIR>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../CSiBridge.Mcp/PluginEndpoint.cs" Link="PluginEndpoint.cs" />
+    <Compile Include="../CSiBridge.Plugin/cPlugin.cs" Link="cPlugin.cs" />
+    <Compile Include="../CSiBridge.Plugin/InProcessInvoker.cs" Link="InProcessInvoker.cs" />
+    <Reference Include="SAP2000v1" HintPath="$(SAP2000_DIR)\SAP2000v1.dll" Private="false" />
+  </ItemGroup>
+</Project>

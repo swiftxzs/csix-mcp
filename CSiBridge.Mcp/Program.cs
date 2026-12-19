@@ -304,7 +304,7 @@ internal static class Program
                 ["available"] = com.IsAvailable,
                 ["init_error"] = com.InitError,
                 ["oapi_version"] = com.GetOapiVersion(),
-                ["plugin_instances_detected"] = com.ProductCfg.IsBridge ? CsiBridgeCom.DiscoverPluginInstances().Count : 0,
+                ["plugin_instances_detected"] = com.DiscoverPluginInstances().Count,
                 ["headless_mcp_handshake_ok"] = handshakeOk,
                 ["read_only_mode"] = server.Options.ReadOnlyMode,
                 ["mcp_tools_registered"] = server.Tools.Count,

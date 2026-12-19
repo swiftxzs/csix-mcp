@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="302" viewBox="0 0 1080 302" role="img" aria-labelledby="title">
-  <title id="title">A chat client uses MCP over stdio or a terminal runs the CLI. Each csix.exe process connects to one selected CSI application.</title>
+  <title id="title">Each CSI product supports COM in blue and its optional in-process plugin in dashed orange.</title>
   <style>
     text{font:600 23px "Segoe UI",Arial,sans-serif;fill:#effbff;text-anchor:middle}
     .label{font:17px Consolas,monospace;fill:#99c8dc}
@@ -8,22 +8,25 @@
   </style>
   <rect width="1080" height="302" rx="18" fill="#091c2c"/>
   <g class="link">
-    <path d="M232 85H323V217H232M323 151H402M635 151H749M749 64V238M749 64H842M749 151H842M749 238H842"/>
+    <path d="M232 85H323V217H232M323 151H402M614 135H695V53H842M695 135V227H842M695 140H842"/>
   </g>
   <g fill="#ffbf62">
-    <circle cx="323" cy="151" r="6"/><circle cx="749" cy="151" r="6"/>
-    <circle cx="749" cy="64" r="4"/><circle cx="749" cy="238" r="4"/>
+    <circle cx="323" cy="151" r="6"/>
   </g>
   <g class="node">
     <rect x="24" y="47" width="211" height="76" rx="10"/><rect x="24" y="179" width="211" height="76" rx="10"/>
     <rect x="842" y="32" width="214" height="64" rx="10"/><rect x="842" y="119" width="214" height="64" rx="10"/><rect x="842" y="206" width="214" height="64" rx="10"/>
   </g>
-  <rect x="402" y="92" width="233" height="118" rx="14" stroke="#66d4e6" stroke-width="2" fill="#103b50"/>
+  <rect x="402" y="92" width="212" height="118" rx="14" stroke="#66d4e6" stroke-width="2" fill="#103b50"/>
   <text x="129" y="93">AI client</text><text x="129" y="225">Terminal</text>
   <text class="label" x="301" y="70">MCP</text><text class="label" x="301" y="243">CLI</text>
-  <text x="518" y="147" style="font-size:34px">csix.exe</text><text x="518" y="179" class="label">.NET 10</text>
-  <text x="692" y="139" class="label">COM</text>
+  <text x="508" y="147" style="font-size:34px">csix.exe</text><text x="508" y="179" class="label">.NET 10</text>
   <text x="949" y="72">CSiBridge</text><text x="949" y="159">SAP2000</text><text x="949" y="246">ETABS</text>
-  <path d="M518 92V37H816V48H842" fill="none" stroke="#ffbf62" stroke-width="2.5" stroke-dasharray="7 5"/>
-  <text class="label" x="666" y="24" style="fill:#ffbf62">Optional plugin</text>
+  <path d="M614 173H763M763 75H842M763 75V249H842M763 162H842" fill="none" stroke="#ffbf62" stroke-width="2.5" stroke-dasharray="7 5"/>
+  <circle cx="695" cy="140" r="5" fill="#60d8eb"/>
+  <circle cx="763" cy="162" r="5" fill="#ffbf62"/>
+  <path d="M403 258H453" stroke="#60d8eb" stroke-width="3"/>
+  <text class="label" x="486" y="264">COM</text>
+  <path d="M531 258H581" stroke="#ffbf62" stroke-width="3" stroke-dasharray="7 5"/>
+  <text class="label" x="666" y="264" style="fill:#ffbf62">Optional plugin</text>
 </svg>

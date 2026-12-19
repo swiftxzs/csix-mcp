@@ -75,13 +75,13 @@ public static class CsiBridgeTools
             Name = "connect",
             Toolset = "core",
             ReadOnly = true,
-            Description = "Connect to CSiBridge. mode 'attach' uses the running instance (or the one with process id pid), " +
-                          "mode 'start' launches a new instance (optionally a specific CSiBridge.exe in program_path). Returns status.",
+            Description = $"Connect to {com.Product}. Mode 'attach' prefers its active plugin, with COM fallback. " +
+                          "Specify pid to choose an instance. Mode 'start' launches a new instance via COM. Returns status.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["mode"] = Str("attach or start", ["attach", "start"], "attach"),
                 ["pid"] = Int("Optional process ID for attach"),
-                ["program_path"] = Str("Optional path to CSiBridge.exe for start"),
+                ["program_path"] = Str($"Optional path to {com.ProductCfg.ProcessName}.exe for start"),
                 ["visible"] = Bool("Whether the CSiBridge window is visible on start", true),
                 ["units"] = Str("Initial units when starting (e.g. kN_m_C, kip_ft_F)", null, "kN_m_C")
             }),

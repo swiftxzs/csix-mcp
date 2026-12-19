@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../CSiBridge.Mcp/CSiBridge.Mcp.csproj" />
+    <Compile Include="../CSiBridge.Plugin/InProcessInvoker.cs" Link="InProcessInvoker.cs" />
   </ItemGroup>
 </Project>

@@ -1,4 +1,4 @@
-# Packages CSiBridge.Mcp + CSiBridge.Plugin into a clean release ZIP + SHA256 (zero CSI binaries)
+# Packages the gateway and the three product plugins without CSI binaries.
 # and optionally publishes a GitHub Release via `gh release create`.
 #
 # Usage:
@@ -23,20 +23,24 @@ $shaPath = "$zipPath.sha256"
 New-Item -ItemType Directory -Force $dist | Out-Null
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 
-Write-Host "Building CSiBridge.Mcp and CSiBridge.Plugin (Release)..."
-dotnet build (Join-Path $root 'CSiBridge.Mcp\CSiBridge.Mcp.csproj') -c Release --no-restore
+Write-Host "Building csix and CSI plugins (Release)..."
+dotnet build (Join-Path $root 'CSiBridge.Mcp\CSiBridge.Mcp.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw "CSiBridge.Mcp build failed" }
 
-dotnet build (Join-Path $root 'CSiBridge.Plugin\CSiBridge.Plugin.csproj') -c Release --no-restore
-if ($LASTEXITCODE -ne 0) { throw "CSiBridge.Plugin build failed" }
+foreach ($plugin in 'CSiBridge.Plugin','SAP2000.Plugin','ETABS.Plugin') {
+    dotnet build (Join-Path $root "$plugin\$plugin.csproj") -c Release
+    if ($LASTEXITCODE -ne 0) { throw "$plugin build failed" }
+    $pluginStage = Join-Path $stage $plugin
+    New-Item -ItemType Directory -Force $pluginStage | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root "$plugin\bin\Release\net8.0-windows\$plugin.dll") -Destination $pluginStage
+    Copy-Item -LiteralPath (Join-Path $root "$plugin\bin\Release\net8.0-windows\$plugin.deps.json") -Destination $pluginStage
+}
 
 $mcpStage = Join-Path $stage 'csix'
-$pluginStage = Join-Path $stage 'CSiBridge.Plugin'
-New-Item -ItemType Directory -Force $mcpStage, $pluginStage | Out-Null
+New-Item -ItemType Directory -Force $mcpStage | Out-Null
 
 Copy-Item (Join-Path $root 'CSiBridge.Mcp\bin\Release\net10.0-windows\*') $mcpStage -Exclude '*.pdb'
 Copy-Item (Join-Path $root 'CSiBridge.Mcp\SKILL.md') $mcpStage
-Copy-Item (Join-Path $root 'CSiBridge.Plugin\bin\Release\net8.0-windows\*') $pluginStage -Exclude '*.pdb','CSiBridge1.dll'
 Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'install.ps1') $stage
 Copy-Item (Join-Path $root 'docs') (Join-Path $stage 'docs') -Recurse
 

@@ -2,15 +2,13 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-Use the .NET 10 SDK on Windows x64. The gateway and headless regression checks can run without a CSI installation. Skip the optional plugin build if you do not have CSiBridge 27.
+Use the .NET 10 SDK on Windows x64. The gateway and headless regression checks can run without a CSI installation. The regression suite uses a fake model, isolated discovery files and local test pipes to check product selection, legacy CSiBridge compatibility and response handling.
 
 ```powershell
 git clone https://github.com/swiftxzs/csix-mcp.git
 cd csix-mcp
 
 dotnet build CSiBridge.Mcp\CSiBridge.Mcp.csproj -c Release
-# Optional plugin build requires the CSiBridge 27 API and .NET 8 targeting pack
-dotnet build CSiBridge.Plugin\CSiBridge.Plugin.csproj -c Release
 dotnet run --project RegressionTests -c Release
 
 # Verify any installed CSI product (headless MCP handshake + COM reflection + CHM index)
@@ -61,9 +59,33 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 - For a mutating MCP `tools/call`, supply a unique string `operation_id` in `arguments`. Reuse it only for the same request. Concurrent duplicates return `DUPLICATE_OPERATION`. The server remembers the last 500 completed outcomes, including errors, per process. A restart clears this history. Batch steps share the outer deadline. Use the ID on the outer call.
 - Recent ledger queries read backward from the end of the JSONL file. Integrity verification still scans the complete file.
 
-## CSiBridge plugin
-1. Build the plugin against the installed CSiBridge API. For CSiBridge 27 the plugin targets .NET 8, while the gateway runs on .NET 10.
-2. In **CSiBridge**, open **Advanced → Tools → Add/Show Plug Ins** and add `CSiBridge.Plugin\bin\Release\net8.0-windows\CSiBridge.Plugin.dll`.
-3. Launch the plugin from **Advanced → Tools**. Check that the gateway reports `transport: "in-process-pipe"` after attaching. SAP2000 and ETABS use COM.
+## In-process plugins
+
+Use the gateway built from the same checkout. The v2.2.1 gateway only discovers CSiBridge plugins. For source builds, run the following from the repository root and choose the plugin projects for your installed products. Each requires the .NET 8 Windows Desktop targeting pack and the matching local CSI API library.
+
+```powershell
+dotnet build CSiBridge.Mcp -c Release
+dotnet build CSiBridge.Plugin -c Release
+dotnet build SAP2000.Plugin -c Release
+dotnet build ETABS.Plugin -c Release
+```
+
+| Target | Installation directory override | DLL to register |
+| --- | --- | --- |
+| CSiBridge 27 | `CSIBRIDGE_DIR` | `CSiBridge.Plugin\bin\Release\net8.0-windows\CSiBridge.Plugin.dll` |
+| SAP2000 27 | `SAP2000_DIR` | `SAP2000.Plugin\bin\Release\net8.0-windows\SAP2000.Plugin.dll` |
+| ETABS 22 | `ETABS_DIR` | `ETABS.Plugin\bin\Release\net8.0-windows\ETABS.Plugin.dll` |
+
+For a custom installation, set the appropriate environment variable before building, for example `$env:SAP2000_DIR = 'D:\CSI\SAP2000 27'`. The full release packaging script requires all three SDK libraries. It excludes proprietary CSI binaries.
+
+1. Point your client at `CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe` with the appropriate `--product` argument. Restart the client. The installer does not register plugins.
+2. Open **Tools → Add/Show Plugins** in SAP2000 or ETABS, or **Advanced → Tools → Add/Show Plugins** in CSiBridge. Choose the matching DLL as a .NET plugin, add it and launch its new Tools menu entry.
+3. Leave the MCP Host window open. Call `connect` with `{"mode":"attach","pid":1234}`, replacing 1234 with the process ID shown in that window. Check the returned product, PID and model path.
+4. Look for `transport: "in-process-pipe"`. If you see `out-of-proc-com`, confirm the gateway build, plugin and PID match, disconnect and attach again. A connection made before plugin startup stays on COM until you reconnect.
+5. Disconnect the client and close the MCP Host window to stop the plugin. The gateway cannot close a plugin-hosted CSI session.
+
+The SAP2000 and ETABS projects have been compiled against their installed APIs and checked offline. Their native activation and model calls have not been tested. The opt-in `--plugin csibridge` live harness above remains specific to CSiBridge.
+
+### CSiBridge plugin
 
 For a native smoke test, use a new, empty CSiBridge session. Pass the PID from the MCP Host window to `connect` in attach mode and verify both PID and transport before editing. In a temporary kN-m model, fix the base of a 3 m vertical frame and apply 10 kN along global X at the top. Save and solve the case. Check `get_results` with `function="base_react"` for FX of −10 kN and ParamMy of −30 kN·m. Disconnect and close the host window to verify the plugin completion callback.
