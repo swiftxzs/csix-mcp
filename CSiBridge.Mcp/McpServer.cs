@@ -52,6 +52,9 @@ public sealed class McpServer
     private readonly McpServerOptions _options;
     private readonly Dictionary<string, McpToolDef> _tools = new(StringComparer.Ordinal);
     private readonly Dictionary<string, McpPromptDef> _prompts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _completedOperations = new(StringComparer.Ordinal);
+    private readonly Queue<string> _operationOrder = new();
+    private readonly object _opLock = new();
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -279,6 +282,25 @@ public sealed class McpServer
             throw new McpMethodNotFoundException($"Unknown tool: {toolName}");
 
         var args = @params["arguments"] as JsonObject ?? new JsonObject();
+        var opId = args["operation_id"]?.GetValue<string>();
+        if (!tool.ReadOnly && !string.IsNullOrWhiteSpace(opId))
+        {
+            lock (_opLock)
+            {
+                if (_completedOperations.TryGetValue(opId, out var prevJson))
+                {
+                    var dupText = JsonSerializer.Serialize(new
+                    {
+                        duplicate_operation = true,
+                        operation_id = opId,
+                        note = "Operation already executed; returning cached outcome without re-running mutation.",
+                        previous_result = JsonNode.Parse(prevJson)
+                    }, PrettyJsonOpts);
+                    return new { content = new[] { new { type = "text", text = dupText } }, isError = false };
+                }
+            }
+        }
+
         try
         {
             var callTask = tool.Handler(args);
@@ -289,7 +311,7 @@ public sealed class McpServer
                 var delay = Task.Delay(TimeSpan.FromSeconds(_options.ToolTimeoutSeconds), cts.Token);
                 var winner = await Task.WhenAny(callTask, delay);
                 if (winner != callTask)
-                    throw new TimeoutException($"Tool '{toolName}' timed out after {_options.ToolTimeoutSeconds}s.");
+                    throw new CsiError($"Tool '{toolName}' timed out after {_options.ToolTimeoutSeconds}s.", CsiErrorCode.OPERATION_TIMEOUT);
                 cts.Cancel();
                 result = await callTask;
             }
@@ -299,6 +321,17 @@ public sealed class McpServer
             }
 
             var text = JsonSerializer.Serialize(result, PrettyJsonOpts);
+
+            if (!tool.ReadOnly && !string.IsNullOrWhiteSpace(opId))
+            {
+                lock (_opLock)
+                {
+                    _completedOperations[opId] = text;
+                    _operationOrder.Enqueue(opId);
+                    while (_operationOrder.Count > 500)
+                        _completedOperations.Remove(_operationOrder.Dequeue());
+                }
+            }
 
             if (_options.MaxResponseChars > 0 && text.Length > _options.MaxResponseChars)
             {
@@ -325,10 +358,23 @@ public sealed class McpServer
         }
         catch (Exception ex)
         {
-            var errText = $"Error in {toolName}: {ex.Message}";
+            var (code, hint) = ex switch
+            {
+                CsiError ce => (ce.Code.ToString(), ce.RecoveryHint),
+                TimeoutException => (CsiErrorCode.OPERATION_TIMEOUT.ToString(), "Inspect CSiBridge for modal dialogs or long-running analysis before retrying."),
+                ArgumentException => (CsiErrorCode.INVALID_ARGUMENT.ToString(), "Check required parameters and types in tools/list or api_doc."),
+                _ => (CsiErrorCode.INTERNAL_ERROR.ToString(), "Inspect health() and CSiBridge connection state.")
+            };
+            var errPayload = JsonSerializer.Serialize(new
+            {
+                error_code = code,
+                tool = toolName,
+                message = ex.Message,
+                recovery_hint = hint
+            }, PrettyJsonOpts);
             return new
             {
-                content = new[] { new { type = "text", text = errText } },
+                content = new[] { new { type = "text", text = errPayload } },
                 isError = true
             };
         }

@@ -6,13 +6,37 @@ namespace CSiBridge.Mcp;
 
 internal static class Program
 {
-    private static readonly HashSet<string> MinimalProfileTools = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, HashSet<string>> Profiles = new(StringComparer.OrdinalIgnoreCase)
     {
-        "health", "connect", "disconnect", "status",
-        "open_model", "new_blank_model", "new_bridge_model", "save_model", "set_units", "set_model_locked",
-        "bridge_summary", "run_analysis",
-        "list_tables", "table_fields", "get_table", "edit_table",
-        "get_results", "call_api", "search_api", "api_doc"
+        ["minimal"] = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
+            "open_model", "new_blank_model", "new_bridge_model", "save_model", "set_units", "set_model_locked",
+            "run_analysis", "list_tables", "table_fields", "get_table", "edit_table",
+            "get_results", "call_api", "search_api", "api_doc"
+        },
+        ["modeling"] = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
+            "open_model", "new_blank_model", "new_bridge_model", "save_model", "set_units", "set_model_locked",
+            "bridge_summary", "update_bridge_object", "generate_default_bridge_loads",
+            "save_checkpoint", "manage_checkpoints", "survey_change_impact", "audit_model",
+            "list_tables", "table_fields", "get_table", "edit_table", "call_api", "search_api", "api_doc"
+        },
+        ["analysis"] = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
+            "list_load_patterns", "list_load_cases", "run_analysis", "run_design", "bridge_design_codes",
+            "get_results", "get_bridge_super_cut_results", "get_bridge_substructure_results",
+            "list_tables", "get_table", "audit_model", "report_task_result"
+        },
+        ["results"] = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "health", "connect", "disconnect", "status", "get_bridge_context", "bridge_summary", "audit_model",
+            "list_load_patterns", "list_load_cases", "list_tables", "table_fields", "get_table",
+            "get_results", "get_bridge_super_cut_results", "get_bridge_substructure_results",
+            "report_task_result", "get_report_history", "list_manuals"
+        }
     };
 
     private static readonly string[] SelftestPaths =
@@ -123,11 +147,11 @@ internal static class Program
         var docs = new CsiDocs(com.InstallDir);
         var safety = new TargetSafety();
         var baker = new ToolBaker();
-        var server = new McpServer("csi-csibridge", "1.2.0", new McpServerOptions
+        var server = new McpServer("csi-csibridge", "1.3.0", new McpServerOptions
         {
             ReadOnlyMode = readOnly,
             EnabledToolsets = toolsets,
-            AllowedToolNames = profile == "minimal" ? MinimalProfileTools : null,
+            AllowedToolNames = Profiles.TryGetValue(profile, out var profSet) ? profSet : null,
             MaxResponseChars = maxResponseChars,
             ToolTimeoutSeconds = toolTimeoutSec
         });
@@ -243,7 +267,7 @@ internal static class Program
 
             Options:
               --read-only                  Expose only read-only query, audit, results & docs tools (25 tools)
-              --profile minimal|full       minimal = 20 core high-leverage tools; full = all 45 tools (default)
+              --profile <name>             minimal (21), modeling (26), analysis (18), results (18), or full (47, default)
               --toolsets <csv>             Comma-separated toolsets: core,bridge,tables,results,docs,meta,audit,checkpoints,reports,toolbaker
               --max-response-chars <int>   Spill oversized JSON responses to temp file (default 120000)
               --tool-timeout-sec <int>     Per-tool execution timeout in seconds (default 300; 0 = none)

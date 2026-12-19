@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>CSiBridge.Mcp</AssemblyName>
     <RootNamespace>CSiBridge.Mcp</RootNamespace>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Description>Unofficial C# (.NET 10) MCP &amp; CLI gateway for CSiBridge (CSI API)</Description>
     <!-- Reflection & COM interop require trimming to stay disabled; enable ReadyToRun on publish -->
     <PublishTrimmed>false</PublishTrimmed>

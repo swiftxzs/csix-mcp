@@ -10,9 +10,10 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license" /></a>
+  <a href="https://github.com/swiftxzs/csibridge-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/swiftxzs/csibridge-mcp" alt="latest release" /></a>
   <img src="https://img.shields.io/badge/CSiBridge-23--27-0B5FFF" alt="CSiBridge 23-27" />
   <img src="https://img.shields.io/badge/.NET-10%20C%23-512BD4" alt=".NET 10 C#" />
-  <img src="https://img.shields.io/badge/MCP-45%20tools-6C47FF" alt="MCP 45 tools" />
+  <img src="https://img.shields.io/badge/MCP-47%20tools-6C47FF" alt="MCP 47 tools" />
   <img src="https://img.shields.io/badge/Zero-NuGet%20Deps-10B981" alt="Zero NuGet Deps" />
 </p>
 
@@ -31,9 +32,9 @@ Build and edit parametric bridges (layout lines, deck sections, lanes, vehicles,
 | **Host application** | CSiBridge 23–27 (Windows x64; tested on **CSiBridge 27**, OAPI `2.015`, 445 reachable interfaces) |
 | **Architecture** | `.NET 10` zero-dependency C# MCP/CLI gateway (`CSiBridge.Mcp`) + optional in-process `cPlugin` Named Pipe host (`CSiBridge.Plugin`) with automatic COM fallback |
 | **Local transport** | Token-authenticated Named Pipe (`\\.\pipe\csibridge-mcp-<pid>`) when plugin is active (10–50× faster), or single-STA out-of-process COM (`CSiBridge1.Helper`) |
-| **Tool surface** | **45 typed tools** across 10 toolsets (`--profile minimal` exposes 20 core tools; `--read-only` exposes 25 read-only tools) + **4 built-in MCP prompts** |
+| **Tool surface** | **47 typed tools** across 10 toolsets (`--profile minimal\|modeling\|analysis\|results\|full`; `--read-only` exposes 27 read-only tools) + **4 built-in MCP prompts** |
 | **Documentation** | Indexes both local CHM help files (`CSI_OAPI_Documentation.chm` + `CSI_OAPI_Bridge_Modeler.chm`, **2,986 functions**) and the `Manuals\BridgeDocs.xml` PDF catalog (**189 manuals**) |
-| **Safety controls** | `--read-only`, `--profile minimal`, `--toolsets`, `--tool-timeout-sec`, `--max-response-chars`, PID/model pinning, lock/unit guards, local `.bdb` checkpoints, change ledger |
+| **Safety controls** | `--read-only`, 5 named profiles, Windows SID ACL Named Pipe, `operation_id` deduplication, formal `CsiErrorCode` taxonomy, `preflight_check`, result provenance, lock/unit guards, local `.bdb` checkpoints, SHA-256 hash-chained change ledger |
 | **License** | MIT (adapted from [rclab-auth/csi-mcp](https://github.com/rclab-auth/csi-mcp); gateway & safety patterns inspired by [bimwright/rvt-mcp](https://github.com/bimwright/rvt-mcp)) |
 
 ---
@@ -56,10 +57,10 @@ Build and edit parametric bridges (layout lines, deck sections, lanes, vehicles,
 ## Showcase
 
 <p align="center">
-  <img src="docs/images/csibridge-mcp-demo.gif" alt="AI agent running an HL-93 moving load simulation on a 3-span concrete box girder bridge in CSiBridge 27 through csibridge-mcp" width="780" />
+  <img src="docs/images/csibridge-mcp-demo.gif" alt="Live capture of CSiBridge 27 driven by CSiBridge.Mcp v1.3.0 over MCP stdio" width="820" />
 </p>
 
-*CSiBridge 27 + `csibridge-mcp` (In-Process Named Pipe): an AI agent checkpoints a 3-span concrete box girder bridge (`30m + 42m + 30m`), runs the HL-93 moving load & modal analysis, extracts superstructure cut moments (`M3`) and deflections in `kN_m_C`, and saves a Markdown engineering report.*
+*Live desktop capture of **CSiBridge 27** driven by `CSiBridge.Mcp.exe` v1.3.0 over real MCP `stdio`: `connect` + `health` → `new_bridge_model` (3-span `30m + 42m + 30m` Concrete Box Girder in `kN_m_C`) → `save_model` + `get_bridge_context` → `preflight_check` + `run_analysis` → `get_results` (`modal_periods` / `base_react`) + `report_task_result`.*
 
 Example prompts you can run immediately:
 
@@ -179,16 +180,16 @@ CSiBridge.Mcp.exe cli get_table '{"table_key":"Bridge Object Definitions 01 - Ge
 | Toolset | Read-only | Total | Examples |
 |---|---:|---:|---|
 | `core` | 3 | 12 | `connect`, `disconnect`, `status`, `open_model`, `new_blank_model`, `new_bridge_model`, `save_model`, `set_units`, `set_model_locked`, `run_analysis`, `run_design`, `call_api` |
-| `bridge` | 3 | 6 | `bridge_summary`, `update_bridge_object`, `generate_default_bridge_loads`, `list_load_patterns`, `list_load_cases`, `bridge_design_codes` |
-| `tables` | 3 | 4 | `list_tables`, `table_fields` *(cached)*, `get_table` *(CSV spillover)*, `edit_table` *(lock-guarded)* |
-| `results` | 3 | 3 | `get_results`, `get_bridge_super_cut_results`, `get_bridge_substructure_results` |
+| `bridge` | 4 | 7 | `get_bridge_context`, `bridge_summary`, `update_bridge_object`, `generate_default_bridge_loads`, `list_load_patterns`, `list_load_cases`, `bridge_design_codes` |
+| `tables` | 3 | 4 | `list_tables`, `table_fields` *(cached)*, `get_table` *(CSV spillover + provenance)*, `edit_table` *(lock-guarded)* |
+| `results` | 3 | 3 | `get_results`, `get_bridge_super_cut_results`, `get_bridge_substructure_results` *(all include provenance)* |
 | `docs` | 3 | 3 | `search_api`, `api_doc`, `list_manuals` |
 | `meta` | 4 | 5 | `health`, `list_available_targets`, `switch_target`, `get_current_target`, `batch_execute` |
-| `audit` | 3 | 4 | `audit_model`, `survey_change_impact`, `record_change`, `get_change_records` |
+| `audit` | 4 | 5 | `preflight_check`, `audit_model`, `survey_change_impact`, `record_change` *(SHA-256 hash-chained)*, `get_change_records` |
 | `checkpoints` | 0 | 2 | `save_checkpoint`, `manage_checkpoints` (`list`, `restore`, `delete`, `prune`) |
 | `reports` | 2 | 2 | `report_task_result`, `get_report_history` |
 | `toolbaker` | 1 | 4 | `save_baked_tool`, `list_baked_tools`, `run_baked_tool`, `delete_baked_tool` |
-| **Total** | **25** | **45** | Plus **4 built-in MCP prompts**: `bridge_model_audit`, `safe_bridge_edit`, `superstructure_results_review`, `staged_construction_check` |
+| **Total** | **27** | **47** | Plus **4 built-in MCP prompts**: `bridge_model_audit`, `safe_bridge_edit`, `superstructure_results_review`, `staged_construction_check` |
 
 ---
 

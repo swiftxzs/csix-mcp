@@ -163,13 +163,13 @@ public static class CsiBridgeTools
             {
                 ["units"] = Str("Units before creating the bridge model", null, "kN_m_C"),
                 ["start_station"] = Num("Start station along layout line", 0.0),
-                ["initial_bearing"] = Str("Initial bearing string (e.g. 'N90E' or '0')", null, "N90E"),
+                ["initial_bearing"] = Str("Initial bearing string (e.g. 'N90E' or 'S624355E')", null, "N90E"),
                 ["grade"] = Num("Longitudinal grade (%)", 0.0),
-                ["skew"] = Str("Support skew string (e.g. 'N0E' or '0')", null, "N0E"),
+                ["skew"] = Str("Support skew string ('Default', 'DefaultX', or bearing like 'S624355E')", null, "Default"),
                 ["radius"] = Num("Horizontal curve radius (0 for straight)", 0.0),
                 ["superelevation"] = Num("Superelevation (%)", 0.0),
-                ["span_lengths"] = ArrayOf("number", "Array of span lengths in present units (e.g. [30, 30])"),
-                ["section_type"] = Int("Deck section type integer (use api_doc('BridgeModeler_1.NewBridgeModel'))", 0)
+                ["span_lengths"] = ArrayOf("number", "Array of span lengths in present units (e.g. [30, 42, 30])"),
+                ["section_type"] = Int("Deck section type 2..16 (2=Concrete Box Vertical, 3=Sloped, 7=Tee, 8=Flat Slab, 9=Steel I, 11=Precast I, 13=Box Advanced)", 2)
             }),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
@@ -186,11 +186,11 @@ public static class CsiBridgeTools
                     ["StartStation"] = GetNum(args, "start_station", 0.0),
                     ["InitialBearing"] = GetStr(args, "initial_bearing", "N90E"),
                     ["Grade"] = GetNum(args, "grade", 0.0),
-                    ["Skew"] = GetStr(args, "skew", "N0E"),
+                    ["Skew"] = GetStr(args, "skew", "Default"),
                     ["Radius"] = GetNum(args, "radius", 0.0),
                     ["Superelevation"] = GetNum(args, "superelevation", 0.0),
                     ["SpanLength"] = spans,
-                    ["SectionType"] = GetInt(args, "section_type", 0)
+                    ["SectionType"] = GetInt(args, "section_type", 2)
                 };
                 var res = com.Checked("BridgeModeler_1.NewBridgeModel", p);
                 com.InvalidateMetadataCache();
@@ -454,7 +454,8 @@ public static class CsiBridgeTools
             Description = "Run structural analysis. With cases, only those load cases are run; otherwise current run flags are used. Model must be saved first.",
             InputSchema = SchemaBuilder.Object(new()
             {
-                ["cases"] = ArrayOf("string", "Optional list of load case names to run")
+                ["cases"] = ArrayOf("string", "Optional list of load case names to run"),
+                ["detail"] = Str("Output verbosity: 'summary' (compact counts) or 'full' (every case status)", ["summary", "full"], "full")
             }),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
@@ -469,6 +470,7 @@ public static class CsiBridgeTools
                 var sw = Stopwatch.StartNew();
                 com.Checked("Analyze.RunAnalysis");
                 sw.Stop();
+                com.InvalidateMetadataCache();
 
                 var outDict = com.Invoke("Analyze.GetCaseStatus").Outputs;
                 var names = (CsiBridgeCom.Pick(outDict, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
@@ -477,12 +479,18 @@ public static class CsiBridgeTools
                 for (int i = 0; i < Math.Min(names.Count, codes.Count); i++)
                     casesMap[names[i]] = CaseStatusNames.GetValueOrDefault(codes[i], codes[i].ToString());
 
-                return new Dictionary<string, object?>
+                var res = new Dictionary<string, object?>
                 {
                     ["elapsed_s"] = Math.Round(sw.Elapsed.TotalSeconds, 1),
-                    ["present_units"] = com.GetPresentUnitsName(),
-                    ["cases"] = casesMap
+                    ["total_cases"] = names.Count,
+                    ["finished"] = codes.Count(c => c == 4),
+                    ["failed"] = codes.Count(c => c is 2 or 3),
+                    ["not_run"] = codes.Count(c => c == 1),
+                    ["provenance"] = com.BuildProvenance()
                 };
+                if (GetStr(args, "detail", "full") == "full")
+                    res["cases"] = casesMap;
+                return res;
             })
         });
 
@@ -640,7 +648,7 @@ public static class CsiBridgeTools
 
                 var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), stem);
                 res["table"] = tableKey;
-                res["present_units"] = com.GetPresentUnitsName();
+                res["provenance"] = com.BuildProvenance();
                 return res;
             })
         });
@@ -784,7 +792,7 @@ public static class CsiBridgeTools
                 var rows = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
                 var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), fn);
                 res["function"] = fn;
-                res["present_units"] = com.GetPresentUnitsName();
+                res["provenance"] = com.BuildProvenance();
                 return res;
             })
         });
@@ -866,7 +874,7 @@ public static class CsiBridgeTools
                 res["bridge_name"] = bridge;
                 res["kind"] = kind;
                 res["cut_index"] = cutIdx;
-                res["present_units"] = com.GetPresentUnitsName();
+                res["provenance"] = com.BuildProvenance();
                 return res;
             })
         });

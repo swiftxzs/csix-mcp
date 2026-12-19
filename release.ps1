@@ -1,0 +1,60 @@
+# Packages CSiBridge.Mcp + CSiBridge.Plugin into a clean release ZIP + SHA256 (zero CSI binaries)
+# and optionally publishes a GitHub Release via `gh release create`.
+#
+# Usage:
+#   .\release.ps1 -Version 1.3.0
+#   .\release.ps1 -Version 1.3.0 -Publish
+
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Version,
+    [switch]$Publish
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$root = $PSScriptRoot
+$dist = Join-Path $root 'dist'
+$stage = Join-Path $dist "release-v$Version"
+$zipPath = Join-Path $dist "CSiBridge.Mcp-v$Version-win-x64.zip"
+$shaPath = "$zipPath.sha256"
+
+New-Item -ItemType Directory -Force $dist | Out-Null
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+
+Write-Host "Building CSiBridge.Mcp and CSiBridge.Plugin (Release)..."
+dotnet build (Join-Path $root 'CSiBridge.Mcp\CSiBridge.Mcp.csproj') -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw "CSiBridge.Mcp build failed" }
+
+dotnet build (Join-Path $root 'CSiBridge.Plugin\CSiBridge.Plugin.csproj') -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw "CSiBridge.Plugin build failed" }
+
+$mcpStage = Join-Path $stage 'CSiBridge.Mcp'
+$pluginStage = Join-Path $stage 'CSiBridge.Plugin'
+New-Item -ItemType Directory -Force $mcpStage, $pluginStage | Out-Null
+
+Copy-Item (Join-Path $root 'CSiBridge.Mcp\bin\Release\net10.0-windows\*') $mcpStage -Exclude '*.pdb'
+Copy-Item (Join-Path $root 'CSiBridge.Mcp\SKILL.md') $mcpStage
+Copy-Item (Join-Path $root 'CSiBridge.Plugin\bin\Release\net10.0-windows\*') $pluginStage -Exclude '*.pdb','CSiBridge1.dll'
+Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE') $stage
+
+if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
+
+$hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLowerInvariant()
+"$hash  $(Split-Path -Leaf $zipPath)" | Set-Content -Encoding ascii $shaPath
+
+Write-Host "Packaged: $zipPath"
+Write-Host "SHA256:   $hash"
+
+if ($Publish) {
+    $tag = "v$Version"
+    $assets = @($zipPath, $shaPath)
+    $mcpb = Join-Path $dist "csi-csibridge-1.0.0.mcpb"
+    if (Test-Path $mcpb) { $assets += $mcpb }
+
+    gh release create $tag @assets --title "csibridge-mcp $tag" --generate-notes
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+    Write-Host "Published GitHub Release $tag"
+}

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -111,18 +113,33 @@ internal sealed class PluginHostForm : Form
         _logList.TopIndex = _logList.Items.Count - 1;
     }
 
+    private const int MaxRequestBytes = 2 * 1024 * 1024;
+
     private async Task ServePipeLoopAsync(CancellationToken ct)
     {
+        var pipeSecurity = new PipeSecurity();
+        var currentUser = WindowsIdentity.GetCurrent().User;
+        if (currentUser is not null)
+        {
+            pipeSecurity.AddAccessRule(new PipeAccessRule(
+                currentUser,
+                PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
+                AccessControlType.Allow));
+        }
+
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                using var server = new NamedPipeServerStream(
+                using var server = NamedPipeServerStreamAcl.Create(
                     _pipeName,
                     PipeDirection.InOut,
                     NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
+                    PipeOptions.Asynchronous,
+                    inBufferSize: 65536,
+                    outBufferSize: 65536,
+                    pipeSecurity);
 
                 await server.WaitForConnectionAsync(ct);
 
@@ -131,6 +148,11 @@ internal sealed class PluginHostForm : Form
 
                 var line = await reader.ReadLineAsync(ct);
                 if (string.IsNullOrWhiteSpace(line)) continue;
+                if (Encoding.UTF8.GetByteCount(line) > MaxRequestBytes)
+                {
+                    await writer.WriteLineAsync("""{"ok":false,"error":"Request exceeds 2 MB limit"}""");
+                    continue;
+                }
 
                 var resp = HandleRequest(line);
                 await writer.WriteLineAsync(resp.ToJsonString());
@@ -161,6 +183,10 @@ internal sealed class PluginHostForm : Form
                 return new JsonObject { ["ok"] = false, ["error"] = "Unauthorized: invalid session token" };
             }
 
+            var proto = req["protocolVersion"]?.GetValue<string>();
+            if (!string.IsNullOrEmpty(proto) && proto != "1.0")
+                return new JsonObject { ["ok"] = false, ["error"] = $"Unsupported protocolVersion '{proto}'" };
+
             var path = req["path"]?.GetValue<string>()
                 ?? throw new InvalidOperationException("Missing API path");
             var args = req["args"];
@@ -169,6 +195,7 @@ internal sealed class PluginHostForm : Form
             JsonObject result = (JsonObject)Invoke(() =>
                 InProcessInvoker.Invoke(_sapModel, typeof(cSapModel), path, args));
 
+            result["requestId"] = req["requestId"]?.DeepClone();
             int count = Interlocked.Increment(ref _callCount);
             Log($"#{count} {path}");
             return result;

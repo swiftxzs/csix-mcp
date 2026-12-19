@@ -9,8 +9,6 @@ using System.Text.RegularExpressions;
 
 namespace CSiBridge.Mcp;
 
-public sealed class CsiError(string message) : Exception(message);
-
 public sealed record MethodLookup(string[] CanonicalParts, MethodInfo Method, string InterfaceName);
 
 public sealed record InvokeResult(string Function, object? Ret, Dictionary<string, object?> Outputs);
@@ -82,6 +80,7 @@ public sealed class CsiBridgeCom : IDisposable
     private bool _startedHere;
     private int? _pid;
     private PluginInstanceInfo? _activePlugin;
+    private long _modelRevision = 1;
     private Dictionary<string, string>? _classPaths;
     private readonly Dictionary<string, List<Dictionary<string, object?>>> _tableFieldsCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -204,8 +203,30 @@ public sealed class CsiBridgeCom : IDisposable
 
     public bool IsConnected => _activePlugin is not null || _model is not null;
     public string TransportMode => _activePlugin is not null ? "in-process-pipe" : (_model is not null ? "out-of-proc-com" : "disconnected");
+    public long ModelRevision => Interlocked.Read(ref _modelRevision);
 
-    public void InvalidateMetadataCache() => _tableFieldsCache.Clear();
+    public long BumpModelRevision()
+    {
+        _tableFieldsCache.Clear();
+        return Interlocked.Increment(ref _modelRevision);
+    }
+
+    public Dictionary<string, object?> BuildProvenance()
+    {
+        var st = Status();
+        return new Dictionary<string, object?>
+        {
+            ["model_file"] = st.GetValueOrDefault("model_file"),
+            ["model_revision"] = ModelRevision,
+            ["program_version"] = st.GetValueOrDefault("program_version"),
+            ["present_units"] = st.GetValueOrDefault("present_units"),
+            ["model_locked"] = st.GetValueOrDefault("model_locked"),
+            ["transport"] = TransportMode,
+            ["extracted_at_utc"] = DateTimeOffset.UtcNow.ToString("O")
+        };
+    }
+
+    public void InvalidateMetadataCache() => BumpModelRevision();
 
     public bool TryGetCachedTableFields(string tableKey, out List<Dictionary<string, object?>> fields) =>
         _tableFieldsCache.TryGetValue(tableKey, out fields!);
@@ -229,7 +250,9 @@ public sealed class CsiBridgeCom : IDisposable
     public void RequireModelUnlocked(string operation)
     {
         if (IsModelLocked())
-            throw new CsiError($"Model is locked (has analysis results). Call set_model_locked(locked=false) before {operation}.");
+            throw new CsiError(
+                $"Model is locked (has analysis results). Call set_model_locked(locked=false) before {operation}.",
+                CsiErrorCode.MODEL_LOCKED);
     }
 
     private static IEnumerable<PropertyInfo> AllProperties(Type iface)
@@ -476,6 +499,8 @@ public sealed class CsiBridgeCom : IDisposable
 
         var req = new JsonObject
         {
+            ["protocolVersion"] = "1.0",
+            ["requestId"] = Guid.NewGuid().ToString("N")[..12],
             ["token"] = plugin.Token,
             ["op"] = "invoke",
             ["path"] = path,

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -31,6 +32,8 @@ public sealed class ChangeRecord
     public string? ModelFile { get; set; }
     public List<string> AffectedObjects { get; set; } = [];
     public string? Details { get; set; }
+    public string PrevHash { get; set; } = "";
+    public string Hash { get; set; } = "";
 }
 
 public sealed class TaskReportRecord
@@ -286,6 +289,23 @@ public sealed class TargetSafety
         lock (_lock)
         {
             Directory.CreateDirectory(_dataDir);
+            string prevHash = "GENESIS";
+            if (File.Exists(_changesPath))
+            {
+                var lastLine = File.ReadLines(_changesPath).LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
+                if (!string.IsNullOrWhiteSpace(lastLine))
+                {
+                    try
+                    {
+                        var prev = JsonSerializer.Deserialize<ChangeRecord>(lastLine, CompactJsonOpts);
+                        if (!string.IsNullOrEmpty(prev?.Hash)) prevHash = prev.Hash;
+                    }
+                    catch { }
+                }
+            }
+            rec.PrevHash = prevHash;
+            var canonical = $"{rec.PrevHash}|{rec.Id}|{rec.TimestampUtc:O}|{rec.Category}|{rec.Summary}|{rec.ModelFile}";
+            rec.Hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
             File.AppendAllText(_changesPath, JsonSerializer.Serialize(rec, CompactJsonOpts) + Environment.NewLine, new UTF8Encoding(false));
         }
         return rec;

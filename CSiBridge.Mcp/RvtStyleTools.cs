@@ -150,7 +150,135 @@ public static class RvtStyleTools
             })
         });
 
-        // --- Model Audit, Change Impact Survey & Change Ledger ---
+        // --- Model Audit, Preflight, Bulk Context, Impact Survey & Change Ledger ---
+        server.AddTool(new McpToolDef
+        {
+            Name = "preflight_check",
+            Toolset = "audit",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Structured preflight validation before editing or analyzing a bridge model: checks connection, units, lock state, pending bridge updates, saved file, load definitions, and analysis status.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["intent"] = Str("Intended operation type", ["edit", "analysis", "results"], "edit")
+            }),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                var intent = GetStr(args, "intent", "edit");
+                var st = com.Status();
+                bool connected = st["connected"] is true;
+                var warnings = new List<string>();
+                if (!connected)
+                {
+                    return new Dictionary<string, object?>
+                    {
+                        ["intent"] = intent,
+                        ["can_proceed"] = false,
+                        ["preflight"] = new Dictionary<string, object?> { ["model_connected"] = false },
+                        ["warnings"] = new[] { "Not connected to CSiBridge. Call connect() first." }
+                    };
+                }
+
+                bool locked = st["model_locked"] is true;
+                var modelFile = st.GetValueOrDefault("model_file")?.ToString();
+                var units = st.GetValueOrDefault("present_units")?.ToString();
+                var pending = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges");
+                var patterns = SafeNameList(com, "LoadPatterns.GetNameList");
+                var statusOut = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
+                bool anyFinished = cCodes.Any(c => c == 4);
+                bool anyFailed = cCodes.Any(c => c is 2 or 3);
+
+                if (intent == "edit" && locked) warnings.Add("Model is locked; call set_model_locked(locked=false) before editing.");
+                if (intent == "analysis" && string.IsNullOrWhiteSpace(modelFile)) warnings.Add("Model must be saved to a .bdb file before running analysis.");
+                if (intent == "analysis" && pending.Count > 0) warnings.Add($"Bridge object(s) have pending updates: [{string.Join(", ", pending)}]. Run update_bridge_object first.");
+                if (intent == "results" && !anyFinished) warnings.Add("No load cases have finished analysis yet.");
+                if (anyFailed) warnings.Add("One or more load cases failed or did not finish.");
+
+                bool canProceed = intent switch
+                {
+                    "edit" => !locked,
+                    "analysis" => !string.IsNullOrWhiteSpace(modelFile) && pending.Count == 0,
+                    "results" => anyFinished,
+                    _ => true
+                };
+
+                return new Dictionary<string, object?>
+                {
+                    ["intent"] = intent,
+                    ["can_proceed"] = canProceed,
+                    ["preflight"] = new Dictionary<string, object?>
+                    {
+                        ["model_connected"] = true,
+                        ["model_file"] = modelFile,
+                        ["model_revision"] = com.ModelRevision,
+                        ["units_verified"] = !string.IsNullOrEmpty(units),
+                        ["present_units"] = units,
+                        ["model_locked"] = locked,
+                        ["pending_updates"] = pending.Count > 0,
+                        ["pending_bridge_objects"] = pending,
+                        ["load_definitions_valid"] = patterns.Count > 0,
+                        ["analysis_current"] = anyFinished && !anyFailed
+                    },
+                    ["warnings"] = warnings
+                };
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_bridge_context",
+            Toolset = "bridge",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Unified bulk context call returning model status, provenance, bridge objects, layout lines, deck sections, lanes, load patterns, load cases, design codes, and pending-update warnings in one round-trip.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            {
+                var st = com.Status();
+                if (st["connected"] is not true)
+                    throw new CsiError("Not connected to CSiBridge : call connect first", CsiErrorCode.CONNECTION_LOST);
+
+                var statusOut = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var cNames = (CsiBridgeCom.Pick(statusOut, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
+                var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
+                var pending = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges");
+
+                string? SafeCode(string path)
+                {
+                    try { return com.Invoke(path).Outputs.Values.OfType<string>().FirstOrDefault(); }
+                    catch { return null; }
+                }
+
+                return new Dictionary<string, object?>
+                {
+                    ["provenance"] = com.BuildProvenance(),
+                    ["bridge_objects"] = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetNameList"),
+                    ["pending_bridge_updates"] = pending,
+                    ["layout_lines"] = SafeNameList(com, "BridgeModeler_1.LayoutLine.GetNameList"),
+                    ["deck_sections"] = SafeNameList(com, "BridgeModeler_1.DeckSection.GetNameList"),
+                    ["lanes"] = SafeNameList(com, "BridgeModeler_1.Lane.GetNameList"),
+                    ["load_patterns"] = SafeNameList(com, "LoadPatterns.GetNameList"),
+                    ["load_cases"] = new Dictionary<string, object?>
+                    {
+                        ["total"] = cNames.Count,
+                        ["finished"] = cCodes.Count(c => c == 4),
+                        ["not_run"] = cCodes.Count(c => c == 1),
+                        ["failed"] = cCodes.Count(c => c is 2 or 3),
+                        ["names"] = cNames
+                    },
+                    ["load_combos"] = SafeNameList(com, "RespCombo.GetNameList"),
+                    ["design_codes"] = new Dictionary<string, object?>
+                    {
+                        ["superstructure"] = SafeCode("BridgeDesign.GetCodeSuper"),
+                        ["substructure"] = SafeCode("BridgeDesign.GetCodeSubStructure"),
+                        ["rating"] = SafeCode("BridgeDesign.GetCodeRating"),
+                        ["seismic"] = SafeCode("BridgeDesign.GetCodeSeismic")
+                    }
+                };
+            })
+        });
+
         server.AddTool(new McpToolDef
         {
             Name = "audit_model",
