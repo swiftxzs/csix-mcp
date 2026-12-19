@@ -1,5 +1,8 @@
 using System.Collections;
+using System.IO.Pipes;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -12,11 +15,20 @@ public sealed record MethodLookup(string[] CanonicalParts, MethodInfo Method, st
 
 public sealed record InvokeResult(string Function, object? Ret, Dictionary<string, object?> Outputs);
 
+public sealed class PluginInstanceInfo
+{
+    public int Pid { get; set; }
+    public string PipeName { get; set; } = "";
+    public string Token { get; set; } = "";
+    public string StartedAtUtc { get; set; } = "";
+}
+
 /// <summary>
-/// C# COM + Reflection layer for CSiBridge1.dll.
-/// All COM objects are created and invoked strictly on the single STA thread.
+/// C# COM + Reflection + In-Process Named Pipe layer for CSiBridge1.dll.
+/// Prefers the in-process CSiBridge.Plugin Named Pipe when active (10-50x faster),
+/// and transparently falls back to out-of-process COM on a dedicated STA thread.
 /// </summary>
-public sealed class CsiBridgeCom
+public sealed class CsiBridgeCom : IDisposable
 {
     public const string Product = "CSiBridge";
     public const string ProgId = "CSI.CSiBridge.API.SapObject";
@@ -54,36 +66,60 @@ public sealed class CsiBridgeCom
     };
 
     public StaExecutor Sta { get; } = new();
-    public string InstallDir { get; }
-    public Assembly ApiAssembly { get; }
-    public Type SapModelType { get; }
-    public Type OapiType { get; }
-    public Type HelperClassType { get; }
-    public Type HelperIfaceType { get; }
+    public string InstallDir { get; } = "";
+    public string? InitError { get; }
+    public bool IsAvailable => InitError is null && ApiAssembly is not null;
+
+    public Assembly? ApiAssembly { get; }
+    public Type? SapModelType { get; }
+    public Type? OapiType { get; }
+    public Type? HelperClassType { get; }
+    public Type? HelperIfaceType { get; }
 
     private object? _helper;
     private object? _program;
     private object? _model;
     private bool _startedHere;
     private int? _pid;
+    private PluginInstanceInfo? _activePlugin;
     private Dictionary<string, string>? _classPaths;
+    private readonly Dictionary<string, List<Dictionary<string, object?>>> _tableFieldsCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly JsonSerializerOptions PipeJsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
 
     public CsiBridgeCom()
     {
-        InstallDir = FindInstallDir();
-        var dllPath = Path.Combine(InstallDir, "CSiBridge1.dll");
-        if (!File.Exists(dllPath))
-            throw new CsiError($"CSiBridge1.dll not found in {InstallDir}");
+        try
+        {
+            InstallDir = FindInstallDir();
+            var dllPath = Path.Combine(InstallDir, "CSiBridge1.dll");
+            if (!File.Exists(dllPath))
+                throw new CsiError($"CSiBridge1.dll not found in {InstallDir}");
 
-        ApiAssembly = Assembly.LoadFrom(dllPath);
-        SapModelType = ApiAssembly.GetType("CSiBridge1.cSapModel")
-            ?? throw new CsiError("CSiBridge1.cSapModel type not found");
-        OapiType = ApiAssembly.GetType("CSiBridge1.cOAPI")
-            ?? throw new CsiError("CSiBridge1.cOAPI type not found");
-        HelperClassType = ApiAssembly.GetType("CSiBridge1.Helper")
-            ?? throw new CsiError("CSiBridge1.Helper type not found");
-        HelperIfaceType = ApiAssembly.GetType("CSiBridge1.cHelper")
-            ?? throw new CsiError("CSiBridge1.cHelper type not found");
+            ApiAssembly = Assembly.LoadFrom(dllPath);
+            SapModelType = ApiAssembly.GetType("CSiBridge1.cSapModel")
+                ?? throw new CsiError("CSiBridge1.cSapModel type not found");
+            OapiType = ApiAssembly.GetType("CSiBridge1.cOAPI")
+                ?? throw new CsiError("CSiBridge1.cOAPI type not found");
+            HelperClassType = ApiAssembly.GetType("CSiBridge1.Helper")
+                ?? throw new CsiError("CSiBridge1.Helper type not found");
+            HelperIfaceType = ApiAssembly.GetType("CSiBridge1.cHelper")
+                ?? throw new CsiError("CSiBridge1.cHelper type not found");
+        }
+        catch (Exception ex)
+        {
+            InitError = ex.Message;
+            Console.Error.WriteLine($"[warn] CSiBridge initialization deferred: {ex.Message}");
+        }
+    }
+
+    private void EnsureAvailable()
+    {
+        if (!IsAvailable)
+            throw new CsiError($"CSiBridge is not available: {InitError ?? "CSiBridge1.dll not loaded"}");
     }
 
     private static string FindInstallDir()
@@ -109,20 +145,53 @@ public sealed class CsiBridgeCom
         return found.OrderByDescending(x => x.Version).First().Dir;
     }
 
+    public static string InstancesDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "csibridge-mcp-cs", "instances");
+
+    public static List<PluginInstanceInfo> DiscoverPluginInstances()
+    {
+        var list = new List<PluginInstanceInfo>();
+        if (!Directory.Exists(InstancesDir)) return list;
+
+        foreach (var f in Directory.EnumerateFiles(InstancesDir, "csibridge-*.json"))
+        {
+            try
+            {
+                var info = JsonSerializer.Deserialize<PluginInstanceInfo>(File.ReadAllText(f), PipeJsonOpts);
+                if (info is null || info.Pid <= 0 || string.IsNullOrWhiteSpace(info.PipeName)) continue;
+                try
+                {
+                    using var p = System.Diagnostics.Process.GetProcessById(info.Pid);
+                    if (!p.HasExited)
+                        list.Add(info);
+                }
+                catch
+                {
+                    // Stale discovery file from exited process
+                    try { File.Delete(f); } catch { }
+                }
+            }
+            catch { }
+        }
+        return list;
+    }
+
     public object GetHelper()
     {
+        EnsureAvailable();
         if (_helper is null)
         {
-            _helper = Activator.CreateInstance(HelperClassType)
+            _helper = Activator.CreateInstance(HelperClassType!)
                 ?? throw new CsiError("Failed to instantiate CSiBridge1.Helper");
         }
         return _helper;
     }
 
-    public double GetOapiVersion()
+    public double? GetOapiVersion()
     {
+        if (!IsAvailable) return null;
         var h = GetHelper();
-        var m = HelperIfaceType.GetMethod("GetOAPIVersionNumber")!;
+        var m = HelperIfaceType!.GetMethod("GetOAPIVersionNumber")!;
         return Convert.ToDouble(m.Invoke(h, null));
     }
 
@@ -131,6 +200,36 @@ public sealed class CsiBridgeCom
         if (_model is null)
             throw new CsiError("Not connected to CSiBridge : call connect first");
         return _model;
+    }
+
+    public bool IsConnected => _activePlugin is not null || _model is not null;
+    public string TransportMode => _activePlugin is not null ? "in-process-pipe" : (_model is not null ? "out-of-proc-com" : "disconnected");
+
+    public void InvalidateMetadataCache() => _tableFieldsCache.Clear();
+
+    public bool TryGetCachedTableFields(string tableKey, out List<Dictionary<string, object?>> fields) =>
+        _tableFieldsCache.TryGetValue(tableKey, out fields!);
+
+    public void SetCachedTableFields(string tableKey, List<Dictionary<string, object?>> fields) =>
+        _tableFieldsCache[tableKey] = fields;
+
+    public bool IsModelLocked()
+    {
+        if (!IsConnected) return false;
+        return Convert.ToBoolean(Invoke("GetModelIsLocked").Ret ?? false);
+    }
+
+    public string? GetPresentUnitsName()
+    {
+        if (!IsConnected) return null;
+        var code = Convert.ToInt32(Invoke("GetPresentUnits").Ret ?? 0);
+        return UnitsByCode.GetValueOrDefault(code);
+    }
+
+    public void RequireModelUnlocked(string operation)
+    {
+        if (IsModelLocked())
+            throw new CsiError($"Model is locked (has analysis results). Call set_model_locked(locked=false) before {operation}.");
     }
 
     private static IEnumerable<PropertyInfo> AllProperties(Type iface)
@@ -153,6 +252,7 @@ public sealed class CsiBridgeCom
 
     public MethodLookup FindMethod(string path)
     {
+        EnsureAvailable();
         var parts = path.Split('.', StringSplitOptions.RemoveEmptyEntries).ToList();
         if (parts.Count > 0 && parts[0] is "SapObject" or "EtabsObject" or "ETABSObject" or "CSiBridgeObject")
             parts.RemoveAt(0);
@@ -161,7 +261,7 @@ public sealed class CsiBridgeCom
         if (parts.Count == 0)
             throw new CsiError("Empty API path");
 
-        var iface = SapModelType;
+        var iface = SapModelType!;
         var canon = new List<string>();
 
         for (int i = 0; i < parts.Count; i++)
@@ -197,7 +297,8 @@ public sealed class CsiBridgeCom
         if (_classPaths is not null)
             return _classPaths;
 
-        var found = new Dictionary<string, string>(StringComparer.Ordinal) { [SapModelType.Name] = "" };
+        EnsureAvailable();
+        var found = new Dictionary<string, string>(StringComparer.Ordinal) { [SapModelType!.Name] = "" };
         var queue = new Queue<(Type Iface, string Prefix)>();
         queue.Enqueue((SapModelType, ""));
 
@@ -368,16 +469,73 @@ public sealed class CsiBridgeCom
         return value.ToString();
     }
 
+    private InvokeResult InvokeViaPluginPipe(PluginInstanceInfo plugin, string path, object? args)
+    {
+        using var client = new NamedPipeClientStream(".", plugin.PipeName, PipeDirection.InOut);
+        client.Connect(5000);
+
+        var req = new JsonObject
+        {
+            ["token"] = plugin.Token,
+            ["op"] = "invoke",
+            ["path"] = path,
+            ["args"] = args is JsonNode jn ? jn.DeepClone() : JsonSerializer.SerializeToNode(args)
+        };
+
+        using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+        using var reader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
+
+        writer.WriteLine(req.ToJsonString());
+        var line = reader.ReadLine() ?? throw new CsiError("In-process CSiBridge plugin closed the pipe unexpectedly");
+        var resp = JsonNode.Parse(line) as JsonObject ?? throw new CsiError("Invalid response from CSiBridge plugin");
+
+        if (resp["ok"]?.GetValue<bool>() != true)
+            throw new CsiError(resp["error"]?.GetValue<string>() ?? "Unknown plugin error");
+
+        var fn = resp["function"]?.GetValue<string>() ?? path;
+        var ret = ConvertJsonResultValue(resp["ret"]);
+        var outputs = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (resp["outputs"] is JsonObject outObj)
+        {
+            foreach (var kv in outObj)
+                outputs[kv.Key] = ConvertJsonResultValue(kv.Value);
+        }
+
+        return new InvokeResult(fn, ret, outputs);
+    }
+
+    private static object? ConvertJsonResultValue(JsonNode? node)
+    {
+        if (node is null) return null;
+        if (node is JsonValue jv)
+        {
+            if (jv.TryGetValue<bool>(out var b)) return b;
+            if (jv.TryGetValue<int>(out var i)) return i;
+            if (jv.TryGetValue<long>(out var l)) return l;
+            if (jv.TryGetValue<double>(out var d)) return d;
+            if (jv.TryGetValue<string>(out var s)) return s;
+            return jv.ToString();
+        }
+        if (node is JsonArray ja)
+            return ja.Select(ConvertJsonResultValue).ToList();
+        if (node is JsonObject jo)
+            return jo.ToDictionary(kv => kv.Key, kv => ConvertJsonResultValue(kv.Value));
+        return node.ToString();
+    }
+
     public InvokeResult Invoke(string path, object? args = null)
     {
+        if (path.EndsWith("ApplicationExit", StringComparison.OrdinalIgnoreCase))
+            throw new CsiError("ApplicationExit is refused, use disconnect instead");
+
+        if (_activePlugin is not null)
+            return InvokeViaPluginPipe(_activePlugin, path, args);
+
         var lookup = FindMethod(path);
         var parts = lookup.CanonicalParts;
 
-        if (parts[^1].Equals("ApplicationExit", StringComparison.OrdinalIgnoreCase))
-            throw new CsiError("ApplicationExit is refused, use disconnect instead");
-
         object obj = RequireModel();
-        var iface = SapModelType;
+        var iface = SapModelType!;
         for (int i = 0; i < parts.Length - 1; i++)
         {
             var prop = AllProperties(iface).First(p => p.Name == parts[i]);
@@ -484,51 +642,84 @@ public sealed class CsiBridgeCom
 
     public Dictionary<string, object?> Connect(string mode = "attach", int? pid = null, string? programPath = null, bool visible = true, string units = "kN_m_C")
     {
-        var h = GetHelper();
-        if (_model is not null)
+        if (IsConnected)
             Disconnect(false);
-
-        object? obj;
-        bool started;
 
         if (mode == "attach")
         {
+            // Prefer in-process CSiBridge.Plugin Named Pipe when active
+            var plugins = DiscoverPluginInstances();
+            var match = pid.HasValue
+                ? plugins.FirstOrDefault(p => p.Pid == pid.Value)
+                : plugins.FirstOrDefault();
+
+            if (match is not null)
+            {
+                try
+                {
+                    _activePlugin = match;
+                    _pid = match.Pid;
+                    _startedHere = false;
+                    // Verify pipe responds
+                    Invoke("GetVersion");
+                    InvalidateMetadataCache();
+                    return Status();
+                }
+                catch
+                {
+                    _activePlugin = null;
+                    _pid = null;
+                }
+            }
+
+            // Fallback to out-of-process COM
+            var h = GetHelper();
+            object? obj;
             if (pid.HasValue)
             {
-                var m = HelperIfaceType.GetMethod("GetObjectProcess")
+                var m = HelperIfaceType!.GetMethod("GetObjectProcess")
                     ?? throw new CsiError("GetObjectProcess is not supported by this CSiBridge version");
                 obj = m.Invoke(h, [ProgId, pid.Value]);
             }
             else
             {
-                var m = HelperIfaceType.GetMethod("GetObject")!;
+                var m = HelperIfaceType!.GetMethod("GetObject")!;
                 obj = m.Invoke(h, [ProgId]);
             }
 
             if (obj is null)
                 throw new CsiError("No running CSiBridge instance found to attach to");
-            started = false;
+
+            var sapModelProp = OapiType!.GetProperty("SapModel")!;
+            _program = obj;
+            _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
+            _startedHere = false;
+            _pid = pid;
+            InvalidateMetadataCache();
+            return Status();
         }
         else if (mode == "start")
         {
             if (!Units.TryGetValue(units, out var unitCode))
                 throw new CsiError($"Unknown units {units}");
 
+            var h = GetHelper();
+            object? obj;
             if (!string.IsNullOrWhiteSpace(programPath))
             {
-                var m = HelperIfaceType.GetMethod("CreateObject")!;
+                var m = HelperIfaceType!.GetMethod("CreateObject")!;
                 obj = m.Invoke(h, [programPath]);
             }
             else
             {
-                var m = HelperIfaceType.GetMethod("CreateObjectProgID")!;
+                var m = HelperIfaceType!.GetMethod("CreateObjectProgID")!;
                 obj = m.Invoke(h, [ProgId]);
             }
 
             if (obj is null)
                 throw new CsiError("Failed to create CSiBridge COM object");
 
-            var startMethod = OapiType.GetMethod("ApplicationStart")!;
+            var startMethod = OapiType!.GetMethod("ApplicationStart")!;
             var startParams = startMethod.GetParameters();
             object? retObj;
             if (startParams.Length == 3)
@@ -546,20 +737,19 @@ public sealed class CsiBridgeCom
             var ret = Convert.ToInt32(retObj);
             if (ret != 0)
                 throw new CsiError($"ApplicationStart returned {ret} (license or startup problem?)");
-            started = true;
+
+            var sapModelProp = OapiType.GetProperty("SapModel")!;
+            _program = obj;
+            _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
+            _startedHere = true;
+            _pid = null;
+            InvalidateMetadataCache();
+            return Status();
         }
         else
         {
             throw new CsiError("mode must be attach or start");
         }
-
-        var sapModelProp = OapiType.GetProperty("SapModel")!;
-        _program = obj;
-        _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
-        _startedHere = started;
-        _pid = pid;
-
-        return Status();
     }
 
     public Dictionary<string, object?> Disconnect(bool closeApp = false)
@@ -569,14 +759,20 @@ public sealed class CsiBridgeCom
         {
             if (!_startedHere)
                 throw new CsiError("This instance was attached, not started here : close it from the GUI");
-            OapiType.GetMethod("ApplicationExit")?.Invoke(_program, [false]);
+            OapiType?.GetMethod("ApplicationExit")?.Invoke(_program, [false]);
             closed = true;
         }
+        else if (_activePlugin is not null && closeApp)
+        {
+            throw new CsiError("Cannot close an attached in-process CSiBridge session from the gateway");
+        }
 
-        _program = null;
-        _model = null;
+        ReleaseComObjectSafe(ref _model);
+        ReleaseComObjectSafe(ref _program);
+        _activePlugin = null;
         _startedHere = false;
         _pid = null;
+        InvalidateMetadataCache();
 
         return new Dictionary<string, object?>
         {
@@ -585,17 +781,36 @@ public sealed class CsiBridgeCom
         };
     }
 
+    private static void ReleaseComObjectSafe(ref object? obj)
+    {
+        if (obj is null) return;
+        try
+        {
+            if (OperatingSystem.IsWindows() && Marshal.IsComObject(obj))
+                Marshal.FinalReleaseComObject(obj);
+        }
+        catch { }
+        finally
+        {
+            obj = null;
+        }
+    }
+
     public Dictionary<string, object?> Status()
     {
         var info = new Dictionary<string, object?>
         {
             ["product"] = Product,
             ["install_dir"] = InstallDir,
-            ["connected"] = _model is not null,
-            ["oapi_version"] = GetOapiVersion()
+            ["available"] = IsAvailable,
+            ["init_error"] = InitError,
+            ["connected"] = IsConnected,
+            ["transport"] = TransportMode,
+            ["oapi_version"] = GetOapiVersion(),
+            ["plugin_instances_detected"] = DiscoverPluginInstances().Count
         };
 
-        if (_model is null)
+        if (!IsConnected)
             return info;
 
         var verOut = Invoke("GetVersion").Outputs;
@@ -612,6 +827,21 @@ public sealed class CsiBridgeCom
         info["database_units"] = UnitsByCode.GetValueOrDefault(dbUnits);
         info["model_locked"] = locked;
         return info;
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Sta.Run(() =>
+            {
+                Disconnect(false);
+                ReleaseComObjectSafe(ref _helper);
+                return 0;
+            });
+        }
+        catch { }
+        Sta.Dispose();
     }
 
     public static object? Pick(Dictionary<string, object?> outputs, params string[] needles)

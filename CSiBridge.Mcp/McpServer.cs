@@ -36,7 +36,9 @@ public sealed class McpServerOptions
 {
     public bool ReadOnlyMode { get; init; } = false;
     public HashSet<string>? EnabledToolsets { get; init; } = null; // null = all
+    public HashSet<string>? AllowedToolNames { get; init; } = null; // optional profile allowlist
     public int MaxResponseChars { get; init; } = 120_000;
+    public int ToolTimeoutSeconds { get; init; } = 300;
 }
 
 /// <summary>
@@ -79,6 +81,9 @@ public sealed class McpServer
         if (_options.ReadOnlyMode && !tool.ReadOnly)
             return;
 
+        if (_options.AllowedToolNames is not null && !_options.AllowedToolNames.Contains(tool.Name))
+            return;
+
         if (_options.EnabledToolsets is not null &&
             !_options.EnabledToolsets.Contains("all") &&
             !_options.EnabledToolsets.Contains(tool.Toolset))
@@ -101,10 +106,10 @@ public sealed class McpServer
         return tool.Handler(args);
     }
 
-    public async Task RunStdioAsync()
+    public async Task RunStdioAsync(Stream? inputStream = null, Stream? outputStream = null)
     {
-        using var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-        using var writer = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        using var reader = new StreamReader(inputStream ?? Console.OpenStandardInput(), new UTF8Encoding(false), leaveOpen: inputStream is not null);
+        using var writer = new StreamWriter(outputStream ?? Console.OpenStandardOutput(), new UTF8Encoding(false), leaveOpen: outputStream is not null) { AutoFlush = true };
 
         while (true)
         {
@@ -115,57 +120,67 @@ public sealed class McpServer
             if (string.IsNullOrWhiteSpace(line))
                 continue;
 
-            JsonNode? msg;
-            try
-            {
-                msg = JsonNode.Parse(line);
-            }
-            catch (Exception ex)
-            {
-                await WriteErrorAsync(writer, null, -32700, $"Parse error: {ex.Message}");
-                continue;
-            }
+            var responseLine = await HandleLineAsync(line);
+            if (responseLine is not null)
+                await writer.WriteLineAsync(responseLine);
+        }
+    }
 
-            if (msg is not JsonObject req)
-                continue;
+    /// <summary>
+    /// Processes a single JSON-RPC line (used by both stdio loop and headless --selftest handshake).
+    /// Returns null for notifications.
+    /// </summary>
+    public async Task<string?> HandleLineAsync(string line)
+    {
+        JsonNode? msg;
+        try
+        {
+            msg = JsonNode.Parse(line);
+        }
+        catch (Exception ex)
+        {
+            return BuildErrorJson(null, -32700, $"Parse error: {ex.Message}");
+        }
 
-            var id = req["id"]?.DeepClone();
-            var method = req["method"]?.GetValue<string>();
-            var @params = req["params"] as JsonObject ?? new JsonObject();
+        if (msg is not JsonObject req)
+            return null;
 
-            if (id is null)
-                continue;
+        var id = req["id"]?.DeepClone();
+        var method = req["method"]?.GetValue<string>();
+        var @params = req["params"] as JsonObject ?? new JsonObject();
 
-            try
+        if (id is null)
+            return null;
+
+        try
+        {
+            object? result = method switch
             {
-                object? result = method switch
-                {
-                    "initialize" => HandleInitialize(@params),
-                    "ping" => new JsonObject(),
-                    "tools/list" => HandleToolsList(),
-                    "tools/call" => await HandleToolsCallAsync(@params),
-                    "prompts/list" => HandlePromptsList(),
-                    "prompts/get" => HandlePromptsGet(@params),
-                    "resources/list" => new { resources = Array.Empty<object>() },
-                    _ => throw new McpMethodNotFoundException($"Unknown method: {method}")
-                };
+                "initialize" => HandleInitialize(@params),
+                "ping" => new JsonObject(),
+                "tools/list" => HandleToolsList(),
+                "tools/call" => await HandleToolsCallAsync(@params),
+                "prompts/list" => HandlePromptsList(),
+                "prompts/get" => HandlePromptsGet(@params),
+                "resources/list" => new { resources = Array.Empty<object>() },
+                _ => throw new McpMethodNotFoundException($"Unknown method: {method}")
+            };
 
-                var response = new JsonObject
-                {
-                    ["jsonrpc"] = "2.0",
-                    ["id"] = id,
-                    ["result"] = JsonSerializer.SerializeToNode(result, JsonOpts)
-                };
-                await writer.WriteLineAsync(response.ToJsonString(JsonOpts));
-            }
-            catch (McpMethodNotFoundException ex)
+            var response = new JsonObject
             {
-                await WriteErrorAsync(writer, id, -32601, ex.Message);
-            }
-            catch (Exception ex)
-            {
-                await WriteErrorAsync(writer, id, -32603, ex.Message);
-            }
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["result"] = JsonSerializer.SerializeToNode(result, JsonOpts)
+            };
+            return response.ToJsonString(JsonOpts);
+        }
+        catch (McpMethodNotFoundException ex)
+        {
+            return BuildErrorJson(id, -32601, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return BuildErrorJson(id, -32603, ex.Message);
         }
     }
 
@@ -266,7 +281,23 @@ public sealed class McpServer
         var args = @params["arguments"] as JsonObject ?? new JsonObject();
         try
         {
-            var result = await tool.Handler(args);
+            var callTask = tool.Handler(args);
+            object? result;
+            if (_options.ToolTimeoutSeconds > 0)
+            {
+                using var cts = new CancellationTokenSource();
+                var delay = Task.Delay(TimeSpan.FromSeconds(_options.ToolTimeoutSeconds), cts.Token);
+                var winner = await Task.WhenAny(callTask, delay);
+                if (winner != callTask)
+                    throw new TimeoutException($"Tool '{toolName}' timed out after {_options.ToolTimeoutSeconds}s.");
+                cts.Cancel();
+                result = await callTask;
+            }
+            else
+            {
+                result = await callTask;
+            }
+
             var text = JsonSerializer.Serialize(result, PrettyJsonOpts);
 
             if (_options.MaxResponseChars > 0 && text.Length > _options.MaxResponseChars)
@@ -303,7 +334,7 @@ public sealed class McpServer
         }
     }
 
-    private static async Task WriteErrorAsync(StreamWriter writer, JsonNode? id, int code, string message)
+    private static string BuildErrorJson(JsonNode? id, int code, string message)
     {
         var response = new JsonObject
         {
@@ -315,7 +346,7 @@ public sealed class McpServer
                 ["message"] = message
             }
         };
-        await writer.WriteLineAsync(response.ToJsonString(JsonOpts));
+        return response.ToJsonString(JsonOpts);
     }
 
     private sealed class McpMethodNotFoundException(string message) : Exception(message);

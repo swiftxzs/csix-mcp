@@ -132,6 +132,7 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 com.Checked("File.OpenFile", new Dictionary<string, object?> { ["FileName"] = RequireStr(args, "path") });
+                com.InvalidateMetadataCache();
                 return com.Status();
             })
         });
@@ -148,6 +149,7 @@ public static class CsiBridgeTools
                     throw new CsiError($"Unknown units {u}");
                 com.Checked("InitializeNewModel", new Dictionary<string, object?> { ["Units"] = code });
                 com.Checked("File.NewBlank");
+                com.InvalidateMetadataCache();
                 return com.Status();
             })
         });
@@ -191,6 +193,7 @@ public static class CsiBridgeTools
                     ["SectionType"] = GetInt(args, "section_type", 0)
                 };
                 var res = com.Checked("BridgeModeler_1.NewBridgeModel", p);
+                com.InvalidateMetadataCache();
                 return new Dictionary<string, object?> { ["result"] = res, ["status"] = com.Status() };
             })
         });
@@ -232,6 +235,7 @@ public static class CsiBridgeTools
             {
                 var locked = GetBool(args, "locked", false);
                 com.Checked("SetModelIsLocked", new Dictionary<string, object?> { ["Lockit"] = locked });
+                com.InvalidateMetadataCache();
                 return new Dictionary<string, object?> { ["model_locked"] = locked };
             })
         });
@@ -330,6 +334,7 @@ public static class CsiBridgeTools
             }, ["name"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
+                com.RequireModelUnlocked("updating a bridge object");
                 var name = RequireStr(args, "name");
                 var action = args["action"] ?? JsonValue.Create(0);
                 if (GetBool(args, "same_parameters", true))
@@ -475,6 +480,7 @@ public static class CsiBridgeTools
                 return new Dictionary<string, object?>
                 {
                     ["elapsed_s"] = Math.Round(sw.Elapsed.TotalSeconds, 1),
+                    ["present_units"] = com.GetPresentUnitsName(),
                     ["cases"] = casesMap
                 };
             })
@@ -573,11 +579,18 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var key = RequireStr(args, "table_key");
+                if (com.TryGetCachedTableFields(key, out var cached))
+                {
+                    return new Dictionary<string, object?> { ["table"] = key, ["cached"] = true, ["fields"] = cached };
+                }
                 var outDict = com.Invoke("DatabaseTables.GetAllFieldsInTable", new Dictionary<string, object?> { ["TableKey"] = key }).Outputs;
+                var fields = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
+                com.SetCachedTableFields(key, fields);
                 return new Dictionary<string, object?>
                 {
                     ["table"] = key,
-                    ["fields"] = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict))
+                    ["cached"] = false,
+                    ["fields"] = fields
                 };
             })
         });
@@ -601,6 +614,7 @@ public static class CsiBridgeTools
             }, ["table_key"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
+                com.RequireModelUnlocked("editing database tables");
                 var tableKey = RequireStr(args, "table_key");
                 var loadCases = GetStrList(args, "load_cases");
                 var combos = GetStrList(args, "combos");
@@ -626,6 +640,7 @@ public static class CsiBridgeTools
 
                 var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), stem);
                 res["table"] = tableKey;
+                res["present_units"] = com.GetPresentUnitsName();
                 return res;
             })
         });
@@ -645,6 +660,7 @@ public static class CsiBridgeTools
             }, ["table_key", "rows"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
+                com.RequireModelUnlocked("editing database tables");
                 var tableKey = RequireStr(args, "table_key");
                 var inputRows = new List<Dictionary<string, string>>();
                 if (args["rows"] is JsonArray ja)
@@ -719,6 +735,7 @@ public static class CsiBridgeTools
                     return new Dictionary<string, object?> { ["staged"] = tableKey, ["records"] = merged.Count };
 
                 var log = com.Invoke("DatabaseTables.ApplyEditedTables", new Dictionary<string, object?> { ["FillImportLog"] = true });
+                com.InvalidateMetadataCache();
                 var result = new Dictionary<string, object?>
                 {
                     ["table"] = tableKey,
@@ -767,6 +784,7 @@ public static class CsiBridgeTools
                 var rows = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
                 var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), fn);
                 res["function"] = fn;
+                res["present_units"] = com.GetPresentUnitsName();
                 return res;
             })
         });
@@ -848,6 +866,7 @@ public static class CsiBridgeTools
                 res["bridge_name"] = bridge;
                 res["kind"] = kind;
                 res["cut_index"] = cutIdx;
+                res["present_units"] = com.GetPresentUnitsName();
                 return res;
             })
         });
