@@ -105,6 +105,18 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+### Live solver regression tests
+
+Run these only on Windows with the matching CSI products installed and licensed. Each command launches a new hidden application through MCP, creates a temporary 3 m cantilever, saves and reopens it, and runs two static analyses. The second run unlocks the model and replaces the load. The test checks the base force and moment, repeat queries without filters, and the force envelope. It requests shutdown of its own instance and removes the temporary model after disconnection.
+
+```powershell
+dotnet run --project RegressionTests -c Release -- --live csibridge
+dotnet run --project RegressionTests -c Release -- --live sap2000
+dotnet run --project RegressionTests -c Release -- --live etabs
+```
+
+For `get_results` and `summarize_results`, pass `cases` or `combos` to set the output selection. Omitting both or supplying empty lists preserves the current CSI selection.
+
 ### Timeouts and safe retries
 
 - `--tool-timeout-sec` defaults to 300 seconds for MCP and CLI tools. Zero disables the tool deadline. Each CHM extraction also has a 120-second limit.

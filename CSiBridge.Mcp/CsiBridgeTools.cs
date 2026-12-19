@@ -120,7 +120,7 @@ public static class CsiBridgeTools
         server.AddTool(new McpToolDef
         {
             Name = "open_model",
-            Description = "Open an existing CSiBridge model file (.bdb, .b2k, .$br).",
+            Description = $"Open an existing {prod.DisplayName} model file ({prod.AllExtensions}).",
             InputSchema = SchemaBuilder.Object(new() { ["path"] = Str("Full path to the model file") }, ["path"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
@@ -195,8 +195,8 @@ public static class CsiBridgeTools
         server.AddTool(new McpToolDef
         {
             Name = "save_model",
-            Description = "Save the model to the given full path (.bdb). The path is mandatory.",
-            InputSchema = SchemaBuilder.Object(new() { ["path"] = Str("Full .bdb file path") }, ["path"]),
+            Description = $"Save the model to the given full path ({prod.FileExt}). The path is mandatory.",
+            InputSchema = SchemaBuilder.Object(new() { ["path"] = Str($"Full {prod.FileExt} file path") }, ["path"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var path = RequireStr(args, "path");
@@ -495,7 +495,7 @@ public static class CsiBridgeTools
                 sw.Stop();
                 com.InvalidateMetadataCache();
 
-                var outDict = com.Invoke("Analyze.GetCaseStatus").Outputs;
+                var outDict = com.Checked("Analyze.GetCaseStatus").Outputs;
                 var names = (CsiBridgeCom.Pick(outDict, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
                 var codes = (CsiBridgeCom.Pick(outDict, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
                 var casesMap = new Dictionary<string, object?>();
@@ -815,7 +815,7 @@ public static class CsiBridgeTools
             Toolset = "results",
             ReadOnly = true,
             Idempotent = true,
-            Description = $"Analysis results via the Results API, one row per result. Aliases: {string.Join(", ", resultAliases.Keys)}.",
+            Description = $"Analysis results via the Results API, one row per result. Omit cases and combos to keep the current output selection. Aliases: {string.Join(", ", resultAliases.Keys)}.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["function"] = Str("Results function name or alias"),
@@ -1178,6 +1178,8 @@ public static class CsiBridgeTools
 
     private static void SelectOutputCasesAndCombos(CsiBridgeCom com, List<string>? cases, List<string>? combos)
     {
+        // Deselecting without a replacement leaves CSI unable to return any rows.
+        if (cases is not { Count: > 0 } && combos is not { Count: > 0 }) return;
         com.Checked("Results.Setup.DeselectAllCasesAndCombosForOutput");
         if (cases is not null)
             foreach (var c in cases)

@@ -811,6 +811,10 @@ public sealed class CsiBridgeCom : IDisposable
             _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
             _startedHere = true;
             _pid = null;
+            // ETABS exposes a parameterless ApplicationStart. Apply the requested
+            // display units explicitly when the startup signature lacks them.
+            if (startParams.Length == 0)
+                Checked("SetPresentUnits", new object?[] { unitCode });
             InvalidateMetadataCache();
             return Status();
         }

@@ -4,6 +4,12 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 
+if (args is ["--live", var productName])
+{
+    await LiveModel.Run(ProductConfig.Resolve(productName));
+    return;
+}
+
 if (args is ["--sleep"])
 {
     await Task.Delay(30000);
