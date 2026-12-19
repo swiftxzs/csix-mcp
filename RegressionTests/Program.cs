@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 
-if (args is ["--live" or "--advanced" or "--bridge" or "--design" or "--design-full" or "--design-slab" or "--plugin", var productName])
+if (args is ["--live" or "--advanced" or "--bridge" or "--design" or "--design-full" or "--design-slab" or "--design-steel" or "--plugin", var productName])
 {
     await LiveModel.Run(ProductConfig.Resolve(productName), args[0]);
     Console.WriteLine($"{args[0]} {productName} passed.");

@@ -406,7 +406,7 @@ public static class CsiBridgeTools
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["name"] = Str("Bridge object name"),
-                ["generate_nllc"] = Bool("Generate nonlinear load cases", false),
+                ["generate_nllc"] = Bool("Generate nonlinear staged-construction load cases (set true for composite steel/precast girder bridges so non-composite Mdnc demands are defined)", false),
                 ["generate_wlc"] = Bool("Generate wind load cases", false),
                 ["generate_super_design_req"] = Bool("Generate superstructure design requests", true),
                 ["generate_super_rating_req"] = Bool("Generate superstructure rating requests", false),

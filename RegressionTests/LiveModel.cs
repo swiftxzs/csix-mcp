@@ -7,7 +7,7 @@ internal static class LiveModel
 {
     public static async Task Run(ProductConfig product, string suite)
     {
-        if (!product.IsBridge && suite is "--bridge" or "--design" or "--design-full" or "--design-slab" or "--plugin")
+        if (!product.IsBridge && suite is "--bridge" or "--design" or "--design-full" or "--design-slab" or "--design-steel" or "--plugin")
             throw new ArgumentException("This test requires CSiBridge");
         using var com = new CsiBridgeCom(product);
         if (!com.IsAvailable) throw new Exception(com.InitError);
@@ -98,17 +98,21 @@ internal static class LiveModel
             else await Call("new_blank_model");
             var blank = await Call("status");
             if ((string?)blank["present_units"] != "kN_m_C") throw new Exception("Wrong model units");
-            if (suite is "--bridge" or "--design" or "--design-full" or "--design-slab")
+            if (suite is "--bridge" or "--design" or "--design-full" or "--design-slab" or "--design-steel")
             {
-                await Call("new_bridge_model", new { span_lengths = new[] { suite == "--design-slab" ? 12d : 24d }, section_type = suite == "--design-slab" ? 8 : 2 });
+                int secType = suite switch { "--design-slab" => 8, "--design-steel" => 9, _ => 2 };
+                double spanLen = suite == "--design-slab" ? 12d : 24d;
+                await Call("new_bridge_model", new { span_lengths = new[] { spanLen }, section_type = secType });
                 var summary = await Call("bridge_summary");
                 var name = (string)summary["bridge_objects"]![0]!["name"]!;
-                // Use two segments on the box and one on the short slab to bound the design run.
-                if (suite is "--design-full" or "--design-slab")
+                // Use two segments on the box/steel and one on the short slab to bound the design run.
+                if (suite is "--design-full" or "--design-slab" or "--design-steel")
                     await Call("update_bridge_object", new { name, same_parameters = false, max_deck_segment_length = 12d });
                 else
                     await Call("update_bridge_object", new { name, same_parameters = false });
-                await Call("generate_default_bridge_loads", new { name });
+                // Composite steel I-girders require nonlinear staged-construction load cases (generate_nllc=true)
+                // to populate non-composite Mdnc demands before Strength/Service superstructure design.
+                await Call("generate_default_bridge_loads", new { name, generate_nllc = suite == "--design-steel" });
                 var codes = await Call("bridge_design_codes");
                 if (suite == "--design")
                 {
@@ -128,7 +132,7 @@ internal static class LiveModel
                 var before = await Api("BridgeDesign.GetRequestsSuper", name);
                 Console.WriteLine(before);
                 if ((int)before["NumberRequests"]! < 1) throw new Exception("No superstructure request");
-                if (suite is "--design-full" or "--design-slab" &&
+                if (suite is "--design-full" or "--design-slab" or "--design-steel" &&
                     !before["RequestName"]!.AsArray().Any(x => ((string)x!).StartsWith("Strength", StringComparison.OrdinalIgnoreCase)))
                     throw new Exception("Missing strength request");
                 var analysis = await Call("run_analysis");

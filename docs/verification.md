@@ -22,7 +22,7 @@ dotnet run --project RegressionTests -c Release
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.3.2-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.3.3-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity and expected project DLLs. The [audit](guide-audit.md) lists the remaining limits.
@@ -67,13 +67,14 @@ dotnet run --project RegressionTests -c Release -- --bridge csibridge
 dotnet run --project RegressionTests -c Release -- --design csibridge
 dotnet run --project RegressionTests -c Release -- --design-full csibridge
 dotnet run --project RegressionTests -c Release -- --design-slab csibridge
+dotnet run --project RegressionTests -c Release -- --design-steel csibridge
 dotnet build PluginTests -c Release
 dotnet run --project RegressionTests -c Release -- --plugin csibridge
 ```
 
 The bridge suite builds a 24 m concrete box girder, generates default requests, solves the model, and checks a moving-load cut envelope. The design suites then close the model and use CSiBridge's documented `/B P /C` switches to run superstructure design and exit. They reopen the model and check request completion and result tables. `--design` isolates service stress on the temporary model. `--design-full` keeps the strength requests and allows 30 minutes. `--design-slab` uses a 12 m concrete flat slab with the default strength and service requests and allows five minutes for design. These checks verify execution and data retrieval. They cannot establish design adequacy.
 
-The 12 m flat slab completed all three requests (flexure, shear and service stress). It returned six design status rows, two flexure rows, four shear result rows and sixteen stress rows. The v2.3.2 service-stress fixture returned 16 status rows and 384 stress rows. The full 24 m concrete-box run exceeded 30 minutes even with two deck segments. An exploratory steel I-girder run reported missing Mdnc demands and returned status 2 for both requests despite exit code zero. The 24 m concrete tee-beam design run was stopped before completion. See the [bridge design limitations](../README.md#csibridge-design-limitations) for the scope of each check. The harness requires status 4 for every request and nonempty result tables.
+The 24 m composite steel I-girder (`--design-steel csibridge`, with `generate_nllc: true`) completed both `Strength` and `Service` requests with status 4 in ~38 s and populated all 11 AASHTO LRFD 2020 steel composite result tables. The 12 m flat slab completed all three requests (flexure, shear and service stress) and returned six design status rows, two flexure rows, four shear result rows and sixteen stress rows. The service-stress box-girder fixture returned 16 status rows and 384 stress rows. Window-title tracing on the concrete tee-beam and full concrete-box strength fixtures confirmed CSiBridge's native AASHTO LRFD 2020 flexure processor was actively computing rather than blocked on a modal dialog. See the [bridge design limitations](../README.md#csibridge-design-limitations) for the scope of each check. The harness requires status 4 for every request and nonempty result tables.
 
 The plugin integration test calls the real plugin entry point in a separate .NET 8 Windows Forms host. It passes a live CSiBridge model to the plugin and runs the static test over its named pipe. Test menu registration and native loading separately using the steps below.
 
@@ -90,7 +91,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.3.2 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.3.3 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release
