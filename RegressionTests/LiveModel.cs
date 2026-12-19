@@ -90,7 +90,11 @@ internal static class LiveModel
                 await Call("new_bridge_model", new { span_lengths = new[] { 24d }, section_type = 2 });
                 var summary = await Call("bridge_summary");
                 var name = (string)summary["bridge_objects"]![0]!["name"]!;
-                await Call("update_bridge_object", new { name, same_parameters = false });
+                // Two deck segments retain a midspan cut and bound the cost of section design.
+                if (suite == "--design-full")
+                    await Call("update_bridge_object", new { name, same_parameters = false, max_deck_segment_length = 12d });
+                else
+                    await Call("update_bridge_object", new { name, same_parameters = false });
                 await Call("generate_default_bridge_loads", new { name });
                 var codes = await Call("bridge_design_codes");
                 if (suite == "--design")
@@ -114,6 +118,7 @@ internal static class LiveModel
                 if ((string?)analysis["cases"]?["MOVE1"] != "finished" || (int)analysis["failed"]! != 0)
                     throw new Exception("Bridge analysis failed");
                 var cuts = await Call("get_bridge_super_cut_results", new { bridge_name = name, kind = "locations" });
+                Console.WriteLine($"Bridge cuts: {cuts["cut_count"]}");
                 if ((int)cuts["cut_count"]! == 0) throw new Exception("Missing bridge cuts");
                 var forces = await Call("get_bridge_super_cut_results", new { bridge_name = name, kind = "forces",
                     cases = new[] { "MOVE1" }, cut_index = Math.Max(1, (int)cuts["cut_count"]! / 2) });
