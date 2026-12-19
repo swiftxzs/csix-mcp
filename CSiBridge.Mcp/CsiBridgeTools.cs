@@ -617,12 +617,15 @@ public static class CsiBridgeTools
                 ["group"] = Str("Group name", null, "All"),
                 ["load_cases"] = ArrayOf("string", "Optional load cases selected for display"),
                 ["combos"] = ArrayOf("string", "Optional load combinations selected for display"),
+                ["filter"] = SchemaBuilder.Object(),
+                ["sort_by"] = Str("Optional column name to sort rows by (numeric-aware)"),
+                ["descending"] = Bool("Sort descending when sort_by is set", false),
+                ["cursor"] = Int("Row offset for pagination (default 0)", 0),
                 ["max_rows"] = Int("Maximum rows to inline before writing CSV", 500),
                 ["csv_path"] = Str("Optional explicit CSV output path")
             }, ["table_key"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
-                com.RequireModelUnlocked("editing database tables");
                 var tableKey = RequireStr(args, "table_key");
                 var loadCases = GetStrList(args, "load_cases");
                 var combos = GetStrList(args, "combos");
@@ -643,10 +646,36 @@ public static class CsiBridgeTools
                 var data = CsiBridgeCom.Pick(outDict, "tabledata") as List<object?> ?? [];
                 var num = Convert.ToInt32(CsiBridgeCom.Pick(outDict, "number") ?? 0);
                 var rows = CsiBridgeCom.RowsFromFlat(cols, data, num);
-                var stem = new string(tableKey.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
-                if (stem.Length > 60) stem = stem[..60];
+                rows = ApplyRowFilterAndSort(rows, args["filter"] as JsonObject, GetStrOpt(args, "sort_by"), GetBool(args, "descending", false));
 
-                var res = LimitRows(rows, GetInt(args, "max_rows", 500), GetStrOpt(args, "csv_path"), stem);
+                int totalFiltered = rows.Count;
+                int cursor = Math.Max(0, GetInt(args, "cursor", 0));
+                int maxRows = GetInt(args, "max_rows", 500);
+                string? csvPath = GetStrOpt(args, "csv_path");
+
+                Dictionary<string, object?> res;
+                if (cursor > 0 && string.IsNullOrWhiteSpace(csvPath))
+                {
+                    var page = rows.Skip(cursor).Take(maxRows).ToList();
+                    res = new Dictionary<string, object?>
+                    {
+                        ["total_rows"] = totalFiltered,
+                        ["returned_rows"] = page.Count,
+                        ["cursor"] = cursor,
+                        ["next_cursor"] = cursor + page.Count < totalFiltered ? cursor + page.Count : null,
+                        ["truncated"] = cursor + page.Count < totalFiltered,
+                        ["rows"] = page
+                    };
+                }
+                else
+                {
+                    var stem = new string(tableKey.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
+                    if (stem.Length > 60) stem = stem[..60];
+                    res = LimitRows(rows, maxRows, csvPath, stem);
+                    if (totalFiltered > maxRows && string.IsNullOrWhiteSpace(csvPath))
+                        res["next_cursor"] = Math.Min(maxRows, 50);
+                }
+
                 res["table"] = tableKey;
                 res["provenance"] = com.BuildProvenance();
                 return res;
@@ -914,16 +943,37 @@ public static class CsiBridgeTools
         {
             Name = "call_api",
             Description = "Call ANY CSiBridge SapModel API function by dotted path (e.g. 'FrameObj.AddByCoord', 'BridgeModeler_1.LayoutLine.AddNew', " +
-                          "'LoadCases.Moving.SetLoads', 'LoadPatterns.AutoWindBridge.SetAASHTO2020'). args is a named JSON object or positional JSON array. " +
+                          "'LoadCases.Moving.SetLoads', 'LoadPatterns.AutoWindBridge.SetAASHTO2020'). Destructive Delete/Remove/Clear methods require confirm_destructive=true. " +
                           "Read api_doc first for exact parameters and enum values.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["path"] = Str("Dotted path under SapModel"),
-                ["args"] = Any("Named object {param: value} or positional array")
+                ["args"] = Any("Named object {param: value} or positional array"),
+                ["confirm_destructive"] = Bool("Required true when calling Delete*/Remove*/Clear* methods", false)
             }, ["path"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
-                var res = com.Invoke(RequireStr(args, "path"), args["args"]);
+                var path = RequireStr(args, "path");
+                var leaf = path.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+                bool isDestructive = leaf.StartsWith("Delete", StringComparison.OrdinalIgnoreCase) ||
+                                     leaf.StartsWith("Remove", StringComparison.OrdinalIgnoreCase) ||
+                                     leaf.StartsWith("Clear", StringComparison.OrdinalIgnoreCase);
+
+                if (isDestructive && !GetBool(args, "confirm_destructive", false))
+                {
+                    throw new CsiError(
+                        $"Refused destructive API call '{path}' without confirm_destructive=true. Save a checkpoint first if needed.",
+                        CsiErrorCode.PERMISSION_DENIED,
+                        "Re-invoke call_api with confirm_destructive=true after verifying impact.");
+                }
+
+                var res = com.Invoke(path, args["args"]);
+                if (!leaf.StartsWith("Get", StringComparison.OrdinalIgnoreCase) &&
+                    !leaf.StartsWith("Count", StringComparison.OrdinalIgnoreCase))
+                {
+                    com.BumpModelRevision();
+                }
+
                 bool ok = res.Ret is not int code || code == 0;
                 return new Dictionary<string, object?>
                 {
@@ -1061,6 +1111,47 @@ public static class CsiBridgeTools
             return outDict.Values.OfType<string>().FirstOrDefault();
         }
         catch { return null; }
+    }
+
+    private static List<Dictionary<string, object?>> ApplyRowFilterAndSort(
+        List<Dictionary<string, object?>> rows,
+        JsonObject? filter,
+        string? sortBy,
+        bool descending)
+    {
+        IEnumerable<Dictionary<string, object?>> seq = rows;
+
+        if (filter is not null && filter.Count > 0)
+        {
+            seq = seq.Where(row =>
+            {
+                foreach (var kv in filter)
+                {
+                    var expected = kv.Value?.ToString() ?? "";
+                    var actual = row.FirstOrDefault(r => r.Key.Equals(kv.Key, StringComparison.OrdinalIgnoreCase)).Value?.ToString() ?? "";
+                    if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+                return true;
+            });
+        }
+
+        var list = seq.ToList();
+        if (!string.IsNullOrWhiteSpace(sortBy))
+        {
+            list.Sort((a, b) =>
+            {
+                var sa = a.FirstOrDefault(r => r.Key.Equals(sortBy, StringComparison.OrdinalIgnoreCase)).Value?.ToString() ?? "";
+                var sb = b.FirstOrDefault(r => r.Key.Equals(sortBy, StringComparison.OrdinalIgnoreCase)).Value?.ToString() ?? "";
+                int cmp = (double.TryParse(sa, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var da) &&
+                           double.TryParse(sb, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var db))
+                    ? da.CompareTo(db)
+                    : string.Compare(sa, sb, StringComparison.OrdinalIgnoreCase);
+                return descending ? -cmp : cmp;
+            });
+        }
+
+        return list;
     }
 
     private static string CsvEscape(string s)

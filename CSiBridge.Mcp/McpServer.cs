@@ -50,6 +50,7 @@ public sealed class McpServer
     private readonly string _name;
     private readonly string _version;
     private readonly McpServerOptions _options;
+    private readonly ActivityToast? _toast;
     private readonly Dictionary<string, McpToolDef> _tools = new(StringComparer.Ordinal);
     private readonly Dictionary<string, McpPromptDef> _prompts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _completedOperations = new(StringComparer.Ordinal);
@@ -70,11 +71,12 @@ public sealed class McpServer
         PropertyNamingPolicy = null
     };
 
-    public McpServer(string name, string version, McpServerOptions? options = null)
+    public McpServer(string name, string version, McpServerOptions? options = null, ActivityToast? toast = null)
     {
         _name = name;
         _version = version;
         _options = options ?? new McpServerOptions();
+        _toast = toast;
     }
 
     public McpServerOptions Options => _options;
@@ -301,6 +303,8 @@ public sealed class McpServer
             }
         }
 
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        _toast?.NotifyStart(toolName);
         try
         {
             var callTask = tool.Handler(args);
@@ -320,6 +324,8 @@ public sealed class McpServer
                 result = await callTask;
             }
 
+            sw.Stop();
+            _toast?.NotifyComplete(toolName, ok: true, sw.ElapsedMilliseconds);
             var text = JsonSerializer.Serialize(result, PrettyJsonOpts);
 
             if (!tool.ReadOnly && !string.IsNullOrWhiteSpace(opId))
@@ -358,6 +364,7 @@ public sealed class McpServer
         }
         catch (Exception ex)
         {
+            sw.Stop();
             var (code, hint) = ex switch
             {
                 CsiError ce => (ce.Code.ToString(), ce.RecoveryHint),
@@ -365,6 +372,7 @@ public sealed class McpServer
                 ArgumentException => (CsiErrorCode.INVALID_ARGUMENT.ToString(), "Check required parameters and types in tools/list or api_doc."),
                 _ => (CsiErrorCode.INTERNAL_ERROR.ToString(), "Inspect health() and CSiBridge connection state.")
             };
+            _toast?.NotifyComplete(toolName, ok: false, sw.ElapsedMilliseconds, $"{code}: {ex.Message}");
             var errPayload = JsonSerializer.Serialize(new
             {
                 error_code = code,

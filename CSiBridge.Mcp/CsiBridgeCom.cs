@@ -80,6 +80,9 @@ public sealed class CsiBridgeCom : IDisposable
     private bool _startedHere;
     private int? _pid;
     private PluginInstanceInfo? _activePlugin;
+    private NamedPipeClientStream? _pipeClient;
+    private StreamReader? _pipeReader;
+    private StreamWriter? _pipeWriter;
     private long _modelRevision = 1;
     private Dictionary<string, string>? _classPaths;
     private readonly Dictionary<string, List<Dictionary<string, object?>>> _tableFieldsCache = new(StringComparer.OrdinalIgnoreCase);
@@ -492,11 +495,31 @@ public sealed class CsiBridgeCom : IDisposable
         return value.ToString();
     }
 
+    private void ClosePersistentPipe()
+    {
+        try { _pipeWriter?.Dispose(); } catch { }
+        try { _pipeReader?.Dispose(); } catch { }
+        try { _pipeClient?.Dispose(); } catch { }
+        _pipeWriter = null;
+        _pipeReader = null;
+        _pipeClient = null;
+    }
+
+    private void EnsurePersistentPipe(PluginInstanceInfo plugin)
+    {
+        if (_pipeClient is { IsConnected: true } && _pipeReader is not null && _pipeWriter is not null)
+            return;
+
+        ClosePersistentPipe();
+        var client = new NamedPipeClientStream(".", plugin.PipeName, PipeDirection.InOut);
+        client.Connect(5000);
+        _pipeClient = client;
+        _pipeReader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
+        _pipeWriter = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+    }
+
     private InvokeResult InvokeViaPluginPipe(PluginInstanceInfo plugin, string path, object? args)
     {
-        using var client = new NamedPipeClientStream(".", plugin.PipeName, PipeDirection.InOut);
-        client.Connect(5000);
-
         var req = new JsonObject
         {
             ["protocolVersion"] = "1.0",
@@ -506,12 +529,28 @@ public sealed class CsiBridgeCom : IDisposable
             ["path"] = path,
             ["args"] = args is JsonNode jn ? jn.DeepClone() : JsonSerializer.SerializeToNode(args)
         };
+        var reqLine = req.ToJsonString();
 
-        using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-        using var reader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
+        string? line = null;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                EnsurePersistentPipe(plugin);
+                _pipeWriter!.WriteLine(reqLine);
+                line = _pipeReader!.ReadLine();
+                if (line is not null) break;
+                ClosePersistentPipe();
+            }
+            catch when (attempt == 0)
+            {
+                ClosePersistentPipe();
+            }
+        }
 
-        writer.WriteLine(req.ToJsonString());
-        var line = reader.ReadLine() ?? throw new CsiError("In-process CSiBridge plugin closed the pipe unexpectedly");
+        if (line is null)
+            throw new CsiError("In-process CSiBridge plugin closed the pipe unexpectedly", CsiErrorCode.CONNECTION_LOST);
+
         var resp = JsonNode.Parse(line) as JsonObject ?? throw new CsiError("Invalid response from CSiBridge plugin");
 
         if (resp["ok"]?.GetValue<bool>() != true)
@@ -792,6 +831,7 @@ public sealed class CsiBridgeCom : IDisposable
             throw new CsiError("Cannot close an attached in-process CSiBridge session from the gateway");
         }
 
+        ClosePersistentPipe();
         ReleaseComObjectSafe(ref _model);
         ReleaseComObjectSafe(ref _program);
         _activePlugin = null;

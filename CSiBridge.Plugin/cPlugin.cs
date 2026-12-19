@@ -146,16 +146,21 @@ internal sealed class PluginHostForm : Form
                 using var reader = new StreamReader(server, new UTF8Encoding(false), leaveOpen: true);
                 using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
 
-                var line = await reader.ReadLineAsync(ct);
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                if (Encoding.UTF8.GetByteCount(line) > MaxRequestBytes)
+                // Keep persistent pipe connection alive across multiple requests
+                while (!ct.IsCancellationRequested && server.IsConnected)
                 {
-                    await writer.WriteLineAsync("""{"ok":false,"error":"Request exceeds 2 MB limit"}""");
-                    continue;
-                }
+                    var line = await reader.ReadLineAsync(ct);
+                    if (line is null) break;
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    if (Encoding.UTF8.GetByteCount(line) > MaxRequestBytes)
+                    {
+                        await writer.WriteLineAsync("""{"ok":false,"error":"Request exceeds 2 MB limit"}""");
+                        continue;
+                    }
 
-                var resp = HandleRequest(line);
-                await writer.WriteLineAsync(resp.ToJsonString());
+                    var resp = HandleRequest(line);
+                    await writer.WriteLineAsync(resp.ToJsonString());
+                }
             }
             catch (OperationCanceledException)
             {

@@ -9,11 +9,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/swiftxzs/csibridge-mcp/actions/workflows/build.yml"><img src="https://github.com/swiftxzs/csibridge-mcp/actions/workflows/build.yml/badge.svg" alt="build" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license" /></a>
   <a href="https://github.com/swiftxzs/csibridge-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/swiftxzs/csibridge-mcp" alt="latest release" /></a>
   <img src="https://img.shields.io/badge/CSiBridge-23--27-0B5FFF" alt="CSiBridge 23-27" />
   <img src="https://img.shields.io/badge/.NET-10%20C%23-512BD4" alt=".NET 10 C#" />
-  <img src="https://img.shields.io/badge/MCP-47%20tools-6C47FF" alt="MCP 47 tools" />
+  <img src="https://img.shields.io/badge/MCP-49%20tools-6C47FF" alt="MCP 49 tools" />
   <img src="https://img.shields.io/badge/Zero-NuGet%20Deps-10B981" alt="Zero NuGet Deps" />
 </p>
 
@@ -31,8 +32,9 @@ Build and edit parametric bridges (layout lines, deck sections, lanes, vehicles,
 |---|---|
 | **Host application** | CSiBridge 23–27 (Windows x64; tested on **CSiBridge 27**, OAPI `2.015`, 445 reachable interfaces) |
 | **Architecture** | `.NET 10` zero-dependency C# MCP/CLI gateway (`CSiBridge.Mcp`) + optional in-process `cPlugin` Named Pipe host (`CSiBridge.Plugin`) with automatic COM fallback |
-| **Local transport** | Token-authenticated Named Pipe (`\\.\pipe\csibridge-mcp-<pid>`) when plugin is active (10–50× faster), or single-STA out-of-process COM (`CSiBridge1.Helper`) |
-| **Tool surface** | **47 typed tools** across 10 toolsets (`--profile minimal\|modeling\|analysis\|results\|full`; `--read-only` exposes 27 read-only tools) + **4 built-in MCP prompts** |
+| **Local transport** | Persistent, Windows-SID-ACL, token-authenticated Named Pipe (`\\.\pipe\csibridge-mcp-<pid>`) when plugin is active, or single-STA out-of-process COM (`CSiBridge1.Helper`) |
+| **Tool surface** | **49 typed tools** across 10 toolsets (`--profile minimal\|modeling\|analysis\|results\|full`; `--read-only` exposes 29 read-only tools) + **4 built-in MCP prompts** |
+| **Live Activity HUD** | Non-focus-stealing bottom-right Activity Toast window pops up automatically when tools run, shows live status/elapsed time, and auto-hides when idle (`--no-toast` to disable) |
 | **Documentation** | Indexes both local CHM help files (`CSI_OAPI_Documentation.chm` + `CSI_OAPI_Bridge_Modeler.chm`, **2,986 functions**) and the `Manuals\BridgeDocs.xml` PDF catalog (**189 manuals**) |
 | **Safety controls** | `--read-only`, 5 named profiles, Windows SID ACL Named Pipe, `operation_id` deduplication, formal `CsiErrorCode` taxonomy, `preflight_check`, result provenance, lock/unit guards, local `.bdb` checkpoints, SHA-256 hash-chained change ledger |
 | **License** | MIT (adapted from [rclab-auth/csi-mcp](https://github.com/rclab-auth/csi-mcp); gateway & safety patterns inspired by [bimwright/rvt-mcp](https://github.com/bimwright/rvt-mcp)) |
@@ -185,11 +187,11 @@ CSiBridge.Mcp.exe cli get_table '{"table_key":"Bridge Object Definitions 01 - Ge
 | `results` | 3 | 3 | `get_results`, `get_bridge_super_cut_results`, `get_bridge_substructure_results` *(all include provenance)* |
 | `docs` | 3 | 3 | `search_api`, `api_doc`, `list_manuals` |
 | `meta` | 4 | 5 | `health`, `list_available_targets`, `switch_target`, `get_current_target`, `batch_execute` |
-| `audit` | 4 | 5 | `preflight_check`, `audit_model`, `survey_change_impact`, `record_change` *(SHA-256 hash-chained)*, `get_change_records` |
+| `audit` | 6 | 7 | `preflight_check`, `snapshot_model_state`, `diff_model_state`, `audit_model`, `survey_change_impact`, `record_change` *(SHA-256 hash-chained)*, `get_change_records` |
 | `checkpoints` | 0 | 2 | `save_checkpoint`, `manage_checkpoints` (`list`, `restore`, `delete`, `prune`) |
 | `reports` | 2 | 2 | `report_task_result`, `get_report_history` |
 | `toolbaker` | 1 | 4 | `save_baked_tool`, `list_baked_tools`, `run_baked_tool`, `delete_baked_tool` |
-| **Total** | **27** | **47** | Plus **4 built-in MCP prompts**: `bridge_model_audit`, `safe_bridge_edit`, `superstructure_results_review`, `staged_construction_check` |
+| **Total** | **29** | **49** | Plus **4 built-in MCP prompts**: `bridge_model_audit`, `safe_bridge_edit`, `superstructure_results_review`, `staged_construction_check` |
 
 ---
 

@@ -279,6 +279,102 @@ public static class RvtStyleTools
             })
         });
 
+        // --- Before-and-After Model State Diff ---
+        Dictionary<string, object?>? lastSnapshot = null;
+
+        Dictionary<string, object?> CaptureModelSnapshot()
+        {
+            int SafeCount(string p) { try { return Convert.ToInt32(com.Invoke(p).Ret ?? 0); } catch { return -1; } }
+            return new Dictionary<string, object?>
+            {
+                ["captured_at_utc"] = DateTimeOffset.UtcNow.ToString("O"),
+                ["model_revision"] = com.ModelRevision,
+                ["model_file"] = com.Status().GetValueOrDefault("model_file"),
+                ["present_units"] = com.GetPresentUnitsName(),
+                ["model_locked"] = com.IsModelLocked(),
+                ["bridge_objects"] = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetNameList"),
+                ["pending_bridge_updates"] = SafeNameList(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges"),
+                ["layout_lines"] = SafeNameList(com, "BridgeModeler_1.LayoutLine.GetNameList"),
+                ["deck_sections"] = SafeNameList(com, "BridgeModeler_1.DeckSection.GetNameList"),
+                ["lanes"] = SafeNameList(com, "BridgeModeler_1.Lane.GetNameList"),
+                ["load_patterns"] = SafeNameList(com, "LoadPatterns.GetNameList"),
+                ["load_cases"] = SafeNameList(com, "LoadCases.GetNameList"),
+                ["load_combos"] = SafeNameList(com, "RespCombo.GetNameList"),
+                ["points_count"] = SafeCount("PointObj.Count"),
+                ["frames_count"] = SafeCount("FrameObj.Count"),
+                ["areas_count"] = SafeCount("AreaObj.Count")
+            };
+        }
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "snapshot_model_state",
+            Toolset = "audit",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Capture a lightweight structural fingerprint of the current CSiBridge model before edits so diff_model_state can report exact before/after changes.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            {
+                lastSnapshot = CaptureModelSnapshot();
+                return lastSnapshot;
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "diff_model_state",
+            Toolset = "audit",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Compare current CSiBridge model state against the last snapshot_model_state and return exact added/removed/changed components and revalidation requirements.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => com.Sta.RunAsync<object?>(() =>
+            {
+                if (lastSnapshot is null)
+                    throw new CsiError("No baseline snapshot found. Call snapshot_model_state before editing.", CsiErrorCode.INVALID_ARGUMENT);
+
+                var current = CaptureModelSnapshot();
+                var changed = new Dictionary<string, object?>();
+                var unchanged = new List<string>();
+                var listKeys = new[] { "bridge_objects", "pending_bridge_updates", "layout_lines", "deck_sections", "lanes", "load_patterns", "load_cases", "load_combos" };
+
+                foreach (var k in listKeys)
+                {
+                    var before = (lastSnapshot[k] as List<string>) ?? [];
+                    var after = (current[k] as List<string>) ?? [];
+                    var added = after.Except(before, StringComparer.OrdinalIgnoreCase).ToList();
+                    var removed = before.Except(after, StringComparer.OrdinalIgnoreCase).ToList();
+                    if (added.Count > 0 || removed.Count > 0)
+                        changed[k] = new { added, removed };
+                    else
+                        unchanged.Add(k);
+                }
+
+                foreach (var k in new[] { "present_units", "model_locked", "points_count", "frames_count", "areas_count" })
+                {
+                    if (!Equals(lastSnapshot[k], current[k]))
+                        changed[k] = new { before = lastSnapshot[k], after = current[k] };
+                    else
+                        unchanged.Add(k);
+                }
+
+                var pendingNow = (current["pending_bridge_updates"] as List<string>) ?? [];
+                var revalidation = new List<string>();
+                if (pendingNow.Count > 0) revalidation.Add("update_bridge_object required for: " + string.Join(", ", pendingNow));
+                if (changed.Count > 0) revalidation.Add("Re-run analysis and design checks to refresh results.");
+
+                return new Dictionary<string, object?>
+                {
+                    ["baseline_captured_at_utc"] = lastSnapshot["captured_at_utc"],
+                    ["compared_at_utc"] = current["captured_at_utc"],
+                    ["changed"] = changed,
+                    ["unchanged"] = unchanged,
+                    ["requires_revalidation"] = revalidation
+                };
+            })
+        });
+
         server.AddTool(new McpToolDef
         {
             Name = "audit_model",

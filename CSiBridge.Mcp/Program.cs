@@ -85,7 +85,9 @@ internal static class Program
     private static async Task<int> RunAsync(string[] args)
     {
         bool selftest = false;
+        bool benchmark = false;
         bool readOnly = false;
+        bool noToast = false;
         string profile = "full";
         HashSet<string>? toolsets = null;
         int maxResponseChars = 120_000;
@@ -99,6 +101,12 @@ internal static class Program
             {
                 case "--selftest":
                     selftest = true;
+                    break;
+                case "--benchmark":
+                    benchmark = true;
+                    break;
+                case "--no-toast":
+                    noToast = true;
                     break;
                 case "--read-only":
                     readOnly = true;
@@ -134,7 +142,7 @@ internal static class Program
         // Preserve raw stdout stream for MCP JSON-RPC and redirect Console.Out -> Console.Error in stdio mode
         // so no stray Console.WriteLine or dependency output can ever corrupt the JSON-RPC stream.
         Stream? rawStdout = null;
-        if (!selftest && cliTool is null)
+        if (!selftest && !benchmark && cliTool is null)
         {
             rawStdout = Console.OpenStandardOutput();
             Console.SetOut(Console.Error);
@@ -143,24 +151,28 @@ internal static class Program
         Console.Error.WriteLine("\nCSiBridge MCP / CLI Gateway (C# / .NET 10)");
         Console.Error.WriteLine($"Mode : {(readOnly ? "READ-ONLY" : "FULL")} | Profile : {profile} | Timeout : {toolTimeoutSec}s\n");
 
+        using var toast = new ActivityToast(enabled: !noToast && !selftest && !benchmark);
         using var com = new CsiBridgeCom();
         var docs = new CsiDocs(com.InstallDir);
         var safety = new TargetSafety();
         var baker = new ToolBaker();
-        var server = new McpServer("csi-csibridge", "1.3.0", new McpServerOptions
+        var server = new McpServer("csi-csibridge", "1.4.0", new McpServerOptions
         {
             ReadOnlyMode = readOnly,
             EnabledToolsets = toolsets,
             AllowedToolNames = Profiles.TryGetValue(profile, out var profSet) ? profSet : null,
             MaxResponseChars = maxResponseChars,
             ToolTimeoutSeconds = toolTimeoutSec
-        });
+        }, toast);
 
         CsiBridgeTools.RegisterAll(server, com, docs);
         RvtStyleTools.RegisterAll(server, com, docs, safety, baker);
 
+        if (benchmark)
+            return RunBenchmark(com);
+
         if (cliTool is not null)
-            return await RunCliAsync(server, com, cliTool, cliArgsJson);
+            return await RunCliAsync(server, com, toast, cliTool, cliArgsJson);
 
         if (selftest)
         {
@@ -172,7 +184,38 @@ internal static class Program
         return 0;
     }
 
-    private static async Task<int> RunCliAsync(McpServer server, CsiBridgeCom com, string toolName, string? argsJson)
+    private static int RunBenchmark(CsiBridgeCom com)
+    {
+        var result = com.Sta.Run(() =>
+        {
+            com.Connect("attach");
+            var transport = com.TransportMode;
+            const int iterations = 50;
+            var samples = new List<double>(iterations);
+            for (int i = 0; i < iterations; i++)
+            {
+                var sw = Stopwatch.StartNew();
+                com.Invoke("GetPresentUnits");
+                sw.Stop();
+                samples.Add(sw.Elapsed.TotalMilliseconds);
+            }
+            samples.Sort();
+            return new Dictionary<string, object?>
+            {
+                ["transport"] = transport,
+                ["iterations"] = iterations,
+                ["method"] = "GetPresentUnits",
+                ["p50_ms"] = Math.Round(samples[iterations / 2], 3),
+                ["p95_ms"] = Math.Round(samples[(int)(iterations * 0.95)], 3),
+                ["p99_ms"] = Math.Round(samples[iterations - 1], 3),
+                ["avg_ms"] = Math.Round(samples.Average(), 3)
+            };
+        });
+        Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
+        return 0;
+    }
+
+    private static async Task<int> RunCliAsync(McpServer server, CsiBridgeCom com, ActivityToast toast, string toolName, string? argsJson)
     {
         if (toolName.Equals("list", StringComparison.OrdinalIgnoreCase))
         {
@@ -191,9 +234,22 @@ internal static class Program
             try { await com.Sta.RunAsync(() => com.Connect("attach")); } catch { }
         }
 
-        var result = await server.InvokeToolInternalAsync(toolName, parsed);
-        Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
-        return 0;
+        var sw = Stopwatch.StartNew();
+        toast.NotifyStart($"cli {toolName}");
+        try
+        {
+            var result = await server.InvokeToolInternalAsync(toolName, parsed);
+            sw.Stop();
+            toast.NotifyComplete($"cli {toolName}", ok: true, sw.ElapsedMilliseconds);
+            Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            toast.NotifyComplete($"cli {toolName}", ok: false, sw.ElapsedMilliseconds, ex.Message);
+            throw;
+        }
     }
 
     private static async Task RunSelftestAsync(CsiBridgeCom com, CsiDocs docs, McpServer server)
@@ -262,12 +318,14 @@ internal static class Program
             Usage:
               CSiBridge.Mcp [options]                 Run MCP stdio server
               CSiBridge.Mcp --selftest [options]      Verify headless MCP handshake, COM reflection & CHM index
+              CSiBridge.Mcp --benchmark               Benchmark p50/p95/p99 latency on active COM or Named Pipe session
               CSiBridge.Mcp cli list                  List all available CLI/MCP tools
               CSiBridge.Mcp cli <tool> ['{"k":"v"}']  Invoke any tool directly from the shell (zero MCP token overhead)
 
             Options:
-              --read-only                  Expose only read-only query, audit, results & docs tools (25 tools)
-              --profile <name>             minimal (21), modeling (26), analysis (18), results (18), or full (47, default)
+              --read-only                  Expose only read-only query, audit, results & docs tools (29 tools)
+              --profile <name>             minimal (21), modeling (26), analysis (18), results (18), or full (49, default)
+              --no-toast                   Disable the live bottom-right Activity Toast HUD window
               --toolsets <csv>             Comma-separated toolsets: core,bridge,tables,results,docs,meta,audit,checkpoints,reports,toolbaker
               --max-response-chars <int>   Spill oversized JSON responses to temp file (default 120000)
               --tool-timeout-sec <int>     Per-tool execution timeout in seconds (default 300; 0 = none)

@@ -37,7 +37,7 @@ New-Item -ItemType Directory -Force $mcpStage, $pluginStage | Out-Null
 Copy-Item (Join-Path $root 'CSiBridge.Mcp\bin\Release\net10.0-windows\*') $mcpStage -Exclude '*.pdb'
 Copy-Item (Join-Path $root 'CSiBridge.Mcp\SKILL.md') $mcpStage
 Copy-Item (Join-Path $root 'CSiBridge.Plugin\bin\Release\net10.0-windows\*') $pluginStage -Exclude '*.pdb','CSiBridge1.dll'
-Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE') $stage
+Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'install.ps1') $stage
 
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
