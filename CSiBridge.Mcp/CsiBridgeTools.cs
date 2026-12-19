@@ -319,8 +319,8 @@ public static class CsiBridgeTools
             {
                 ["name"] = Str("Bridge object name"),
                 ["same_parameters"] = Bool("Reuse existing update parameters (UpdateWithSameParameters)", true),
-                ["action"] = Any("Update action enum or int (default 0 = Update Linked Model)"),
-                ["model_type"] = Any("ModelType enum or int (Spine/Area/Solid, used when same_parameters=false)"),
+                ["action"] = Int("1 update linked model, 2 clear, 3 unlink, 4 clear and recreate", 1),
+                ["model_type"] = Int("1 spine, 2 area, 3 solid, used when same_parameters=false", 1),
                 ["submesh_size"] = Num("Maximum submesh size in present units", 1.5),
                 ["max_deck_segment_length"] = Num("Max deck segment length", 3.0),
                 ["max_cap_segment_length"] = Num("Max cap beam segment length", 3.0),
@@ -332,21 +332,30 @@ public static class CsiBridgeTools
             {
                 com.RequireModelUnlocked("updating a bridge object");
                 var name = RequireStr(args, "name");
-                var action = args["action"] ?? JsonValue.Create(0);
+                var action = GetInt(args, "action", 1);
+                if (action is < 1 or > 4) throw new ArgumentException("action must be 1 through 4");
+                InvokeResult Update(string method, Dictionary<string, object?> parameters)
+                {
+                    var result = com.Checked("BridgeModeler_1.BridgeObject." + method, parameters);
+                    com.InvalidateMetadataCache();
+                    return result;
+                }
                 if (GetBool(args, "same_parameters", true))
                 {
-                    return com.Checked("BridgeModeler_1.BridgeObject.UpdateWithSameParameters", new Dictionary<string, object?>
+                    return Update("UpdateWithSameParameters", new Dictionary<string, object?>
                     {
                         ["Name"] = name,
                         ["Action"] = action
                     });
                 }
 
-                return com.Checked("BridgeModeler_1.BridgeObject.Update", new Dictionary<string, object?>
+                int modelType = GetInt(args, "model_type", 1);
+                if (modelType is < 1 or > 3) throw new ArgumentException("model_type must be 1 through 3");
+                return Update("Update", new Dictionary<string, object?>
                 {
                     ["Name"] = name,
                     ["Action"] = action,
-                    ["ModelType"] = args["model_type"] ?? JsonValue.Create(0),
+                    ["ModelType"] = modelType,
                     ["SubmeshSize"] = GetNum(args, "submesh_size", 1.5),
                     ["ApplyAreaPropModifier"] = GetBool(args, "apply_area_prop_modifier", false),
                     ["MaxDeckSegmentLength"] = GetNum(args, "max_deck_segment_length", 3.0),
@@ -370,15 +379,21 @@ public static class CsiBridgeTools
                 ["generate_super_rating_req"] = Bool("Generate superstructure rating requests", false),
                 ["generate_tendon_design_req"] = Bool("Generate tendon design requests", false)
             }, ["name"]),
-            Handler = args => com.Sta.RunAsync<object?>(() => com.Checked("BridgeModeler_1.DefaultBridgeLoadCasesAndRequests", new Dictionary<string, object?>
+            Handler = args => com.Sta.RunAsync<object?>(() =>
             {
-                ["Name"] = RequireStr(args, "name"),
-                ["GenerateNLLC"] = GetBool(args, "generate_nllc", false),
-                ["GenerateWLC"] = GetBool(args, "generate_wlc", false),
-                ["GenerateSuperDesignReq"] = GetBool(args, "generate_super_design_req", true),
-                ["GenerateSuperRatingReq"] = GetBool(args, "generate_super_rating_req", false),
-                ["GenerateTendonDesignReg"] = GetBool(args, "generate_tendon_design_req", false)
-            }))
+                com.RequireModelUnlocked("generating bridge load cases and requests");
+                var result = com.Checked("BridgeModeler_1.DefaultBridgeLoadCasesAndRequests", new Dictionary<string, object?>
+                {
+                    ["Name"] = RequireStr(args, "name"),
+                    ["GenerateNLLC"] = GetBool(args, "generate_nllc", false),
+                    ["GenerateWLC"] = GetBool(args, "generate_wlc", false),
+                    ["GenerateSuperDesignReq"] = GetBool(args, "generate_super_design_req", true),
+                    ["GenerateSuperRatingReq"] = GetBool(args, "generate_super_rating_req", false),
+                    ["GenerateTendonDesignReg"] = GetBool(args, "generate_tendon_design_req", false)
+                });
+                com.InvalidateMetadataCache();
+                return result;
+            })
         });
         } // end IsBridge
 
@@ -498,7 +513,7 @@ public static class CsiBridgeTools
                 var outDict = com.Checked("Analyze.GetCaseStatus").Outputs;
                 var names = (CsiBridgeCom.Pick(outDict, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
                 var codes = (CsiBridgeCom.Pick(outDict, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
-                var casesMap = new Dictionary<string, object?>();
+                var casesMap = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < Math.Min(names.Count, codes.Count); i++)
                     casesMap[names[i]] = CaseStatusNames.GetValueOrDefault(codes[i], codes[i].ToString());
 
@@ -511,6 +526,12 @@ public static class CsiBridgeTools
                     ["not_run"] = codes.Count(c => c == 1),
                     ["provenance"] = com.BuildProvenance()
                 };
+                if (cases is { Count: > 0 })
+                {
+                    var incomplete = cases.Where(c => casesMap.GetValueOrDefault(c) is not "finished").ToArray();
+                    res["requested_cases_finished"] = incomplete.Length == 0;
+                    res["incomplete_requested_cases"] = incomplete;
+                }
                 if (GetStr(args, "detail", "full") == "full")
                     res["cases"] = casesMap;
                 return res;
@@ -846,6 +867,35 @@ public static class CsiBridgeTools
                 res["function"] = fn;
                 res["provenance"] = com.BuildProvenance();
                 return res;
+            })
+        });
+
+        server.AddTool(new McpToolDef
+        {
+            Name = "modal_summary",
+            Toolset = "results",
+            ReadOnly = true,
+            Idempotent = true,
+            Description = "Per modal case: first mode period (s), frequency (Hz), mode count and final cumulative participating mass fractions along global X/Y/Z. Uses the current output selection if cases are omitted.",
+            InputSchema = SchemaBuilder.Object(new() { ["cases"] = ArrayOf("string", "Modal cases to select") }),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
+            {
+                SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), null);
+                var data = com.Checked("Results.ModalParticipatingMassRatios").Outputs;
+                var rows = CsiBridgeCom.RowsFromColumns(data, CsiBridgeCom.CountKey(data));
+                var summaries = rows.GroupBy(r => (string)r["LoadCase"]!).Select(group =>
+                {
+                    var modes = group.OrderBy(r => Convert.ToDouble(r["StepNum"])).ToArray();
+                    var period = Convert.ToDouble(modes[0]["Period"]);
+                    var last = new Dictionary<string, object?>(modes[^1], StringComparer.OrdinalIgnoreCase);
+                    return new
+                    {
+                        name = group.Key, modes = modes.Length, first_period_s = period,
+                        first_frequency_hz = period > 0 ? 1 / period : (double?)null,
+                        sum_ux = last["SumUX"], sum_uy = last["SumUY"], sum_uz = last["SumUZ"]
+                    };
+                }).ToArray();
+                return new { cases = summaries, provenance = com.BuildProvenance() };
             })
         });
 

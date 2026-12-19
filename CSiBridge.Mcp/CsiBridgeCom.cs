@@ -714,7 +714,7 @@ public sealed class CsiBridgeCom : IDisposable
         if (mode == "attach")
         {
             // Prefer in-process CSiBridge.Plugin Named Pipe when active
-            var plugins = DiscoverPluginInstances();
+            var plugins = ProductCfg.IsBridge ? DiscoverPluginInstances() : [];
             var match = pid.HasValue
                 ? plugins.FirstOrDefault(p => p.Pid == pid.Value)
                 : plugins.FirstOrDefault();
@@ -733,6 +733,7 @@ public sealed class CsiBridgeCom : IDisposable
                 }
                 catch
                 {
+                    ClosePersistentPipe();
                     _activePlugin = null;
                     _pid = null;
                 }
@@ -881,7 +882,7 @@ public sealed class CsiBridgeCom : IDisposable
             ["connected"] = IsConnected,
             ["transport"] = TransportMode,
             ["oapi_version"] = GetOapiVersion(),
-            ["plugin_instances_detected"] = DiscoverPluginInstances().Count
+            ["plugin_instances_detected"] = ProductCfg.IsBridge ? DiscoverPluginInstances().Count : 0
         };
 
         if (!IsConnected)

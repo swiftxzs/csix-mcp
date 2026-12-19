@@ -28,6 +28,7 @@ csix.exe --product etabs cli summarize_results '{"function":"story_drifts"}'
 
 # SAP2000 / CSiBridge / ETABS: governing envelope & filtered tables
 csix.exe cli summarize_results '{"function":"base_react"}'
+csix.exe cli modal_summary '{"cases":["Modal"]}'
 csix.exe cli get_table '{"table_key":"Bridge Object Definitions 01 - General"}'
 
 # Safety checkpoints & before/after model diff

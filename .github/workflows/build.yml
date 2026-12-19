@@ -34,7 +34,7 @@ jobs:
 
       - name: Headless MCP Selftest (no CSI install required)
         run: |
-          $counts = @{ csibridge = 51; sap2000 = 43; etabs = 44 }
+          $counts = @{ csibridge = 52; sap2000 = 44; etabs = 45 }
           foreach ($product in $counts.Keys) {
             $out = .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product $product --selftest
             if ($LASTEXITCODE -ne 0) { throw "$product selftest failed" }

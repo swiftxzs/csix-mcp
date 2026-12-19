@@ -27,14 +27,14 @@ internal static class Program
         {
             "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
             "list_load_patterns", "list_load_cases", "run_analysis", "run_design", "bridge_design_codes",
-            "get_results", "get_bridge_super_cut_results", "get_bridge_substructure_results",
+            "get_results", "modal_summary", "get_bridge_super_cut_results", "get_bridge_substructure_results",
             "list_tables", "get_table", "audit_model", "report_task_result"
         },
         ["results"] = new(StringComparer.OrdinalIgnoreCase)
         {
             "health", "connect", "disconnect", "status", "get_bridge_context", "bridge_summary", "audit_model",
             "list_load_patterns", "list_load_cases", "list_tables", "table_fields", "get_table",
-            "get_results", "get_bridge_super_cut_results", "get_bridge_substructure_results",
+            "get_results", "modal_summary", "get_bridge_super_cut_results", "get_bridge_substructure_results",
             "report_task_result", "get_report_history", "list_manuals"
         }
     };
@@ -301,7 +301,7 @@ internal static class Program
                 ["available"] = com.IsAvailable,
                 ["init_error"] = com.InitError,
                 ["oapi_version"] = com.GetOapiVersion(),
-                ["plugin_instances_detected"] = CsiBridgeCom.DiscoverPluginInstances().Count,
+                ["plugin_instances_detected"] = com.ProductCfg.IsBridge ? CsiBridgeCom.DiscoverPluginInstances().Count : 0,
                 ["headless_mcp_handshake_ok"] = handshakeOk,
                 ["read_only_mode"] = server.Options.ReadOnlyMode,
                 ["mcp_tools_registered"] = server.Tools.Count,

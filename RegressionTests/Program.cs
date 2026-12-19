@@ -4,9 +4,10 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 
-if (args is ["--live", var productName])
+if (args is ["--live" or "--advanced" or "--bridge" or "--design" or "--design-full" or "--plugin", var productName])
 {
-    await LiveModel.Run(ProductConfig.Resolve(productName));
+    await LiveModel.Run(ProductConfig.Resolve(productName), args[0]);
+    Console.WriteLine($"{args[0]} {productName} passed.");
     return;
 }
 

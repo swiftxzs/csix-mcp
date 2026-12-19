@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <CSiBridgeDir Condition="'$(CSiBridgeDir)' == '' and '$(CSIBRIDGE_DIR)' != ''">$(CSIBRIDGE_DIR)</CSiBridgeDir>
+    <CSiBridgeDir Condition="'$(CSiBridgeDir)' == ''">C:\Program Files\Computers and Structures\CSiBridge 27</CSiBridgeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CSiBridge.Plugin/CSiBridge.Plugin.csproj" />
+    <Reference Include="CSiBridge1" HintPath="$(CSiBridgeDir)\CSiBridge1.dll" Private="false" />
+  </ItemGroup>
+</Project>
