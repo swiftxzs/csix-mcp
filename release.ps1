@@ -13,6 +13,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = $PSScriptRoot
 $dist = Join-Path $root 'dist'
@@ -45,7 +46,17 @@ Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path
 Copy-Item (Join-Path $root 'docs') (Join-Path $stage 'docs') -Recurse
 
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
+$zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    $stagePrefix = (Resolve-Path $stage).Path.TrimEnd('\') + '\'
+    foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
+        $entryName = $file.FullName.Substring($stagePrefix.Length).Replace('\', '/')
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
+} finally {
+    $zip.Dispose()
+}
 
 $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLowerInvariant()
 "$hash  $(Split-Path -Leaf $zipPath)" | Set-Content -Encoding ascii $shaPath
