@@ -1,8 +1,8 @@
-# v2.2.2 source audit and v2.3.0 coverage
+# v2.2.2 source audit and v2.3.1 coverage
 
 [README](../README.md) · [Workflow examples](engineering.md) · [Offline checks](verification.md)
 
-Baseline [4d726e9](https://github.com/swiftxzs/csix-mcp/tree/4d726e947198a1b90e793586b67aa5d0a8feb882) matches the remote v2.2.2 tag. This review follows the December 2026 CSiBridge MCP optimization guide. It covers CSiBridge, SAP2000 and ETABS. No live application, model, plugin, design, solver or COM performance test was run for this release.
+Baseline [4d726e9](https://github.com/swiftxzs/csix-mcp/tree/4d726e947198a1b90e793586b67aa5d0a8feb882) matches the remote v2.2.2 tag. This review follows the December 2026 CSiBridge MCP optimization guide. It covers CSiBridge, SAP2000 and ETABS. The v2.3.0 audit was offline. See the [v2.3.1 live checks](verification.md#live-checks-for-this-release) for follow-up results.
 
 ## Findings by proposed issue
 
@@ -27,7 +27,7 @@ Baseline [4d726e9](https://github.com/swiftxzs/csix-mcp/tree/4d726e947198a1b90e7
 
 ## Follow-up audit
 
-The following changes are in the source checkout after the v2.3.0 tag. The published v2.3.0 archive predates them.
+These fixes ship in v2.3.1. The offline regression suite uses controlled failures to exercise the safety checks.
 
 | Finding | Change and offline evidence |
 | --- | --- |

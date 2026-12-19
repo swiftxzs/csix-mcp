@@ -1,10 +1,10 @@
-# Engineering workflows in v2.3.0
+# Engineering workflows in v2.3.1
 
 [README](../README.md) · [Tool directory](tools.md) · [Guide audit](guide-audit.md)
 
-## Unreleased source changes
+## Changes in this release
 
-The [follow-up audit](guide-audit.md#follow-up-audit) describes changes since the v2.3.0 ZIP. In this checkout a failed preflight blocks the rest of a workflow. An error before a write also stops the workflow, even with `stop_on_error:false`. Review `results`, `steps_skipped` and the current model before retrying. After a failed target switch, verify the PID and path again with `switch_target`. Use `rebind:true` only for an intentional target change.
+The [follow-up audit](guide-audit.md#follow-up-audit) describes changes since the v2.3.0 ZIP. A failed preflight blocks the rest of a workflow. An error before a write also stops the workflow, even with `stop_on_error:false`. Review `results`, `steps_skipped` and the current model before retrying. After a failed target switch, verify the PID and path again with `switch_target`. Use `rebind:true` only for an intentional target change.
 
 For explicit analysis cases the gateway reads back the run flags before proceeding. A mismatch stops execution. Inspect the flags before a retry because the application may have applied part of the change. Successful reference checks include `comparisons` with actual, expected, absolute error and tolerance values. A case with multiple output steps requires separate engineering review.
 

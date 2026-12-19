@@ -22,10 +22,28 @@ dotnet run --project RegressionTests -c Release
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.3.0-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.3.1-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity and expected project DLLs. The [audit](guide-audit.md) lists the remaining limits.
+
+## Live checks for this release
+
+The v2.3.1 checks used fresh application instances and temporary models. All three products passed save and reopen, preflight, snapshot comparison, static analysis, load modification and reanalysis. For a 3 m cantilever, a 10 kN lateral force gave base FX of -10 kN and MY of -30 kN·m. At 25 kN the expected reactions were -25 kN and -75 kN·m. All four comparisons passed with an absolute tolerance of 0.00001 in the respective units.
+
+| Application | Additional checks passed |
+| --- | --- |
+| CSiBridge 27.1.0 | P-Delta, eigenmodes, response spectrum, plugin harness, moving load and service stress |
+| SAP2000 27.1.0 | P-Delta, eigenmodes and response spectrum |
+| ETABS 22.7.0 | P-Delta, eigenmodes and response spectrum |
+
+On the 24 m bridge, all nine moving-load fixture cases finished. The model had 16 cuts. Cut 8 returned a MOVE1 M3 envelope of 0 to 5446.52 kN·m. The separate service-stress run completed and returned design results.
+
+**Known warning.** The static runs logged `Cannot open file BufferFileIn::BufferFileIn(): test.Y_` before the first solver call returned. Case status and reaction checks passed. The cause remains open.
+
+The tests exposed differences in how CSI reports unsaved models and an ETABS working filename (`test.$et`) that can change to `test.EDB` after analysis. The gateway now recognizes the corresponding saved ETABS file and handles an empty pending-change list reported with a single blank entry in CSiBridge.
+
+The CSiBridge plugin harness exercised the entry point from a separate host with a live model. Native Tools menu activation, live SAP2000 and ETABS plugin runs and full bridge strength design were outside this release check.
 
 ## Live solver regression tests
 
@@ -54,11 +72,11 @@ dotnet run --project RegressionTests -c Release -- --plugin csibridge
 
 The bridge suite builds a 24 m concrete box girder, generates default requests, solves the model, and checks a moving-load cut envelope. The design suites then close the model and use CSiBridge's documented `/B P /C` switches to run superstructure design and exit. They reopen the model and check request completion and result tables. `--design` isolates service stress on the temporary model. `--design-full` keeps the strength requests and allows 30 minutes. These checks verify execution and data retrieval. They cannot establish design adequacy.
 
-The 24 m service-stress test completed. The full strength run timed out during shear, and the reduced-section rerun was stopped before completion. Full strength verification remains open.
+The 24 m service-stress test completed again for v2.3.1. An earlier full strength run timed out during shear, and the reduced-section rerun was stopped before completion. Full strength verification remains open.
 
 The plugin integration test calls the real plugin entry point in a separate .NET 8 Windows Forms host. It passes a live CSiBridge model to the plugin and runs the static test over its named pipe. Test menu registration and native loading separately using the steps below.
 
-Starting with v2.3.0, `run_analysis` requires `confirm_execution:true`. It fails if a requested or enabled case is absent or unfinished. Follow with [reaction verification](engineering.md#verify-a-result). Prior live observations on this page predate v2.3.0.
+Starting with v2.3.0, `run_analysis` requires `confirm_execution:true`. It fails if a requested or enabled case is absent or unfinished. Follow with [reaction verification](engineering.md#verify-a-result).
 
 After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` using your case name. Each row gives the mode count, first period in seconds, first frequency in Hz and final cumulative translational mass ratios as fractions. The tool uses `Results.ModalParticipatingMassRatios` from the installed CSI API help. Check the model mass source and restraints if the solver reports no free mass.
 
@@ -71,7 +89,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.3.0 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.3.1 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release

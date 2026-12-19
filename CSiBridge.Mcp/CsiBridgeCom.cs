@@ -223,6 +223,7 @@ public sealed class CsiBridgeCom : IDisposable
     internal Guid ModelSession { get; private set; } = Guid.NewGuid();
     internal void ResetModelSession()
     {
+        _etabsModelPath = null;
         ModelSession = Guid.NewGuid();
         AnalyzedRevision = null;
         BumpModelRevision();
@@ -769,6 +770,10 @@ public sealed class CsiBridgeCom : IDisposable
         var result = Invoke(path, args);
         if (result.Ret is int code && code != 0)
             throw new CsiError($"{result.Function} returned {code} (nonzero means failure)");
+        if (ProductCfg.IsEtabs && path is "File.OpenFile" or "File.Save" &&
+            args is Dictionary<string, object?> input && input.GetValueOrDefault("FileName") is string file)
+            _etabsModelPath = string.Equals(Path.GetExtension(file), ".edb", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFullPath(file) : null;
         return result;
     }
 
@@ -947,6 +952,27 @@ public sealed class CsiBridgeCom : IDisposable
         }
     }
 
+    private string? _etabsModelPath;
+
+    // ETABS 22 sometimes reports its text sidecar after File.Save. Only accept an
+    // exact sibling of an EDB successfully saved/opened by this gateway session.
+    internal static string ResolveEtabsPath(string reported, string? expected) =>
+        expected != null && File.Exists(expected) &&
+        (string.Equals(expected, reported, StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(Path.ChangeExtension(expected, ".$et"), reported, StringComparison.OrdinalIgnoreCase))
+            ? expected : reported;
+
+    // Some CSI products report a display label before the first save.
+    // Keep the raw API response intact but never treat the label as a checkpoint path.
+    internal string? ModelFile() => Invoke("GetModelFilename").Ret switch
+    {
+        "(Untitled)" => "",
+        null when ProductCfg.IsEtabs => "",
+        string file when ProductCfg.IsEtabs => ResolveEtabsPath(file, _etabsModelPath),
+        string path => path,
+        _ => throw new CsiError("Cannot determine current model path", CsiErrorCode.MODEL_CHANGED)
+    };
+
     public Dictionary<string, object?> Status()
     {
         var info = new Dictionary<string, object?>
@@ -966,7 +992,7 @@ public sealed class CsiBridgeCom : IDisposable
             return info;
 
         var verOut = Invoke("GetVersion").Outputs;
-        var fileRet = Invoke("GetModelFilename").Ret;
+        var fileRet = ModelFile();
         var presUnits = Convert.ToInt32(Invoke("GetPresentUnits").Ret ?? 0);
         var dbUnits = Convert.ToInt32(Invoke("GetDatabaseUnits").Ret ?? 0);
         var locked = Convert.ToBoolean(Invoke("GetModelIsLocked").Ret ?? false);

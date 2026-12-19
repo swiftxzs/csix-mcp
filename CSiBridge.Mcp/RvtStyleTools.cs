@@ -362,7 +362,7 @@ public static class RvtStyleTools
                 ["frames_count"] = Count("FrameObj.Count"),
                 ["areas_count"] = Count("AreaObj.Count")
             };
-            if (!Equals(st["model_file"], com.Invoke("GetModelFilename").Ret) ||
+            if (!Equals(st["model_file"], com.ModelFile()) ||
                 !Equals(st["present_units"], com.GetPresentUnitsName()) || !Equals(st["model_locked"], com.IsModelLocked()))
                 throw new CsiError("Model changed during snapshot", CsiErrorCode.MODEL_CHANGED);
             return snapshot;

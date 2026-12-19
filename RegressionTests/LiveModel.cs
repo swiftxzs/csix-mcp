@@ -177,6 +177,7 @@ internal static class LiveModel
                     throw new Exception("Incomplete bridge design");
                 return;
             }
+            await Call("snapshot_model_state");
             var frame = await Api("FrameObj.AddByCoord", 0, 0, 0, 0, 0, 3, "");
             string member = (string)frame["Name"]!;
             var points = await Api("FrameObj.GetPoints", member);
@@ -238,6 +239,8 @@ internal static class LiveModel
                 }
                 return;
             }
+            var diff = await Call("diff_model_state");
+            if ((int?)diff["changed"]?["frames_count"]?["after"] != 1) throw new Exception("Frame diff missing");
             await Call("save_model", new { path });
             if (!File.Exists(path)) throw new Exception("Missing saved model");
             var reopened = await Call("open_model", new { path });
@@ -252,8 +255,17 @@ internal static class LiveModel
                     await Api("PointObj.SetLoadForce", top, load, new[] { force, 0, 0, 0, 0, 0 }, true);
                     await Call("save_model", new { path });
                 }
+                var ready = await Call("preflight_check", new { intent = "analysis" });
+                if ((bool?)ready["can_proceed"] != true) throw new Exception("Preflight failed: " + ready);
                 var analysis = await Call("run_analysis", new { cases });
                 if ((string?)analysis["cases"]?[load] != "finished") throw new Exception("Solver failed");
+                var verified = await Call("verify_analysis", new { cases, units = "kN_m_C", references = new[]
+                {
+                    new { @case = load, column = "FX", expected = -force, tolerance = 1e-5 },
+                    new { @case = load, column = "MY", expected = -3 * force, tolerance = 1e-5 }
+                }});
+                if ((int?)verified["references_checked"] != 2) throw new Exception("Missing verification");
+                Console.WriteLine(verified["comparisons"]!.ToJsonString());
                 var reactions = await Call("get_results", new { function = "base_react", cases });
                 var row = reactions["rows"]![0]!;
                 if ((string?)row["LoadCase"] != load || Math.Abs((double)row["FX"]! + force) > 1e-5 ||
@@ -277,6 +289,13 @@ internal static class LiveModel
             {
                 if (connected)
                 {
+                    // A failed fixture can still be unsaved. Keep cleanup confined to our own process.
+                    if (plugin == null)
+                    {
+                        var state = await Call("status");
+                        if (state["started_here"]?.GetValue<bool>() == true && string.IsNullOrWhiteSpace((string?)state["model_file"]) && !File.Exists(path))
+                            await Call("save_model", new { path });
+                    }
                     var closed = await Call("disconnect", new { close_app = plugin == null });
                     if (plugin == null && (bool?)closed["application_closed"] != true) throw new Exception("Test instance did not close");
                 }

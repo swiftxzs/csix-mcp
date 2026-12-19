@@ -183,7 +183,7 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
                 }
                 else checkpoint = await com.Sta.RunAsync(() =>
                 {
-                    if (!string.Equals(model, (string?)com.Invoke("GetModelFilename").Ret, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(model, (string?)com.ModelFile(), StringComparison.OrdinalIgnoreCase))
                         throw new CsiError("Target changed before checkpoint", CsiErrorCode.MODEL_CHANGED);
                     bool save = role >= Access.Destructive || (bool?)a["checkpoint_before"] == true;
                     if (save && model != null && File.Exists(model)) safety.CopyCheckpoint(model, "disk_before_" + name);
@@ -192,7 +192,7 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
             }
             await com.Sta.RunAsync(() =>
             {
-                if (!string.Equals(model, (string?)com.Invoke("GetModelFilename").Ret, StringComparison.OrdinalIgnoreCase) ||
+                if (!string.Equals(model, (string?)com.ModelFile(), StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals((string?)before["present_units"], com.GetPresentUnitsName(), StringComparison.OrdinalIgnoreCase))
                     throw new CsiError("Target or units changed before execution", CsiErrorCode.MODEL_CHANGED);
                 return true;
@@ -225,7 +225,7 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
                 if (name is "open_model" or "save_model" && (string?)a["path"] is { Length: > 0 } path &&
                     !string.Equals(Path.GetFullPath(path), (string?)state["model_file"], StringComparison.OrdinalIgnoreCase))
                     throw new CsiError("Unexpected model path", CsiErrorCode.VERIFICATION_FAILED);
-                if (name is not ("save_model" or "disconnect") && role != Access.Replace && !JsonNode.DeepEquals(before["model_file"], state["model_file"]))
+                if (name is not ("save_model" or "disconnect") && role != Access.Replace && !string.Equals(model, (string?)state["model_file"], StringComparison.OrdinalIgnoreCase))
                     throw new CsiError("Model changed during operation", CsiErrorCode.MODEL_CHANGED);
                 if (a["expect_after"] is JsonObject expected) CheckExpected(state, expected);
                 if (safety.Pin.VerifiedForWrite && (role == Access.Replace || name == "save_model") && name != "disconnect")
@@ -252,8 +252,11 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
     {
         var outputs = com.Checked(path).Outputs;
         var names = outputs.Values.OfType<List<object?>>().FirstOrDefault();
+        // CSiBridge 27 reports one blank placeholder for zero pending changes.
+        if (path == "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges" &&
+            CsiBridgeCom.Pick(outputs, "number") is 0 && names is [null or ""]) return [];
         if (CsiBridgeCom.Pick(outputs, "number") is int count && count != (names?.Count ?? 0))
-            throw new CsiError("Name count mismatch", CsiErrorCode.VERIFICATION_FAILED);
+            throw new CsiError($"Name count mismatch for {path}", CsiErrorCode.VERIFICATION_FAILED);
         if (names == null && !outputs.Values.OfType<int>().Contains(0))
             throw new CsiError("Name list unavailable", CsiErrorCode.VERIFICATION_FAILED);
         return names?.Select(v => v?.ToString() ?? "").ToList() ?? [];

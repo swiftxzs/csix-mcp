@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.3.0-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.3.0/csix-v2.3.0-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download [csix-v2.3.1-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.3.1/csix-v2.3.1-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,7 +128,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.3.0"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Look for `"version": "2.3.1"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
@@ -165,9 +165,15 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
-## What changed in v2.3.0
+## What changed in v2.3.1
 
-Start with **`get_model_context`** for a short inventory of the active model. Ask for `detail: "full"` to see names. Use **`inspect_api`** to check a method and its arguments without calling it. After analysis, **`verify_analysis`** checks requested cases and base reactions against optional reference values.
+**Workflows stop when a safety check fails.** A refused preflight or a failed prerequisite prevents later writes, even if a batch allows independent reads to continue. Snapshots also detect when the gateway reopens a model at the same path.
+
+**Check the numbers behind a result.** For explicit analysis cases, csix reads the run flags back before starting the solver. Give `verify_analysis` a reference reaction and an absolute tolerance to see the expected value, measured value and difference side by side.
+
+**Tested with temporary models in all three apps.** Static reactions matched hand calculations at two loads. P-Delta, modal and response-spectrum checks also passed. See the [test results and known warning](docs/verification.md#live-checks-for-this-release) for product versions and bridge checks.
+
+> **Try it on an existing result.** “For my finished static case P, check the base reaction FX against −10 kN with a tolerance of 0.001 kN. Confirm the model and units first. Stop if the units differ or there’s more than one result step. Don’t rerun analysis.”
 
 > [!IMPORTANT]
 > **Upgrading from v2.2.2?** `minimal` and `results` now restrict access to inspection. Generic API calls require `advanced` or `full`. Existing analysis and design workflows need `confirm_execution:true`. Destructive operations require explicit confirmation and model replacement also requires the active path. Review saved workflows with `plan_only:true` before running them. Upgrade plugins alongside the gateway.
@@ -220,7 +226,7 @@ These are the versions used in earlier model tests. Other releases may expose di
 | ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.3.0 ZIP includes all three plugins. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. This release was checked offline. Native activation inside SAP2000 and ETABS remains unverified.
+> The v2.3.1 ZIP includes all three plugins. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows. Native menu activation remains a separate check.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 

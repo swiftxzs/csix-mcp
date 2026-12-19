@@ -660,7 +660,7 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var key = RequireStr(args, "table_key");
-                var cacheKey = $"{com.ModelRevision}|{com.Invoke("GetModelFilename").Ret}|{com.GetPresentUnitsName()}|{key}";
+                var cacheKey = $"{com.ModelRevision}|{com.ModelFile()}|{com.GetPresentUnitsName()}|{key}";
                 if (com.TryGetCachedTableFields(cacheKey, out var cached))
                 {
                     return new Dictionary<string, object?> { ["table"] = key, ["cached"] = true, ["fields"] = cached };

@@ -67,7 +67,7 @@ internal static class EngineeringChecks
         public int GetBridgeObjectsWithPendingChanges(ref int NumberNames, ref string[] Name)
         {
             NumberNames = 0;
-            Name = [];
+            Name = [""];
             return 0;
         }
         public int Selections;
@@ -109,8 +109,8 @@ internal static class EngineeringChecks
         public int GetPresentUnits() => Units;
         public bool Locked;
         public bool GetModelIsLocked() => Locked;
-        public string Filename = "";
-        public string GetModelFilename() => Filename;
+        public string? Filename = "";
+        public string? GetModelFilename() => Filename;
         public int SetPresentUnits(int Units) { this.Units = Units; Writes++; return 0; }
     }
 
@@ -150,6 +150,8 @@ internal static class EngineeringChecks
                 Capabilities.Lookup(product.Namespace, "cFrameObj", "GetUnreviewed") == Access.Managed &&
                 Capabilities.Lookup(product.Namespace, "cAnalyze", "RunAnalysis") == Access.Execute &&
                 Capabilities.Lookup(product.Namespace, "cFrameObj", "Delete") == Access.Destructive, "Registry");
+            fake.Filename = product.IsEtabs ? null : "(Untitled)";
+            Check((string?)JsonNode.Parse(await Call("status", "{}", true))!["model_file"] == "", "Untitled label treated as a path");
             await Call("snapshot_model_state", "{}", true);
             await Call("diff_model_state", "{}", true);
             await com.Sta.RunAsync(() => { com.ResetModelSession(); return true; });
@@ -215,6 +217,14 @@ internal static class EngineeringChecks
             var other = Path.Combine(root, product.Key, "other" + product.FileExt);
             File.WriteAllText(source, "first");
             File.WriteAllText(other, "second");
+            if (product.IsEtabs)
+            {
+                string sidecar = Path.ChangeExtension(source, ".$et");
+                Check(CsiBridgeCom.ResolveEtabsPath(sidecar, source) == source &&
+                    CsiBridgeCom.ResolveEtabsPath(source.ToUpperInvariant(), source) == source &&
+                    CsiBridgeCom.ResolveEtabsPath(sidecar, other) == sidecar &&
+                    CsiBridgeCom.ResolveEtabsPath(sidecar, null) == sidecar, "ETABS sidecar identity");
+            }
             fake.Filename = source;
             safety.UpdatePinFromStatus(new() { ["model_file"] = source });
             const string solve = """{"cases":["p"],"confirm_execution":true}""";
