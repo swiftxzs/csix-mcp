@@ -67,8 +67,24 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
     {
         if (tool.Name == "verify_analysis") Verification.ValidateVerification(a);
         if (tool.Name == "run_analysis") Verification.ValidateCases(a);
-        if (tool.Name == "open_model" && !planning && !File.Exists((string?)a["path"]))
-            throw new ArgumentException("Select an existing model file");
+        if (tool.Name is "open_model" or "save_model")
+        {
+            // The gateway and the CSI process can have different working directories.
+            var path = (string?)a["path"];
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+                throw new ArgumentException("Specify a full model file path");
+            var extension = Path.GetExtension(path);
+            if (tool.Name == "save_model")
+            {
+                if (!extension.Equals(com.ProductCfg.FileExt, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException($"Save to a {com.ProductCfg.FileExt} model file");
+                if (!planning && (!Directory.Exists(Path.GetDirectoryName(path)) || Directory.Exists(path)))
+                    throw new ArgumentException("Select a model file in an existing folder");
+            }
+            else if (!com.ProductCfg.AllExtensions.Split(',', StringSplitOptions.TrimEntries)
+                         .Contains(extension, StringComparer.OrdinalIgnoreCase) || !planning && !File.Exists(path))
+                throw new ArgumentException($"Select an existing model file ({com.ProductCfg.AllExtensions})");
+        }
         if (tool.Name == "new_blank_model" && a["grid"] is JsonObject grid)
         {
             var method = com.FindMethod("File.NewGridOnly").Method;
@@ -164,7 +180,9 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
             }
             if (name == "save_model" && File.Exists((string?)a["path"]) && !string.Equals(model, (string?)a["path"], StringComparison.OrdinalIgnoreCase))
                 throw new CsiError("Choose an unused Save As path", CsiErrorCode.PERMISSION_DENIED);
-            if (role == Access.Replace && (string?)a["confirm_model"] != (string.IsNullOrWhiteSpace(model) ? "UNSAVED" : model))
+            if (role == Access.Replace && (string.IsNullOrWhiteSpace(model)
+                    ? (string?)a["confirm_model"] != "UNSAVED"
+                    : !string.Equals((string?)a["confirm_model"], model, StringComparison.OrdinalIgnoreCase)))
                 throw new CsiError("confirm_model must match the active path or UNSAVED", CsiErrorCode.PERMISSION_DENIED);
             return true;
         });

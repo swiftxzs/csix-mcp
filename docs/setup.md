@@ -25,9 +25,13 @@ Save your work and close the clients and CSI applications you want to update. Op
 
 The installer updates the command and argument list for each selected product. It reuses existing `csi-` or `csix-` entries and leaves other products alone. If both names exist for one product, consolidate them before installing. Existing Codex settings such as `enabled = false` are preserved. The examples assume standard user configuration paths. For custom client homes or project-specific settings, use the manual entries below.
 
+**If setup fails.** The installer prepares all selected client configurations before writing. A write failure triggers rollback in reverse order for client and plugin files, including removal of newly created files. If a file changed externally or its CSI application opened, the installer leaves it alone and reports the skipped recovery. Check the warning and backup before retrying. This recovery runs on caught write errors and cannot cover power loss or forced termination.
+
 **Undo an update.** Before replacing an existing configuration, the installer saves its previous contents beside it with the suffix `.csix.bak`. Keep that file private. To roll back, close the client, review any later edits and restore the relevant entries from the backup. For a fresh installation, remove only the new server entries. Restart the client after any change.
 
 ## Plugin registration
+
+ETABS 22 uses plugin record version 1. SAP2000 27 and CSiBridge 27 use version 2. If an older installation lost the ETABS menu item after restart, rerun setup while ETABS is closed.
 
 The installer registers the selected products once per Windows user, even if you configure multiple clients. It updates the DLL path for an existing csix entry, preserves its menu label and other plugins, and skips unchanged files. It does not launch CSI, run a plugin or dismiss any application warnings.
 

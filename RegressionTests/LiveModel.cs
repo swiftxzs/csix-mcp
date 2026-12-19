@@ -7,7 +7,7 @@ internal static class LiveModel
 {
     public static async Task Run(ProductConfig product, string suite)
     {
-        if (!product.IsBridge && suite is "--bridge" or "--design" or "--design-full" or "--plugin")
+        if (!product.IsBridge && suite is "--bridge" or "--design" or "--design-full" or "--design-slab" or "--plugin")
             throw new ArgumentException("This test requires CSiBridge");
         using var com = new CsiBridgeCom(product);
         if (!com.IsAvailable) throw new Exception(com.InitError);
@@ -33,6 +33,7 @@ internal static class LiveModel
         int id = 0;
         async Task<JsonNode> Call(string name, object? input = null)
         {
+            Console.WriteLine($"Starting {name}");
             var arguments = JsonSerializer.SerializeToNode(input ?? new {})!.AsObject();
             if (name == "run_analysis") arguments["confirm_execution"] = true;
             if (name is "new_blank_model" or "new_bridge_model" or "open_model" ||
@@ -97,13 +98,13 @@ internal static class LiveModel
             else await Call("new_blank_model");
             var blank = await Call("status");
             if ((string?)blank["present_units"] != "kN_m_C") throw new Exception("Wrong model units");
-            if (suite is "--bridge" or "--design" or "--design-full")
+            if (suite is "--bridge" or "--design" or "--design-full" or "--design-slab")
             {
-                await Call("new_bridge_model", new { span_lengths = new[] { 24d }, section_type = 2 });
+                await Call("new_bridge_model", new { span_lengths = new[] { suite == "--design-slab" ? 12d : 24d }, section_type = suite == "--design-slab" ? 8 : 2 });
                 var summary = await Call("bridge_summary");
                 var name = (string)summary["bridge_objects"]![0]!["name"]!;
-                // Two deck segments retain a midspan cut and bound the cost of section design.
-                if (suite == "--design-full")
+                // Use two segments on the box and one on the short slab to bound the design run.
+                if (suite is "--design-full" or "--design-slab")
                     await Call("update_bridge_object", new { name, same_parameters = false, max_deck_segment_length = 12d });
                 else
                     await Call("update_bridge_object", new { name, same_parameters = false });
@@ -127,6 +128,9 @@ internal static class LiveModel
                 var before = await Api("BridgeDesign.GetRequestsSuper", name);
                 Console.WriteLine(before);
                 if ((int)before["NumberRequests"]! < 1) throw new Exception("No superstructure request");
+                if (suite is "--design-full" or "--design-slab" &&
+                    !before["RequestName"]!.AsArray().Any(x => ((string)x!).StartsWith("Strength", StringComparison.OrdinalIgnoreCase)))
+                    throw new Exception("Missing strength request");
                 var analysis = await Call("run_analysis");
                 if ((string?)analysis["cases"]?["MOVE1"] != "finished" || (int)analysis["failed"]! != 0)
                     throw new Exception("Bridge analysis failed");
@@ -163,6 +167,14 @@ internal static class LiveModel
                 await Call("open_model", new { path });
                 var after = await Api("BridgeDesign.GetRequestsSuper", name);
                 Console.WriteLine(after);
+                // The batch process can exit successfully even when individual
+                // requests fail. Require a status for every original request.
+                var names = before["RequestName"]!.AsArray();
+                var statuses = after["RequestStatus"]!.AsArray();
+                if (names.Count != (int)before["NumberRequests"]! ||
+                    !JsonNode.DeepEquals(names, after["RequestName"]) || statuses.Count != names.Count ||
+                    statuses.Any(code => (int)code! != 4))
+                    throw new Exception($"Incomplete bridge design. Requests {names.ToJsonString()}, statuses {statuses.ToJsonString()}");
                 var tables = await Call("list_tables", new { contains = "Bridge Super Design" });
                 var keys = tables["tables"]!.AsArray().Select(row => (string)row!["TableKey"]!).ToArray();
                 foreach (var key in keys)
@@ -172,9 +184,7 @@ internal static class LiveModel
                     Console.WriteLine($"{key}: {table["count"]} rows, first row {table["rows"]?[0]}");
                     if ((int)table["count"]! == 0) throw new Exception("Empty design output: " + key);
                 }
-                if (keys.Length < 2 || !JsonNode.DeepEquals(before["RequestName"], after["RequestName"]) ||
-                    after["RequestStatus"]!.AsArray().Any(code => (int)code! != 4))
-                    throw new Exception("Incomplete bridge design");
+                if (keys.Length < 2) throw new Exception("Missing bridge design result tables");
                 return;
             }
             await Call("snapshot_model_state");
@@ -243,14 +253,29 @@ internal static class LiveModel
             if ((int?)diff["changed"]?["frames_count"]?["after"] != 1) throw new Exception("Frame diff missing");
             await Call("save_model", new { path });
             if (!File.Exists(path)) throw new Exception("Missing saved model");
-            var reopened = await Call("open_model", new { path });
-            if (!string.Equals((string?)reopened["model_file"], path, StringComparison.OrdinalIgnoreCase))
-                throw new Exception("Wrong reopened path");
             var cases = new[] { load };
             foreach (double force in new[] { 10d, 25d })
             {
                 if (force != 10)
                 {
+                    // Reopen a solved model so CSI has created its analysis sidecars.
+                    await Call("save_model", new { path });
+                    if (product.IsEtabs && suite == "--live")
+                    {
+                        // Exercise a cold reopen. ETABS can keep analysis files open in the first process.
+                        await Call("disconnect", new { close_app = true });
+                        var fresh = await Call("connect", new { mode = "start", visible = false,
+                            program_path = Path.Combine(com.InstallDir, product.ProcessName + ".exe") });
+                        if ((bool?)fresh["started_here"] != true) throw new Exception("Expected a fresh ETABS process");
+                    }
+                    var reopened = await Call("open_model", new { path });
+                    Console.WriteLine($"Reopened in {reopened["present_units"]} (database {reopened["database_units"]})");
+                    var coord = await Api("PointObj.GetCoordCartesian", top);
+                    Console.WriteLine(coord);
+                    if (!double.IsFinite((double)coord["Z"]!) || Math.Abs((double)coord["Z"]! - 3) > 1e-6)
+                        throw new Exception("Frame height changed on reopen");
+                    if (!string.Equals((string?)reopened["model_file"], path, StringComparison.OrdinalIgnoreCase))
+                        throw new Exception("Wrong reopened path");
                     await Call("set_model_locked", new { locked = false });
                     await Api("PointObj.SetLoadForce", top, load, new[] { force, 0, 0, 0, 0, 0 }, true);
                     await Call("save_model", new { path });
@@ -259,6 +284,7 @@ internal static class LiveModel
                 if ((bool?)ready["can_proceed"] != true) throw new Exception("Preflight failed: " + ready);
                 var analysis = await Call("run_analysis", new { cases });
                 if ((string?)analysis["cases"]?[load] != "finished") throw new Exception("Solver failed");
+                var reactions = await Call("get_results", new { function = "base_react", cases });
                 var verified = await Call("verify_analysis", new { cases, units = "kN_m_C", references = new[]
                 {
                     new { @case = load, column = "FX", expected = -force, tolerance = 1e-5 },
@@ -266,7 +292,6 @@ internal static class LiveModel
                 }});
                 if ((int?)verified["references_checked"] != 2) throw new Exception("Missing verification");
                 Console.WriteLine(verified["comparisons"]!.ToJsonString());
-                var reactions = await Call("get_results", new { function = "base_react", cases });
                 var row = reactions["rows"]![0]!;
                 if ((string?)row["LoadCase"] != load || Math.Abs((double)row["FX"]! + force) > 1e-5 ||
                     Math.Abs((double)row["ParamMy"]! + 3 * force) > 1e-5) throw new Exception("Unexpected reaction");

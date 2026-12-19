@@ -122,12 +122,14 @@ function Update-PluginList([string]$Text, [string]$Name, [string]$Dll) {
     if ($nodes.Count -ne 1 -or $blocks.Count -ne 1) { throw 'Unsupported CSI PlugIn settings layout.' }
     $list = Read-PluginXml $nodes[0].InnerText
     if ($list.DocumentElement.Name -cne 'ArrayOfString') { throw 'Unsupported plugin list.' }
+    # ETABS 22 discards the v2 records used by SAP2000 and CSiBridge 27.
+    $version = if ($Name -eq 'ETABS.Plugin') { '1' } else { '2' }
     $existing = $null
     foreach ($node in $list.SelectNodes('/ArrayOfString/string')) {
         $entry = Read-PluginXml $node.InnerText
         if ($entry.PlugIn.m_name -eq $Name) {
             if ($existing) { throw "Multiple registrations for $Name." }
-            if ($entry.PlugIn.ClassID -ne 'S_PlugIn' -or $entry.PlugIn.ClassVersion -ne '2' -or
+            if ($entry.PlugIn.ClassID -ne 'S_PlugIn' -or ($entry.PlugIn.ClassVersion -ne '2' -and $entry.PlugIn.ClassVersion -ne $version) -or
                 !$entry.SelectSingleNode('/PlugIn/m_Path')) { throw "Unexpected record for $Name." }
             $existing = $node
             $record = $entry
@@ -141,16 +143,34 @@ function Update-PluginList([string]$Text, [string]$Name, [string]$Dll) {
         $existing = $list.DocumentElement.AppendChild($list.CreateElement('string'))
     }
     $pathNode = $record.SelectSingleNode('/PlugIn/m_Path')
-    if ($pathNode.InnerText -ceq $Dll) { return $Text }
+    # Repair stale discovery flags after validating the DLL, including same-path reinstalls.
+    $found = $record.SelectSingleNode('/PlugIn/m_found')
+    $versionNode = $record.SelectSingleNode('/PlugIn/ClassVersion')
+    $info = $record.SelectSingleNode('/PlugIn/m_Info')
+    $needsInfo = $version -eq '1' -and $info -and !$info.InnerText
+    $compact = $version -eq '1' -and !$nodes[0].InnerText.Contains([char]10)
+    if (!$compact -and $pathNode.InnerText -ceq $Dll -and $found -and $found.InnerText -ceq 'true' -and
+        $versionNode.InnerText -eq $version -and !$needsInfo) { return $Text }
+    $versionNode.InnerText = $version
+    if ($needsInfo) { $info.InnerText = 'ETABS MCP in-process host for csix (local named pipe)' }
+    if (!$found) {
+        $found = $record.DocumentElement.AppendChild($record.CreateElement('m_found'))
+    }
+    $found.InnerText = 'true'
     $pathNode.InnerText = $Dll
     $existing.InnerText = [string][char]0xFEFF + $record.OuterXml
-    $nodes[0].InnerText = $list.OuterXml
+    # Match CSI's indented UTF-16 string serialization inside the outer UTF-8 file.
+    $writer = [IO.StringWriter]::new()
+    try {
+        $list.Save($writer)
+        $nodes[0].InnerText = $writer.ToString()
+    } finally { $writer.Dispose() }
     # Keep all bytes outside the plugin list, including unrelated preferences.
     $block = $blocks[0]
     return $Text.Remove($block.Index, $block.Length).Insert($block.Index, $nodes[0].OuterXml)
 }
 
-function Register-CsiPlugin([string]$App, [int]$Major) {
+function Get-PluginChange([string]$App, [int]$Major) {
     $name = "$App.Plugin"
     $dll = Join-Path $PSScriptRoot "$name\$name.dll"
     if (![IO.File]::Exists($dll)) {
@@ -169,57 +189,93 @@ function Register-CsiPlugin([string]$App, [int]$Major) {
     $updated = Update-PluginList $text $name $dll
     if ($text -ceq $updated) { Write-Host "Already registered: $name"; return }
     if ((Update-PluginList $updated $name $dll) -cne $updated) { throw "Cannot validate $name registration." }
-    if (!$PSCmdlet.ShouldProcess($file, "Register $dll")) { return }
-    $tmp = Join-Path (Split-Path -Parent $file) ([IO.Path]::GetRandomFileName())
-    try {
-        [IO.File]::WriteAllText($tmp, $updated, $utf8)
-        if ((Get-Process -Name $App -ErrorAction SilentlyContinue) -or
-            !$text.Equals($utf8.GetString([IO.File]::ReadAllBytes($file)))) {
-            throw "$App settings changed or the application opened. Close it and retry."
-        }
-        [IO.File]::Replace($tmp, $file, "$file.csix.bak")
-        Write-Host "Registered $name in $file"
-    } finally {
-        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
-    }
+    [pscustomobject]@{ Path = $file; Original = $bytes; New = $updated; App = $App; Action = "Register $dll" }
+}
+
+function Test-FileContent([string]$Path, [byte[]]$Expected) {
+    return [IO.File]::Exists($Path) -and
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($Path)).Equals([Convert]::ToBase64String($Expected))
 }
 
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 Write-Host "Using gateway: $exe"
-foreach ($c in $clients) {
+# Validate every selected configuration before writing the first one.
+$changes = foreach ($c in $clients) {
     $path = $paths[$c]
     $exists = [IO.File]::Exists($path)
-    $old = if ($exists) { [IO.File]::ReadAllText($path, $utf8) } else { '' }
+    $original = $null
+    if ($exists) { $original = [IO.File]::ReadAllBytes($path) }
+    $old = if ($exists) { $utf8.GetString($original).TrimStart([char]0xFEFF) } else { '' }
     $new = if ($c -eq 'codex') { Update-CodexConfig $old } else { Update-JsonConfig $old $c }
     if ($old -ceq $new) { Write-Host "Already configured: $path"; continue }
-    if (!$PSCmdlet.ShouldProcess($path, "Configure $($products -join ', ') ($Profile)")) { continue }
-    $dir = Split-Path -Parent $path
-    [IO.Directory]::CreateDirectory($dir) | Out-Null
-    $tmp = Join-Path $dir ([IO.Path]::GetRandomFileName())
-    try {
-        [IO.File]::WriteAllText($tmp, $new, $utf8)
-        if ($exists) {
-            if ([IO.File]::ReadAllText($path, $utf8) -cne $old) { throw "$path changed during installation. Retry." }
-            [IO.File]::Replace($tmp, $path, "$path.csix.bak")
-        } else {
-            [IO.File]::Move($tmp, $path)
-        }
-    } finally {
-        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
-    }
-    Write-Host "Updated $path"
+    [pscustomobject]@{ Path = $path; Original = $original; New = $new; App = $null
+        Action = "Configure $($products -join ', ') ($Profile)" }
 }
-if (!$SkipPlugins) {
+$plugins = if (!$SkipPlugins) {
     foreach ($p in $products) {
         try {
             switch ($p) {
-                'csibridge' { Register-CsiPlugin CSiBridge 27 }
-                'sap2000'   { Register-CsiPlugin SAP2000 27 }
-                'etabs'     { Register-CsiPlugin ETABS 22 }
+                'csibridge' { Get-PluginChange CSiBridge 27 }
+                'sap2000'   { Get-PluginChange SAP2000 27 }
+                'etabs'     { Get-PluginChange ETABS 22 }
             }
         } catch {
             Write-Warning "Skipped $p plugin. $($_.Exception.Message) COM remains available."
         }
     }
+}
+
+# Journal only completed writes. Never roll back over a subsequent external edit.
+$written = [Collections.Stack]::new()
+try {
+    foreach ($change in (@($changes) + @($plugins))) {
+        if (!$change) { continue }
+        $path = $change.Path
+        if (!$PSCmdlet.ShouldProcess($path, $change.Action)) { continue }
+        $dir = Split-Path -Parent $path
+        [IO.Directory]::CreateDirectory($dir) | Out-Null
+        $tmp = Join-Path $dir ([IO.Path]::GetRandomFileName())
+        try {
+            [IO.File]::WriteAllText($tmp, $change.New, $utf8)
+            if ($change.App -and (Get-Process -Name $change.App -ErrorAction SilentlyContinue)) {
+                throw "$($change.App) opened during installation. Close it and retry."
+            }
+            if ($null -ne $change.Original) {
+                if (!(Test-FileContent $path $change.Original)) { throw "$path changed during installation. Retry." }
+                [IO.File]::Replace($tmp, $path, "$path.csix.bak")
+            } else {
+                [IO.File]::Move($tmp, $path)
+            }
+            $written.Push($change)
+            Write-Host "Updated $path"
+        } finally {
+            if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+        }
+    }
+} catch {
+    $failure = $_
+    while ($written.Count) {
+        $change = $written.Pop()
+        $path = $change.Path
+        try {
+            if (!(Test-FileContent $path ($utf8.GetBytes($change.New)))) { throw 'File changed externally' }
+            if ($change.App -and (Get-Process -Name $change.App -ErrorAction SilentlyContinue)) {
+                throw 'Application is running'
+            }
+            if ($null -eq $change.Original) {
+                [IO.File]::Delete($path)
+            } else {
+                $backup = "$path.csix.bak"
+                if (!(Test-FileContent $backup $change.Original)) { throw 'Backup changed' }
+                $discard = Join-Path (Split-Path -Parent $path) ([IO.Path]::GetRandomFileName())
+                [IO.File]::Replace($backup, $path, $discard)
+                [IO.File]::Delete($discard)
+            }
+            Write-Host "Rolled back $path"
+        } catch {
+            Write-Warning "Could not roll back $path. $($_.Exception.Message)"
+        }
+    }
+    throw $failure
 }
 if (!$WhatIfPreference) { Write-Host 'Restart the configured clients. Launch csix MCP from the CSI Tools menu to use a registered plugin.' }

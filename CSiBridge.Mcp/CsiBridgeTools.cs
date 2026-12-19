@@ -139,6 +139,16 @@ public static class CsiBridgeTools
             InputSchema = SchemaBuilder.Object(new() { ["path"] = Str("Full path to the model file") }, ["path"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
+                // A brand-new ETABS process can still have its default imperial database
+                // despite metric display units. Initialize only on confirmed replacement
+                // of an unsaved, gateway-started session, never on an attached model.
+                if (prod.IsEtabs && com.Status() is var current && current["started_here"] is true &&
+                    string.IsNullOrWhiteSpace((string?)current["model_file"]))
+                {
+                    var units = (string?)current["present_units"] ?? throw new CsiError("Unknown startup units");
+                    com.Checked("InitializeNewModel", new Dictionary<string, object?> { ["Units"] = CsiBridgeCom.Units[units] });
+                    com.Checked("File.NewBlank");
+                }
                 com.Checked("File.OpenFile", new Dictionary<string, object?> { ["FileName"] = RequireStr(args, "path") });
                 com.InvalidateMetadataCache();
                 return com.Status();

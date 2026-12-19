@@ -169,8 +169,23 @@ internal static class EngineeringChecks
             await Call("verify_analysis", verify.Replace("[\"P\"]", "[\"Other\"]"), false);
             await Call("verify_analysis", """{"cases":["P"],"units":"N_m_C"}""", false);
             Check(selections == fake.Selections, "Invalid verification changed output selection");
-            await Call("verify_analysis", verify.Replace("80", "90"), false);
+            var mismatch = await Call("verify_analysis", verify.Replace("80", "90"), false);
+            Check(mismatch.Contains("measured") && mismatch.Contains("absolute error"), "Missing failed comparison values");
             await Call("verify_analysis", verify.Replace("kN_m_C", "N_m_C"), false);
+            async Task PlanFile(string tool, string path, bool success) =>
+                await Call("batch_execute", JsonSerializer.Serialize(new
+                {
+                    plan_only = true, steps = new[] { new { tool, args = new { path } } }
+                }), success);
+            var planned = Path.Combine(root, "planned");
+            foreach (var tool in new[] { "open_model", "save_model" })
+            {
+                await PlanFile(tool, "relative" + product.FileExt, false);
+                await PlanFile(tool, planned + ".txt", false);
+                await PlanFile(tool, planned + product.FileExt.ToUpperInvariant(), true);
+            }
+            foreach (var ext in product.AllExtensions.Split(',', StringSplitOptions.TrimEntries).Skip(1))
+                await PlanFile("open_model", planned + ext, true);
             await Call("run_analysis", "{}", false);
             await Call("set_model_locked", """{"locked":false}""", false);
             await Call("open_model", """{"path":"x","confirm_destructive":true}""", false);

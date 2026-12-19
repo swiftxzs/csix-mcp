@@ -29,14 +29,25 @@ def records(file):
 
 
 def check(shell, home):
-    def run(*options, product="all"):
+    # Process checks must reflect the isolated profile, even on a workstation
+    # where the real desktop apps are open.
+    wrapper = home / "registration.ps1"
+    wrapper.write_text("""
+function Get-Process([string]$Name) {
+    if ($Name -eq $env:TEST_RUNNING_CSI) { return $true }
+}
+& $env:TEST_INSTALLER -Client codex @args
+""", encoding="utf8")
+
+    def run(*options, product="all", running=""):
         env = dict(os.environ, USERPROFILE=str(home), APPDATA=str(home / "Roaming"),
-                   LOCALAPPDATA=str(home / "Local"))
+                   LOCALAPPDATA=str(home / "Local"), TEST_INSTALLER=str(installer),
+                   TEST_RUNNING_CSI=running)
         result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-                                 "Bypass", "-File", str(installer), "-Client", "codex",
+                                 "Bypass", "-File", str(wrapper),
                                  "-Product", product, *options], env=env, timeout=40,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if result.returncode or (b"WARNING" in result.stdout and not invalid):
+        if result.returncode or (b"WARNING" in result.stdout and not invalid and not running):
             raise AssertionError(result.stdout)
 
     invalid = False
@@ -57,6 +68,8 @@ def check(shell, home):
     run("-WhatIf")
     run("-SkipPlugins")
     assert all(path.read_bytes() == original[app] for app, path in files.items())
+    run(product="etabs", running="ETABS")
+    assert files["ETABS"].read_bytes() == original["ETABS"]
     run(product="etabs")
     assert len(records(files["ETABS"])) == 1
     assert all(files[p].read_bytes() == original[p] for p in ("CSiBridge", "SAP2000"))
@@ -70,10 +83,46 @@ def check(shell, home):
         if app != "ETABS":
             assert ET.tostring(items.pop(0)) == ET.tostring(ET.fromstring(third))
         entry, = items
+        assert "\n  <string>" in ET.fromstring(path.read_bytes()).findtext("PlugIn")
         assert entry.findtext("m_name") == app + ".Plugin"
+        assert entry.findtext("ClassVersion") == ("1" if app == "ETABS" else "2")
         assert entry.findtext("m_Text") == ("My custom label" if app == "CSiBridge" else "csix MCP")
+        assert entry.findtext("m_found") == "true"
         assert entry.findtext("m_Hide") == "false"
         assert Path(entry.findtext("m_Path")) == installer.parent / f"{app}.Plugin/{app}.Plugin.dll"
+    for app, path in files.items():
+        entry = records(path)[-1]
+        if app == "ETABS":
+            entry.find("ClassVersion").text = "2"
+        entry.find("m_found").text = "false"
+        entry.find("m_Hide").text = "true"
+        if app == "SAP2000":
+            entry.find("m_Path").text = "old.dll"
+        path.write_bytes(fixture(ET.tostring(entry, encoding="unicode")))
+    run()
+    for app, path in files.items():
+        entry, = records(path)
+        assert entry.findtext("m_found") == "true"
+        assert entry.findtext("m_Hide") == "true"
+        assert entry.findtext("ClassVersion") == ("1" if app == "ETABS" else "2")
+        assert Path(entry.findtext("m_Path")) == installer.parent / f"{app}.Plugin/{app}.Plugin.dll"
+    # Block the last plugin backup to force rollback across clients and plugins.
+    config = home / ".codex/config.toml"
+    config.unlink()
+    for app, path in files.items():
+        path.write_bytes(original[app])
+    blocked = Path(str(files["ETABS"]) + ".csix.bak")
+    blocked.unlink()
+    blocked.mkdir()
+    try:
+        run()
+    except AssertionError as exc:
+        assert b"Rolled back" in exc.args[0], exc
+    else:
+        raise AssertionError("Expected backup failure")
+    assert not config.exists()
+    assert all(path.read_bytes() == original[app] for app, path in files.items())
+    blocked.rmdir()
     invalid = True
     for app, broken in zip(apps, (fixture(old, old), b"<Settings>", fixture().replace(b'PlugIn', b'Unknown'))):
         files[app].write_bytes(broken)

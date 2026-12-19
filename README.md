@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.3.1-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.3.1/csix-v2.3.1-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download [csix-v2.3.2-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.3.2/csix-v2.3.2-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,7 +128,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.3.1"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Look for `"version": "2.3.2"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
@@ -165,7 +165,17 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
-## What changed in v2.3.1
+## What changed in v2.3.2
+
+**ETABS 22 plugin registration.** Earlier installers used the same plugin record for all three apps. ETABS could drop its menu item after restart. Close the CSI apps and rerun setup to write the correct record for each product.
+
+**Safer upgrades.** Setup checks all selected client configurations before writing. If a write fails, it tries to restore earlier files without overwriting outside edits. See [installer recovery](docs/setup.md).
+
+**Check model paths before running a workflow.** Use full Windows paths and save in the product's native format. A workflow preview now catches relative paths and incompatible extensions before CSI opens a model. See [supported files](docs/tools.md).
+
+**ETABS cold reopen.** A fresh gateway-started ETABS 22 session now initializes the requested units before opening a file over an unsaved blank model. The regression test checks a known 3 m frame after reopening, then verifies the reactions again after a load change.
+
+**Spot a result mismatch.** Failed reference checks now report the case, component, expected value, measured value, absolute error and tolerance. After reopening a model, verify a known dimension and reaction before continuing.
 
 **Workflows stop when a safety check fails.** A refused preflight or a failed prerequisite prevents later writes, even if a batch allows independent reads to continue. Snapshots also detect when the gateway reopens a model at the same path.
 
@@ -192,6 +202,21 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 | Explore the API | Search installed help and check the arguments a method expects. | `search_api` · `api_doc` |
 
 [Browse all 10 toolsets and their access levels →](docs/tools.md)
+
+## CSiBridge design limitations
+
+**Check each design request separately.** In CSiBridge 27.1.0, all 12 steel analysis cases finished and the program exited successfully, yet both design requests failed. These results describe temporary models tested for v2.3.2.
+
+| Model | What completed | What remains unverified |
+| --- | --- | --- |
+| 24 m concrete box girder | Moving-load analysis and service-stress results | Full strength design exceeded the 30-minute test limit. Flexure and shear remain unverified. |
+| 24 m steel I-girder | Analysis | Strength and service returned status 2. CSI reported `No Mdnc demands defined`. The cause remains open. |
+| 24 m concrete tee beam | Analysis | The design run was stopped before completion. |
+| 12 m concrete flat slab | Flexure, shear and service-stress requests returned status 4 with result tables | These checks establish that results were available. Structural adequacy still requires engineering review. |
+
+For the steel model, both requests referenced the `Mdnc` combination for permanent loads carried before the deck acts compositely. The warning indicates that CSI could not use the required demand. Review the combination contents, construction stages and design request assignments before retrying.
+
+The [regression checks](docs/verification.md#live-solver-regression-tests) require status 4 for every expected request and nonempty result tables. Inspect individual messages in **Bridge Super Design – Design Result Status** before relying on the outputs.
 
 ## Before changing a model
 
@@ -226,7 +251,7 @@ These are the versions used in earlier model tests. Other releases may expose di
 | ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.3.1 ZIP includes all three plugins. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows. Native menu activation remains a separate check.
+> The v2.3.2 ZIP includes all three plugins. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows. The native smoke tests used the installed v2.3.1 plugins with the v2.3.2 gateway.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 

@@ -52,11 +52,13 @@ internal static class Verification
             throw new CsiError("No cases selected or requested cases missing or incomplete", CsiErrorCode.ANALYSIS_FAILED);
     }
 
-    internal static void Compare(double value, double expected, double tolerance)
+    internal static void Compare(double value, double expected, double tolerance, string component = "Result")
     {
         if (!double.IsFinite(value) || !double.IsFinite(expected) || !double.IsFinite(tolerance) || tolerance < 0 ||
             Math.Abs(value - expected) > tolerance)
-            throw new CsiError("Result outside the specified absolute tolerance", CsiErrorCode.VERIFICATION_FAILED);
+            throw new CsiError(FormattableString.Invariant(
+                $"{component} outside the specified absolute tolerance. Expected {expected:R}, measured {value:R}, absolute error {Math.Abs(value - expected):R}, tolerance {tolerance:R}"),
+                CsiErrorCode.VERIFICATION_FAILED);
     }
 
     private sealed record Reference(string Case, string Column, double Expected, double Tolerance);
@@ -135,7 +137,7 @@ internal static class Verification
             if (!groups.TryGetValue(r.Case, out var group) || group.Count != 1 ||
                 !group[0].TryGetValue(r.Column, out double value))
                 throw new CsiError("Reference needs exactly one result row and a matching component", CsiErrorCode.VERIFICATION_FAILED);
-            Compare(value, r.Expected, r.Tolerance);
+            Compare(value, r.Expected, r.Tolerance, $"{r.Case} {r.Column}");
             comparisons.Add(new { @case = r.Case, column = r.Column, expected = r.Expected, actual = value,
                 absolute_error = Math.Abs(value - r.Expected), tolerance = r.Tolerance });
         }

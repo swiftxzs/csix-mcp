@@ -22,28 +22,28 @@ dotnet run --project RegressionTests -c Release
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.3.1-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.3.2-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity and expected project DLLs. The [audit](guide-audit.md) lists the remaining limits.
 
 ## Live checks for this release
 
-The v2.3.1 checks used fresh application instances and temporary models. All three products passed save and reopen, preflight, snapshot comparison, static analysis, load modification and reanalysis. For a 3 m cantilever, a 10 kN lateral force gave base FX of -10 kN and MY of -30 kN·m. At 25 kN the expected reactions were -25 kN and -75 kN·m. All four comparisons passed with an absolute tolerance of 0.00001 in the respective units.
+The v2.3.2 checks used fresh application instances and temporary models. All three products passed save and reopen, preflight, snapshot comparison, static analysis, load modification and reanalysis. For a 3 m cantilever, a 10 kN lateral force gave base FX of -10 kN and MY of -30 kN·m. At 25 kN the expected reactions were -25 kN and -75 kN·m. All four comparisons passed with an absolute tolerance of 0.00001 in the respective units.
 
 | Application | Additional checks passed |
 | --- | --- |
-| CSiBridge 27.1.0 | P-Delta, eigenmodes, response spectrum, plugin harness, moving load and service stress |
-| SAP2000 27.1.0 | P-Delta, eigenmodes and response spectrum |
-| ETABS 22.7.0 | P-Delta, eigenmodes and response spectrum |
+| CSiBridge 27.1.0 | P-Delta, eigenmodes, response spectrum, native plugin, moving load and service stress |
+| SAP2000 27.1.0 | P-Delta, eigenmodes, response spectrum and native plugin |
+| ETABS 22.7.0 | P-Delta, eigenmodes, response spectrum and native plugin |
 
-On the 24 m bridge, all nine moving-load fixture cases finished. The model had 16 cuts. Cut 8 returned a MOVE1 M3 envelope of 0 to 5446.52 kN·m. The separate service-stress run completed and returned design results.
+On the 24 m bridge, all nine analysis cases finished. With two deck segments the model had eight cuts. Cut 4 returned a MOVE1 M3 envelope of 0 to 5446.31 kN·m.
 
-**Known warning.** The static runs logged `Cannot open file BufferFileIn::BufferFileIn(): test.Y_` before the first solver call returned. Case status and reaction checks passed. The cause remains open.
+**Reopening an ETABS model.** In a new ETABS 22 process, a 25 kN load on the reopened test model produced -1905 kN·m instead of -75 kN·m even though the display units were correct. The gateway now initializes a blank model in the selected units before a confirmed open in a gateway-started, unsaved ETABS session. Attached sessions are excluded. The repeat test verified the 3 m height before changing the load and obtained -75 kN·m. Check a known dimension and reference reaction on your own models.
 
-The tests exposed differences in how CSI reports unsaved models and an ETABS working filename (`test.$et`) that can change to `test.EDB` after analysis. The gateway now recognizes the corresponding saved ETABS file and handles an empty pending-change list reported with a single blank entry in CSiBridge.
+**Known warning.** Tracing located the CSI `test.Y_` warning during model reopen. Saving solved results before reopening eliminated it in the SAP2000 and CSiBridge fixtures. ETABS still logged it once on reopen. Its subsequent geometry, case status and force and moment checks passed. The underlying CSI file behavior remains unresolved.
 
-The CSiBridge plugin harness exercised the entry point from a separate host with a live model. Native Tools menu activation, live SAP2000 and ETABS plugin runs and full bridge strength design were outside this release check.
+See [in-process plugins](#in-process-plugins) for the native menu test scope.
 
 ## Live solver regression tests
 
@@ -66,13 +66,14 @@ dotnet run --project RegressionTests -c Release -- --advanced etabs
 dotnet run --project RegressionTests -c Release -- --bridge csibridge
 dotnet run --project RegressionTests -c Release -- --design csibridge
 dotnet run --project RegressionTests -c Release -- --design-full csibridge
+dotnet run --project RegressionTests -c Release -- --design-slab csibridge
 dotnet build PluginTests -c Release
 dotnet run --project RegressionTests -c Release -- --plugin csibridge
 ```
 
-The bridge suite builds a 24 m concrete box girder, generates default requests, solves the model, and checks a moving-load cut envelope. The design suites then close the model and use CSiBridge's documented `/B P /C` switches to run superstructure design and exit. They reopen the model and check request completion and result tables. `--design` isolates service stress on the temporary model. `--design-full` keeps the strength requests and allows 30 minutes. These checks verify execution and data retrieval. They cannot establish design adequacy.
+The bridge suite builds a 24 m concrete box girder, generates default requests, solves the model, and checks a moving-load cut envelope. The design suites then close the model and use CSiBridge's documented `/B P /C` switches to run superstructure design and exit. They reopen the model and check request completion and result tables. `--design` isolates service stress on the temporary model. `--design-full` keeps the strength requests and allows 30 minutes. `--design-slab` uses a 12 m concrete flat slab with the default strength and service requests and allows five minutes for design. These checks verify execution and data retrieval. They cannot establish design adequacy.
 
-The 24 m service-stress test completed again for v2.3.1. An earlier full strength run timed out during shear, and the reduced-section rerun was stopped before completion. Full strength verification remains open.
+The 12 m flat slab completed all three requests (flexure, shear and service stress). It returned six design status rows, two flexure rows, four shear result rows and sixteen stress rows. The v2.3.2 service-stress fixture returned 16 status rows and 384 stress rows. The full 24 m concrete-box run exceeded 30 minutes even with two deck segments. An exploratory steel I-girder run reported missing Mdnc demands and returned status 2 for both requests despite exit code zero. The 24 m concrete tee-beam design run was stopped before completion. See the [bridge design limitations](../README.md#csibridge-design-limitations) for the scope of each check. The harness requires status 4 for every request and nonempty result tables.
 
 The plugin integration test calls the real plugin entry point in a separate .NET 8 Windows Forms host. It passes a live CSiBridge model to the plugin and runs the static test over its named pipe. Test menu registration and native loading separately using the steps below.
 
@@ -89,7 +90,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.3.1 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.3.2 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release
@@ -112,7 +113,7 @@ For a custom installation, set the appropriate environment variable before build
 4. Look for `transport: "in-process-pipe"`. If you see `out-of-proc-com`, confirm the gateway build, plugin and PID match, disconnect and attach again. A connection made before plugin startup stays on COM until you reconnect.
 5. Disconnect the client and close the MCP Host window to stop the plugin. The gateway cannot close a plugin-hosted CSI session.
 
-The SAP2000 and ETABS projects have been compiled against their installed APIs and checked offline. Their native activation and model calls have not been tested. The opt-in `--plugin csibridge` live harness above remains specific to CSiBridge.
+The native smoke checks used the installed v2.3.1 plugin binaries and the v2.3.2 gateway. In each application, the Tools menu opened the host and PID-specific attachment returned the expected temporary model, units and `in-process-pipe`. ETABS reported the `.$et` working path on attachment. After comparing manual registration with installer output, we verified that ETABS retained the corrected registration on restart. The plugin then reported the reopened `.edb` file. The separate `--plugin csibridge` harness exercises the plugin entry point outside the native menu.
 
 ### CSiBridge plugin
 

@@ -90,6 +90,16 @@ args = ["keep"]
     assert "csix-sap2000" in json.loads(desktop.read_text("utf8"))["mcpServers"]
     assert json.loads(gemini.read_text("utf8"))["mcpServers"]["csix-sap2000"]["timeoutSeconds"] == 600
     claude.write_text("{invalid", encoding="utf8")
-    install(home, "-Client", "claude-code", success=False)
+    before = codex.read_bytes()
+    install(home, *options, success=False)
+    assert codex.read_bytes() == before, "Invalid second config caused a partial installation"
     assert claude.read_text("utf8") == "{invalid"
+    # An existing directory blocks the second write after the first has succeeded.
+    claude.unlink()
+    claude.mkdir()
+    install(home, *options, success=False)
+    assert codex.read_bytes() == before
+    codex.unlink()
+    install(home, *options, success=False)
+    assert not codex.exists()
 print("Installer checks passed with", shell)

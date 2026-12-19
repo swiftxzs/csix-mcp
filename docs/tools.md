@@ -2,9 +2,17 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The v2.3.1 `full` profile includes 47 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. A read-only result query can still change the current output selection.
+The v2.3.2 `full` profile includes 47 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. A read-only result query can still change the current output selection.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
+
+Use full Windows paths for `open_model` and `save_model`. Save into an existing folder using the native extension for your product. For example, use `C:\Models\tower.edb` for ETABS. A workflow preview checks the path format and extension without requiring the file to exist.
+
+| Product | Save | Additional formats for opening |
+| --- | --- | --- |
+| CSiBridge | `.bdb` | `.b2k`, `.$br` |
+| SAP2000 | `.sdb` | `.s2k`, `.$2k` |
+| ETABS | `.edb` | `.e2k`, `.$et` |
 
 ## Product-specific tools
 
