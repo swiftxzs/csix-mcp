@@ -1,0 +1,42 @@
+# Tool directory
+
+[Back to the README](../README.md) · [Client setup](setup.md)
+
+The v2.2.0 `full` profile includes 44 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. A read-only result query can still change the current output selection.
+
+Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
+
+## Product-specific tools
+
+| Product | Toolset | Tool | Access |
+| --- | --- | --- | --- |
+| CSiBridge | `bridge` | `bridge_summary` | RO |
+| CSiBridge | `bridge` | `get_bridge_context` | RO |
+| CSiBridge | `core` | `bridge_design_codes` | RW |
+| CSiBridge | `core` | `generate_default_bridge_loads` | RW |
+| CSiBridge | `core` | `new_bridge_model` | RW |
+| CSiBridge | `core` | `update_bridge_object` | RW |
+| CSiBridge | `results` | `get_bridge_substructure_results` | RO |
+| CSiBridge | `results` | `get_bridge_super_cut_results` | RO |
+| ETABS | `core` | `stories` | RO |
+
+## Shared tools
+
+| Toolset | Read-only | Write-capable |
+| --- | --- | --- |
+| `audit` | `audit_model`, `diff_model_state`, `get_change_records`, `preflight_check`, `snapshot_model_state`, `survey_change_impact`, `verify_ledger_integrity` | `record_change` |
+| `bridge` | `list_load_cases`, `list_load_patterns` | — |
+| `checkpoints` | — | `manage_checkpoints`, `save_checkpoint` |
+| `core` | `connect`, `disconnect`, `status` | `call_api`, `edit_table`, `new_blank_model`, `open_model`, `run_analysis`, `run_design`, `save_model`, `set_model_locked`, `set_units` |
+| `docs` | `api_doc`, `list_manuals`, `search_api` | — |
+| `meta` | `get_current_target`, `health`, `list_available_targets`, `switch_target` | `batch_execute` |
+| `reports` | `get_report_history`, `report_task_result` | — |
+| `results` | `get_results`, `modal_summary`, `summarize_results` | — |
+| `tables` | `get_table`, `list_tables`, `table_fields` | — |
+| `toolbaker` | `list_baked_tools` | `delete_baked_tool`, `run_baked_tool`, `save_baked_tool` |
+
+## Inspect the installed API
+
+Use `search_api` to find a CSI method and `api_doc` to inspect its parameters before using `call_api`. The gateway reads local help files for the selected product. Use `list_manuals` for the available manual catalog.
+
+To see the exact tool list for a different profile, run `.\csix\csix.exe --product sap2000 --profile analysis cli list` from the extracted folder.

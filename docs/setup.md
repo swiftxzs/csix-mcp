@@ -1,0 +1,98 @@
+# Connect an MCP client
+
+[Back to the README](../README.md) · [Tool directory](tools.md)
+
+These examples assume you extracted the Windows ZIP to `C:\Tools\csix-mcp`. Replace the executable path everywhere if you chose another folder. Each entry starts a separate stdio server using the same executable. Keep only the products you use.
+
+**Upgrading an existing client?** Update its existing entries in place. Avoid registering duplicate names for the same product. Merge the examples with your current settings and restart the client. The v2.2.0 installer uses a single hardcoded Codex entry, so use the TOML below for multiple products.
+
+## Codex
+
+In `%USERPROFILE%\.codex\config.toml`, add or replace these sections.
+
+```toml
+[mcp_servers.csi-csibridge]
+command = 'C:\Tools\csix-mcp\csix\csix.exe'
+args = ["--product", "csibridge", "--profile", "full", "--tool-timeout-sec", "300"]
+startup_timeout_sec = 30
+tool_timeout_sec = 600
+
+[mcp_servers.csi-sap2000]
+command = 'C:\Tools\csix-mcp\csix\csix.exe'
+args = ["--product", "sap2000", "--profile", "full", "--tool-timeout-sec", "300"]
+startup_timeout_sec = 30
+tool_timeout_sec = 600
+
+[mcp_servers.csi-etabs]
+command = 'C:\Tools\csix-mcp\csix\csix.exe'
+args = ["--product", "etabs", "--profile", "full", "--tool-timeout-sec", "300"]
+startup_timeout_sec = 30
+tool_timeout_sec = 600
+```
+
+Run `codex mcp list` and check that all three entries are enabled and point to the extracted executable.
+
+## Claude Code
+
+For a project, merge the following `mcpServers` entries into `.mcp.json`. For an existing user setup, update the matching entries in `%USERPROFILE%\.claude.json`. Keep machine-specific paths out of shared project files.
+
+```json
+{
+  "mcpServers": {
+    "csi-csibridge": {
+      "command": "C:\\Tools\\csix-mcp\\csix\\csix.exe",
+      "args": ["--product", "csibridge", "--profile", "full", "--tool-timeout-sec", "300"]
+    },
+    "csi-sap2000": {
+      "command": "C:\\Tools\\csix-mcp\\csix\\csix.exe",
+      "args": ["--product", "sap2000", "--profile", "full", "--tool-timeout-sec", "300"]
+    },
+    "csi-etabs": {
+      "command": "C:\\Tools\\csix-mcp\\csix\\csix.exe",
+      "args": ["--product", "etabs", "--profile", "full", "--tool-timeout-sec", "300"]
+    }
+  }
+}
+```
+
+## Claude Desktop and Antigravity
+
+Use the same JSON entries in the client configuration file.
+
+| Client | Windows path |
+| --- | --- |
+| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Antigravity | `%USERPROFILE%\.gemini\config\mcp_config.json` |
+
+For these two clients, you can also preview the installer from the extracted folder. Remove `-WhatIf` to apply the changes. The installer names the entries `csix-<product>`, so use either the installer or the manual examples.
+
+```powershell
+foreach ($product in 'csibridge','sap2000','etabs') {
+    .\install.ps1 -Client antigravity,claude -Product $product -Profile full -WhatIf
+}
+```
+
+## Choose a profile
+
+| `--profile` | Scope |
+| --- | --- |
+| `minimal` | Connection, basic model operations, tables, API lookup and calls |
+| `modeling` | Model editing, checkpoints and change review |
+| `analysis` | Analysis, design and result retrieval |
+| `results` | Results, tables, reports and model inspection |
+| `full` | All tools available for the selected product |
+
+Append `"--read-only"` to the argument array to restrict mutations. Append `"--no-toast"` to hide desktop activity notifications. The gateway deadline defaults to 300 seconds. Give the client a longer timeout so it can receive the gateway's error response.
+
+## Verify without starting CSI
+
+From the extracted folder, run the [three self-tests](../README.md#get-started). After restarting the client, inspect its tool list for `modal_summary` in each full-profile server. Check `bridge_summary` on CSiBridge and `stories` on ETABS. An old tool list usually means a stale client session, a second registration or a different executable path.
+
+## Use the command line
+
+```powershell
+.\csix\csix.exe --product sap2000 --profile full cli list
+.\csix\csix.exe --product etabs --profile results cli list
+```
+
+`cli list` prints names, toolsets, access flags and descriptions. A model command such as `cli stories` can attach to a running application. For a sequence requiring the same connection, use a persistent MCP session. See the [CLI command examples](https://github.com/swiftxzs/csix-mcp/blob/main/CSiBridge.Mcp/SKILL.md).
