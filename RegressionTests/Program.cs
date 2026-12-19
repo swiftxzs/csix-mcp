@@ -4,6 +4,18 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 
+if (args is ["--installer", .. var rest])
+{
+    InstallerChecks.RunInstallerTests(rest.Length > 0 ? rest[0] : null);
+    return;
+}
+
+if (args is ["--plugin-build"])
+{
+    InstallerChecks.RunPluginBuildAndRegistrationTests();
+    return;
+}
+
 if (args is ["--live" or "--advanced" or "--bridge" or "--design" or "--design-full" or "--design-slab" or "--design-steel" or "--plugin", var productName])
 {
     await LiveModel.Run(ProductConfig.Resolve(productName), args[0]);

@@ -67,8 +67,6 @@ Write-Host "SHA256:   $hash"
 if ($Publish) {
     $tag = "v$Version"
     $assets = @($zipPath, $shaPath)
-    $mcpb = Join-Path $dist "csi-csibridge-1.0.0.mcpb"
-    if (Test-Path $mcpb) { $assets += $mcpb }
 
     gh release create $tag @assets --title "csix-mcp $tag" --generate-notes
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
