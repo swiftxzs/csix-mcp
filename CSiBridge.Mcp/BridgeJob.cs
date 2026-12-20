@@ -76,12 +76,30 @@ internal sealed class BridgeJob : IDisposable
     internal static void Atomic(string path, string text)
     {
         string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        using (var file = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        try
         {
-            file.Write(System.Text.Encoding.UTF8.GetBytes(text));
-            file.Flush(true);
+            using (var file = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.Write(System.Text.Encoding.UTF8.GetBytes(text));
+                file.Flush(true);
+            }
+            // Windows may deny replacing a manifest while a status reader has it open.
+            // Keep the last complete document visible throughout the retry window.
+            for (int attempt = 0; ; attempt++)
+            {
+                try { File.Move(tmp, path, true); return; }
+                catch (IOException e) when (attempt < 7 && (e.HResult & 0xffff) is 32 or 33)
+                { Thread.Sleep(10 << attempt); }
+                catch (UnauthorizedAccessException) when (attempt < 7 && File.Exists(path))
+                { Thread.Sleep(10 << attempt); }
+            }
         }
-        File.Move(tmp, path, true);
+        finally
+        {
+            try { File.Delete(tmp); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { Console.Error.WriteLine($"Could not remove temporary manifest {tmp}: {e.Message}"); }
+        }
     }
 
     // Normalize typed timestamps to JSON strings before hashing, including offset escaping.
@@ -184,8 +202,13 @@ internal sealed class BridgeJob : IDisposable
     {
         var path = Path.Combine(root, "job.json");
         Plain(path);
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        if (JsonNode.Parse(stream) is not JsonObject obj)
+        byte[] bytes;
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+        }
+        if (JsonNode.Parse(bytes) is not JsonObject obj)
             throw new CsiError("Invalid job manifest", CsiErrorCode.RECOVERY_FAILED);
         var checksum = (string?)obj["checksum"];
         obj.Remove("checksum");
@@ -265,6 +288,16 @@ internal sealed class BridgeJob : IDisposable
     {
         token.ThrowIfCancellationRequested();
         if (File.Exists(Path.Combine(Root,"cancel.request"))) throw new OperationCanceledException("Job cancellation requested");
+    }
+
+    internal static void VerifySource(string id, string model, string? home = null)
+    {
+        var job = Get(id, home);
+        var evidence = job["evidence"]!;
+        Check((bool?)job["active"] == false && (string?)job["state"] is "failed" or "cancelled" or "verified" &&
+            string.Equals(model, (string?)evidence["source_file"], StringComparison.OrdinalIgnoreCase),
+            "Expected the saved source of a stopped bridge job.");
+        BridgeEvidence.Verify(model, evidence["files"]!.Deserialize<BridgeEvidence.Stamp[]>()!);
     }
 
     internal static JsonObject Previous(string id, string? home = null)
@@ -353,6 +386,24 @@ internal sealed class BridgeJob : IDisposable
     {
         try { return Lock(root); }
         catch (IOException) { throw new CsiError("Active or missing job lease. Cleanup blocked.", CsiErrorCode.RECOVERY_FAILED); }
+    }
+
+    // Hold the parent lease only while copying its verified prefix. Recheck after
+    // acquisition in case cleanup ran between preflight and the background worker.
+    internal static FileStream ProtectReuse(JsonObject previous, string? home = null)
+    {
+        string id = (string)previous["job_id"]!;
+        string root = Folder(home ?? Home, id);
+        var guard = CleanupLock(root);
+        try
+        {
+            var current = Read(root, id);
+            current["active"] = false;
+            Check(current["cleaned_utc"] == null && JsonNode.DeepEquals(current, previous),
+                "Retained job changed before reuse.");
+            return guard;
+        }
+        catch { guard.Dispose(); throw; }
     }
 
     internal static object Cleanup(string id, string? home = null)

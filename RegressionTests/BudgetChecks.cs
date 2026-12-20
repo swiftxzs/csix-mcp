@@ -35,6 +35,12 @@ internal static class BudgetChecks
         if (ConfigurationDoctor.Warning(1800, 600) == null || ConfigurationDoctor.Warning(0, 600) == null ||
             ConfigurationDoctor.Warning(1800, 2100) != null || ConfigurationDoctor.Warning(1800, null) != null)
             throw new Exception("Incorrect client timeout warning");
+        static bool Warn(double left, int pending, int completed = 0, double elapsed = 0) =>
+            BridgeBatches.BudgetWarning(TimeSpan.FromSeconds(left), 300, pending, completed,
+                TimeSpan.FromSeconds(elapsed)) != null;
+        if (Warn(1799, 6) || Warn(1680, 5, 1, 60) || Warn(500, 2, 2, 400) || Warn(1, 0) ||
+            !Warn(300, 1) || !Warn(299, 6) || !Warn(1000, 5, 1, 200) || !Warn(450, 2, 2, 500))
+            throw new Exception("Incorrect bridge forecast or native deadline warning");
         var clock = new Clock();
         var remaining = await StaExecutor.WithDeadlineAsync(() =>
         {

@@ -145,6 +145,18 @@ internal static class BridgeBatches
         }
     }
 
+    // Native timeouts are ceilings. Forecast from completed design + read-back cycles only.
+    internal static string? BudgetWarning(TimeSpan remaining, int timeout, int pending, int completed, TimeSpan cycles)
+    {
+        if (pending <= 0) return null;
+        double estimate = completed > 0 ? cycles.TotalSeconds / completed * pending : 0;
+        if (completed > 0 && estimate >= remaining.TotalSeconds)
+            return $"At the measured pace, {pending} remaining batches need about {estimate:F0}s including verification.";
+        if (remaining.TotalSeconds <= timeout)
+            return $"The gateway may expire before the next {timeout}s native deadline and verification.";
+        return null;
+    }
+
     internal static void CheckBatchDeadline(int batch, TimeSpan elapsed, int timeout)
     {
         if (elapsed.TotalSeconds >= timeout) throw new TimeoutException($"Batch {batch} exceeded {timeout}s");
@@ -267,19 +279,21 @@ internal static class BridgeBatches
             try
             {
                 BridgeJob.Space(input.files.Sum(f => f.Bytes), input.plan.Length, new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace);
-                if (budget != null && budget.Remaining.TotalSeconds <= (long)timeout * input.plan.Length)
-                    Log($"Warning: {input.plan.Length} batches at up to {timeout}s each plus preparation and verification may exceed the gateway deadline.");
                 Log($"Preparing {input.plan.Length} copies in {root}");
                 // Snapshot only the model and its own CSI analysis sidecars. A BDB by itself
                 // can reopen unlocked with BufferFileIn warnings and no usable case data.
                 string snapshot = Path.Combine(root, "source.BDB");
                 BridgeEvidence.Copy(input.path, snapshot, input.files);
                 job.Record(root);
-                for (int i = 0; i < skip; i++)
+                if (previous != null)
                 {
-                    job.Poll(token);
-                    results.Add(job.Reuse(previous!,i,Model(i)));
-                    Log($"Reused verified batch {i+1}");
+                    using var parentLease = BridgeJob.ProtectReuse(previous);
+                    for (int i = 0; i < skip; i++)
+                    {
+                        job.Poll(token);
+                        results.Add(job.Reuse(previous,i,Model(i)));
+                        Log($"Reused verified batch {i+1}");
+                    }
                 }
                 if (skip < input.plan.Length) await Worker(c =>
                 {
@@ -305,9 +319,17 @@ internal static class BridgeBatches
                         job.Prepared(i);
                     }
                 });
+                var cycles = Stopwatch.StartNew();
+                bool warned = false;
                 for (int i = skip; i < input.plan.Length; i++)
                 {
                     job.Poll(token);
+                    if (!warned && budget != null &&
+                        BudgetWarning(budget.Remaining, timeout, input.plan.Length - i, i - skip, cycles.Elapsed) is string warning)
+                    {
+                        Log($"Warning: {warning} For long runs use start_bridge_design_job.");
+                        warned = true;
+                    }
                     job.Step(i, "running", $"launch batch {i + 1}");
                     BridgeEvidence.Verify(input.path, input.files);
                     BridgeEvidence.Verify(Model(i), prepared[i]);
@@ -327,9 +349,16 @@ internal static class BridgeBatches
                         while (!p.HasExited)
                         {
                             job.Poll(token);
-                            CheckBatchDeadline(i + 1, watch.Elapsed, timeout);
-                            if (!p.WaitForExit(1000) && (int)watch.Elapsed.TotalSeconds % 15 == 0)
-                                Log($"Batch {i + 1}, elapsed {watch.Elapsed.TotalSeconds:F0}s, CPU {p.TotalProcessorTime.TotalSeconds:F0}s");
+                            var elapsed = watch.Elapsed;
+                            CheckBatchDeadline(i + 1, elapsed, timeout);
+                            int waitMs = Math.Min(1000, (int)Math.Ceiling(timeout * 1000 - elapsed.TotalMilliseconds));
+                            if (p.WaitForExit(waitMs)) break;
+                            if ((int)watch.Elapsed.TotalSeconds % 15 == 0)
+                            {
+                                // A process can exit between the timed wait and reading CPU usage.
+                                try { Log($"Batch {i + 1}, elapsed {watch.Elapsed.TotalSeconds:F0}s, CPU {p.TotalProcessorTime.TotalSeconds:F0}s"); }
+                                catch (InvalidOperationException) when (p.HasExited) { break; }
+                            }
                         }
                         Require(p.ExitCode == 0, $"Batch {i + 1} exited with {p.ExitCode}. Inspect CSI logs and check license availability.");
                         BridgeEvidence.CheckOutput(Model(i), modified, prepared[i]);

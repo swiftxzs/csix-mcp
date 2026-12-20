@@ -1,6 +1,6 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v2.5.1 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
+**Current baseline** - v2.6.0 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
 
 **Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
@@ -11,7 +11,8 @@
 | v2.5.0 | First published reference comparisons and bridge partition tests | Implemented, bridge equivalence unverified |
 | v2.5.1 | Traceable per-batch controls | Implemented, combined reporting withheld |
 | Later v2.5.x patches | Force envelopes and revision comparisons | High |
-| v2.6.0 and later patches | Resumable jobs, staged construction and product-specific diagnostics | High |
+| v2.6.0 | Sequential job recovery | [Validation record](verification.md#v260-bridge-recovery) |
+| v2.6.x | Staged construction and product-specific diagnostics | High |
 | v2.7.x | Selection, visual inspection, quantities, reporting and validated scope expansion | Medium |
 | v2.8.x | Reviewed workflow suggestions, caching, benchmarks and response size | Medium |
 | v3.0 | Consistent workflows across all three products with explicit capability limits | Long term |
@@ -147,13 +148,16 @@ The [v2.5.0 comparison matrix](verification-data/README.md#additional-partition-
 
 ### v2.6.0 · Resume verified work
 
-**Dependencies** — Use the v2.4.3 source checks and v2.4.4 job manifest.
+The development build includes sequential start, status, cancel and explicit resume. It checks source identity, partition membership, retained files and result schema. The following gates apply to the release candidate.
 
-- [x] Add start, status, cancel and resume operations with job IDs. Limit access to the current user’s jobs.
-- [ ] Revalidate retained outputs against source fingerprints, CSI build, schema and plan before reuse. Resolve uncertain process state before restarting work.
-- [ ] Keep sequential execution as the default. Benchmark memory, disk and license use before offering parallel jobs.
+| Order | Work | Acceptance evidence |
+| --- | --- | --- |
+| 1 | Validate deadlines on disposable box, tee and precast models. | Record preparation, native and verification times. Confirm six fast batches run without a warning, a short gateway warns once, and a one-second native limit stops the launched process. |
+| 2 | Exercise recovery across client and gateway restarts. | Run `--batch-restart csibridge` for cancellation and reuse. Separately close and reopen the controlling client, reconnect to the unchanged model and resume a stopped job. Verify a new job ID, matching hashes, no repeated verified designs, complete coverage and unchanged source bytes. |
+| 3 | Test failure isolation. | Change one input, build, partition, sidecar, schema or result at a time. Reject mismatches. Keep unknown worker state blocked. Check cancellation by job ID and prevent concurrent cleanup during reuse. |
+| 4 | Benchmark sequential execution and package the candidate. | Record peak memory, disk use, license usage and elapsed time by family. Run offline tests, the reference matrix, all three product smoke tests and packaged installer checks. Publish supported versions and recovery instructions with the evidence. |
 
-**Release gate** — Restart the client midway through a test and resume without repeating verified work. Changed inputs or corrupted results invalidate reuse. Cancelling one job cannot stop another.
+Keep execution sequential for 2.6.0. Defer parallel workers until resource use and license availability are established. Keep combined bridge reporting disabled pending independent equivalence checks.
 
 ### v2.6.x · Product-specific engineering tools
 

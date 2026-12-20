@@ -204,6 +204,13 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
                     if (!string.Equals(model, (string?)com.ModelFile(), StringComparison.OrdinalIgnoreCase))
                         throw new CsiError("Target changed before checkpoint", CsiErrorCode.MODEL_CHANGED);
                     bool save = role >= Access.Destructive || (bool?)a["checkpoint_before"] == true;
+                    if (name == "disconnect" && role == Access.Replace && a["preserve_job_id"] is JsonNode jobId)
+                    {
+                        if (!com.ProductCfg.IsBridge || !com.IsModelLocked() || model == null)
+                            throw new CsiError("Preserving a job requires a locked CSiBridge model.", CsiErrorCode.RECOVERY_FAILED);
+                        BridgeJob.VerifySource(jobId.GetValue<string>(), model);
+                        save = false;
+                    }
                     if (save && model != null && File.Exists(model)) safety.CopyCheckpoint(model, "disk_before_" + name);
                     return safety.SaveCheckpoint(com, "before_" + name, save);
                 });

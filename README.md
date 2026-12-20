@@ -165,6 +165,30 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v2.6.0 bridge recovery
+
+CSiBridge can resume a stopped design from its last verified batch. For long runs, use the background tools in the full or analysis profile. Each job processes disposable copies sequentially.
+
+1. Run analysis, save the BDB in place and call `start_bridge_design_job`. Keep the returned job ID and leave the source and analysis files unchanged.
+2. Poll `get_bridge_design_job` from any gateway under the same Windows account. To stop a run, call `cancel_bridge_design_job` and wait for an inactive, cancelled job.
+3. To resume an inactive failed or cancelled job, call `resume_bridge_design_job` with the original ID and bridge name. Poll the new ID. The gateway checks source files, CSI build, partition membership and retained output hashes before reusing verified results.
+
+**Before closing CSiBridge**, follow the [source preservation steps](docs/verification.md#preserve-a-job-across-a-restart). A normal close can rewrite the BDB. The optional `preserve_job_id` close discards unsaved edits. If a job shows `timeout_unknown`, check for a running CSI process before attempting recovery.
+
+Foreground runs now estimate deadline risk from completed design and verification cycles. The per-batch and gateway limits still apply independently.
+
+### Live validation
+
+| Temporary model | Batches | Unique assignments | Station status rows |
+| --- | ---: | ---: | ---: |
+| Precast I | 6 | 104 | 144 |
+| Concrete box | 5 | 14 | 120 |
+| Concrete tee | 5 | 14 | 120 |
+
+All three runs completed without timeout warnings on CSiBridge 27.1.0.3731. In a separate box test, the gateway and CSiBridge restarted after cancellation. The new job reused the first batch byte-for-byte and completed the other four. [See the test procedure and limits](docs/verification.md#v260-bridge-recovery). Coverage alone cannot establish structural adequacy or equivalence to a single uninterrupted design.
+
+This release also adds [expected ID checks for static equilibrium inventories](docs/tools.md#check-a-static-inventory) and traces global force and moment contributions.
+
 ## v2.5.1 bridge diagnostics
 
 The [bridge diagnostic exporter](docs/tools.md#export-bridge-diagnostics-from-a-retained-job) adds one CSiBridge tool to the 99 in v2.5.0. It writes separate, provisional batch controls with source references. The [independent replay](docs/verification-data/README.md#v251-independent-control-audit) found 12 controller differences. Combined reporting remains disabled.
@@ -225,7 +249,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `2.5.1`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `2.6.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -297,7 +321,7 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 | SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 82 |
 | ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 83 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.5.1 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.0 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 

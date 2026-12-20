@@ -135,10 +135,11 @@ public static class CsiBridgeTools
             Name = "disconnect",
             Toolset = "core",
             ReadOnly = true,
-            Description = "Release the CSiBridge connection. close_app=true also closes CSiBridge without saving (only allowed if started by this server).",
+            Description = "Release the connection. close_app=true checkpoints and closes a server-started instance. For a locked bridge job, preserve_job_id checkpoints the unchanged disk model without saving pending edits.",
             InputSchema = SchemaBuilder.Object(new()
             {
-                ["close_app"] = Bool("Close CSiBridge application if started by this server", false)
+                ["close_app"] = Bool("Close CSiBridge application if started by this server", false),
+                ["preserve_job_id"] = Str("With close_app=true, preserve the matching locked BDB for resume. Unsaved changes are discarded.")
             }),
             Handler = args => com.Sta.RunAsync<object?>(() => com.Disconnect(GetBool(args, "close_app", false)))
         });

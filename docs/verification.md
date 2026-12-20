@@ -17,6 +17,42 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+## v2.6.0 bridge recovery
+
+On 2026-12-20, the Release build ran disposable 24 m models in CSiBridge 27.1.0.3731 through out-of-process COM with AASHTO LRFD 2020 and kN_m_C units. Each source BDB remained byte-identical through design. The harness checked 24 status rows per batch. Independent checks compared the output BDB and JSON hashes with the summary, verified the source snapshot and matched the exported assignments to the approved demands.
+
+| Family | Batches | Unique assignments | Status rows | Native seconds | Job seconds | Job folder MiB | Peak CSI working set GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precast I | 6 | 104 | 144 | 269.0 | 408.0 | 67.3 | 2.00 |
+| Concrete box | 5 | 14 | 120 | 160.1 | 269.3 | 14.1 | 1.75 |
+| Concrete tee | 5 | 14 | 120 | 162.1 | 279.0 | 13.6 | 1.65 |
+
+Job time includes preparation and read-back. Peak memory sums local CSiBridge working sets sampled every two seconds and can double-count shared pages. License use was not metered. Sequential design still requires an available CSI license for additional processes. The shorter service group in box and tee repeats its first demand in the final batch. Each repeated assignment counts once.
+
+All three foreground runs finished without a warning under the 1,800-second gateway and 300-second native limits. A separate one-second native limit stopped a box design and recorded incomplete coverage. These runs preceded the status-reader contention fix. Coverage does not establish structural adequacy or equivalence to uninterrupted design.
+
+The final recovery test cancelled a temporary box job during batch 2. After closing both the gateway and CSiBridge, the harness reopened the unchanged source in a new session. The replacement job copied batch 1 with identical BDB and result JSON bytes, ran batches 2 through 5 and verified all 14 unique assignments and 120 status rows. The packaged diagnostics exporter also confirmed coverage on all three foreground jobs.
+
+A 60-second foreground test logged one warning, timed out during native design and returned the job ID with incomplete coverage. For long jobs, prefer `start_bridge_design_job` and poll `get_bridge_design_job`. A cancellation request is asynchronous. Wait for `active=false` and a known terminal state. Never restart an uncertain worker automatically.
+
+### Preserve a job across a restart
+
+If the source remains open, leave it unchanged. If you need to close a gateway-started CSiBridge instance before resuming, the usual close checkpoint can rewrite the BDB. Use the following procedure only when all intended edits have already been saved. **Any unsaved edits will be discarded by this close operation.**
+
+1. Confirm that the job is inactive and failed or cancelled. Record the original ID, source path and bridge name. Keep its scratch files.
+2. Call `disconnect` with `close_app=true`, `preserve_job_id` set to the original ID, `confirm_model` set to the exact active path and `confirm_destructive=true`. This checks the locked source file and associated analysis hashes and checkpoints the on-disk model without another save.
+3. Start a fresh gateway and CSiBridge session. Reopen the same saved model and call `resume_bridge_design_job` with `name`, `job_id` and `confirm_execution=true`. A changed source, build, analysis inventory or partition plan requires a fresh design.
+4. Poll the new ID until inactive. Inspect `reused_from` on the retained batches and confirm `coverage_verified=true`. The original manifest and output files are preserved. Cleanup is blocked while verified files are being copied.
+
+Run these checks individually from the repository root with a local CSI installation. Each command starts a new application and creates a temporary model. The job evidence remains under `%LOCALAPPDATA%\csix\bridge-jobs`.
+
+```powershell
+foreach ($case in 'precast','box','tee','interrupt','restart','gateway') {
+    dotnet run --project RegressionTests -c Release -- "--batch-$case" csibridge
+    if ($LASTEXITCODE) { throw "Bridge check failed for $case" }
+}
+```
+
 ## v2.5.0 verification
 
 The [release evidence](verification-data/README.md) includes the installed example inventory, solver configuration, published targets and diagnostic bridge comparisons. Run the offline check from the repository root after building.
@@ -71,6 +107,8 @@ Before design, the gateway compares the inventory before and after copying, veri
 
 The gateway snapshots the saved BDB and analysis sidecars in a new per-user job folder. Unsaved edits are excluded. It distributes sets across copies, targeting one set per concrete request or up to eight per precast request. Where a request has fewer sets than batches, the first set repeats so the request stays active. A maximum of 64 batches is supported. It removes unrelated combinations only on those copies, checks nested members and factors, then runs CSiBridge `/B P /C` sequentially.
 
+For foreground runs, v2.6.0 checks the remaining gateway time before each native launch. It warns once if the next native limit alone could consume the remaining time or if the mean duration of completed design and verification cycles predicts a deadline overrun. Setup consumes gateway time and is excluded from the average. The estimate cannot predict a stalled native process. Neither deadline changes.
+
 Watch stderr or `progress.log` in the reported folder for the batch number, native PID, elapsed and CPU time. A native deadline stops the launched design process tree. A cancelled COM operation may still finish. Inspect the folder before retrying. Failed or incomplete runs must not be used as verified results.
 
 **Export schema 2** - Read the `tables` field in `results.json` instead of the top-level table map used in v2.4.2. Each batch includes `schema_version` and `evidence` with its assignments and source information. The MCP response references the full on-disk summary via `evidence.summary_file`.
@@ -95,7 +133,7 @@ The minimum space check allows for the source snapshot, all batch copies and 64 
 
 1. Call `list_bridge_design_jobs` with no arguments from a CSiBridge full or analysis gateway. If the original gateway is busy, use a separate gateway under the same Windows user. These tools require no CSI connection.
 2. Call `get_bridge_design_job` with the returned `job_id`. Inspect `active`, `phase`, `last_verified_batch`, native PID and exit code, and any failure. The compact response includes the full manifest path. The checksum detects accidental changes. A lost worker lease during an unfinished job or a gateway timeout with an outstanding worker produces `timeout_unknown`. Confirm CSI activity manually before retrying. Never infer termination from a gateway timeout.
-3. Review `progress.log` and each verified batch's `results.json`. Only a completed job with `coverage_verified` true establishes full coverage. A failed job can still contain verified batches. Restarting creates a new job and repeats work. Automatic resume is not available.
+3. Review `progress.log` and each verified batch's `results.json`. Only a completed job with `coverage_verified` true establishes full coverage. A failed job can still contain verified batches. A fresh start repeats work. In v2.6.0, use `start_bridge_design_job` for long runs and poll by ID. Background jobs retain the native deadline per batch. To stop one, request `cancel_bridge_design_job` and wait for a confirmed inactive state. Before cleanup, reconnect to the unchanged saved model and call `resume_bridge_design_job` with `name`, the failed or cancelled `job_id` and `confirm_execution` set to true. Poll the new ID. Only a contiguous verified prefix with matching inputs, plan and retained evidence can be reused. Jobs marked `timeout_unknown` cannot be resumed.
 4. Archive any BDBs you need. To remove unchanged recorded scratch models and sidecars, call `cleanup_bridge_design_job` with the exact `job_id` and `confirm_destructive` set to true. This requires risk level 4 or higher. Cleanup preserves JSON evidence, logs and unrelated files. Active jobs, uncertain state, unreadable manifests, linked paths and changed recorded files block cleanup. Check `cleaned_utc` before using saved model paths.
 
 The controlled test `dotnet run --project RegressionTests -c Release -- --batch-interrupt csibridge` sets a one-second native deadline on a disposable model. It checks the stopped process outcome, incomplete coverage and source bytes.

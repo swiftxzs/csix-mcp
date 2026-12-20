@@ -14,7 +14,7 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 
 ## Check a static inventory
 
-In v2.5.2 development, `check_equilibrium` accepts an optional `expected_ids` object alongside the [existing inventory inputs](verification-data/README.md#input-conventions). Take these IDs from a separate load and reaction register. Copying them from the rows being checked would hide omissions. List every group, including empty groups. Each ID must be unique across groups.
+In v2.6.0, `check_equilibrium` accepts an optional `expected_ids` object alongside the [existing inventory inputs](verification-data/README.md#input-conventions). Take these IDs from a separate load and reaction register. Copying them from the rows being checked would hide omissions. List every group, including empty groups. Each ID must be unique across groups.
 
 ```json
 {

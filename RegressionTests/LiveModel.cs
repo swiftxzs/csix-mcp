@@ -5,7 +5,7 @@ using System.Diagnostics;
 
 internal static class LiveModel
 {
-    internal static bool IsBridgeSuite(string suite) => suite is "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
+    internal static bool IsBridgeSuite(string suite) => suite is "--batch-gateway" or "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
         "--design-full" or "--design-slab" or "--design-steel" or "--design-u" or "--design-precast" or
         "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel" or "--sample-box" or "--sample-tee" or "--sample-precast";
 
@@ -20,12 +20,13 @@ internal static class LiveModel
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true,
-            ArgumentList = { "--product", product.Key, "--no-toast", "--tool-timeout-sec", batches ? "1800" : "120" }
+            ArgumentList = { "--product", product.Key, "--no-toast", "--tool-timeout-sec", suite == "--batch-gateway" ? "60" : batches ? "1800" : "120" }
         };
         var hostPath = Path.GetFullPath("PluginTests/bin/Release/net8.0-windows/PluginTests.exe");
         if (suite == "--plugin" && !File.Exists(hostPath))
             throw new FileNotFoundException("Build PluginTests in Release and run from the repository root.", hostPath);
-        using var server = Process.Start(start) ?? throw new Exception("Gateway launch failed");
+        using var initialServer = Process.Start(start) ?? throw new Exception("Gateway launch failed");
+        var server = initialServer;
         using var plugin = suite == "--plugin" ? Process.Start(new ProcessStartInfo(hostPath)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
@@ -221,6 +222,35 @@ internal static class LiveModel
                 if (batches)
                 {
                     var bytes = File.ReadAllBytes(path);
+                    if (suite == "--batch-gateway")
+                    {
+                        try { await Call("run_bridge_design_batches", new { name }); }
+                        catch (Exception ex) when (ex.Message.Contains("OPERATION_TIMEOUT"))
+                        {
+                            var hint = (string)JsonNode.Parse(ex.Message)!["recovery_hint"]!;
+                            var jobId = hint.Split(' ')[1].TrimEnd(',');
+                            Console.WriteLine(hint);
+                            var wait = Stopwatch.StartNew();
+                            while (wait.Elapsed.TotalSeconds < 90)
+                            {
+                                var state = await Call("get_bridge_design_job", new { job_id = jobId });
+                                if ((bool?)state["active"] == false)
+                                {
+                                    string root = (string)state["directory"]!;
+                                    if (!File.Exists(Path.Combine(root, "gateway-timeout.txt")) ||
+                                        File.ReadLines(Path.Combine(root, "progress.log")).Count(l => l.Contains("Warning:")) != 1 ||
+                                        (bool?)state["coverage_verified"] != false ||
+                                        (string?)state["state"] is not ("cancelled" or "timeout_unknown") ||
+                                        !bytes.SequenceEqual(File.ReadAllBytes(path)))
+                                        throw new Exception("Bad gateway timeout evidence: " + state);
+                                    return;
+                                }
+                                await Task.Delay(1000);
+                            }
+                            throw new TimeoutException("Worker still active: " + jobId);
+                        }
+                        throw new Exception("Expected gateway deadline");
+                    }
                     if (suite == "--batch-interrupt")
                     {
                         try { await Call("run_bridge_design_batches", new { name, batch_timeout_sec = 1 }); }
@@ -273,6 +303,16 @@ internal static class LiveModel
                         var stopped = await Poll(original, true);
                         if ((string?)stopped["state"] != "cancelled" || (int?)stopped["last_verified_batch"] != 1)
                             throw new Exception("Bad cancellation " + stopped["state"]);
+                        await Call("disconnect", new { close_app = true, preserve_job_id = original });
+                        if (!bytes.SequenceEqual(File.ReadAllBytes(path))) throw new Exception("Closing changed the source BDB");
+                        server.StandardInput.Close();
+                        await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                        server = Process.Start(start) ?? throw new Exception("Gateway restart failed");
+                        Console.WriteLine($"Gateway restarted {initialServer.Id} -> {server.Id}");
+                        var fresh = await Call("connect", new { mode = "start", visible = false,
+                            program_path = Path.Combine(com.InstallDir, product.ProcessName + ".exe") });
+                        if ((bool?)fresh["started_here"] != true) throw new Exception("Expected fresh test instance");
+                        await Call("open_model", new { path });
                         string resumed = (string)(await Call("resume_bridge_design_job", new { name, job_id = original }))["job_id"]!;
                         Console.WriteLine("Replacement " + resumed);
                         var completed = await Poll(resumed, false);
@@ -543,6 +583,14 @@ internal static class LiveModel
                 var ready = await Call("preflight_check", new { intent = "analysis" });
                 if ((bool?)ready["can_proceed"] != true) throw new Exception("Preflight failed: " + ready);
                 var analysis = await Call("run_analysis", new { cases });
+                if (suite == "--probe-static")
+                {
+                    foreach(var t in (await Call("list_tables"))["tables"]!.AsArray()) Console.WriteLine("TABLE "+t!["TableKey"]);
+                    Console.WriteLine(await Call("get_results",new {function="joint_react",cases}));
+                    foreach(var (fn,arg) in new[]{("LoadCases.GetTypeOAPI_1",load),("LoadCases.StaticLinear.GetLoads",load),("LoadPatterns.GetSelfWTMultiplier",load),("PointObj.GetLoadForce",top),("PointObj.GetTransformationMatrix",bottom),("FrameObj.GetLoadDistributed",member)})
+                        try { Console.WriteLine((await Api(fn,arg)).ToJsonString()); } catch(Exception e){Console.WriteLine(e.Message);}
+                    return;
+                }
                 if ((string?)analysis["cases"]?[load] != "finished") throw new Exception("Solver failed");
                 if (force == 10)
                 {
@@ -641,6 +689,7 @@ internal static class LiveModel
                     if (plugin.ExitCode != 0) throw new Exception("Test host failed");
                 }
                 await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                if (server != initialServer) server.Dispose();
             }
             temp.Delete(recursive: true);
         }
