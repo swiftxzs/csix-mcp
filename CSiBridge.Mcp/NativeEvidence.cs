@@ -43,7 +43,16 @@ internal static class NativeEvidence
                 InputSchema=SchemaBuilder.Object(new(){ ["name"]=Str("Exact bridge object name") },["name"]),
                 Handler=a=>c.Sta.RunAsync<object?>(()=>StageAudit.Read(c,(string)a["name"]!))
             });
-            Tables("inspect_moving_loads","Moving Load","Vehicle","Lane Definition");
+            foreach (bool moving in new[] {true,false})
+                server.AddTool(new McpToolDef {
+                    Name=moving?"audit_moving_loads":"audit_prestress", Toolset="bridge", ReadOnly=true, Idempotent=true,
+                    Description=moving
+                        ? "Check visible model-wide moving cases, lane assignments, floating lanes, vehicles and classes. No code verdict."
+                        : "Check model tendon geometry, sections, prestress loads and loss inputs. Missing evidence is reported separately.",
+                    InputSchema=SchemaBuilder.Object(new()),
+                    Handler=_=>c.Sta.RunAsync<object?>(()=>BridgeLoadAudit.Read(c,moving))
+                });
+            Tables("inspect_moving_loads","Moving Load","Vehicle","Lane Definition","Lane Centerline");
             Tables("inspect_prestress","Tendon","Prestress");
         }
         else if(c.ProductCfg.IsEtabs)

@@ -189,6 +189,7 @@ internal static class EngineeringChecks
             (int)topology["coincident_count"]! == 1 && (int)topology["isolated_count"]! == 1, "Topology fixtures");
         BatchChecks();
         StageChecks.Run();
+        BridgeLoadChecks.Run();
         Check(BridgeDemands.NeedsSteelSets("StICompStrength") && BridgeDemands.NeedsSteelSets("StUCompService") &&
             !BridgeDemands.NeedsSteelSets("PCCompFlexure"), "Steel demand sets must not be required for precast requests");
         var members = new[] { ("A", "B", "Combo", "1"), ("B", "A", "Combo", "1"),

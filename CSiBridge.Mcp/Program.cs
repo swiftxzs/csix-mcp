@@ -58,7 +58,7 @@ internal static class Program
                 "get_pushover_curve", "get_cable_assignments", "get_frame_design_results"]);
         foreach (var allowed in Profiles.Values) allowed.Add("configuration_doctor");
         foreach (string profile in new[] { "analysis", "modeling", "results" })
-            Profiles[profile].UnionWith(["validate_staged_construction", "get_selection", "export_engineering_report", "benchmark_tools", "get_model_profile", "measure_distance", "material_takeoff", "group_by_elevation", "inspect_model_region", "query_objects", "get_object_properties", "audit_structural_model", "check_connectivity",
+            Profiles[profile].UnionWith(["audit_moving_loads", "audit_prestress", "validate_staged_construction", "get_selection", "export_engineering_report", "benchmark_tools", "get_model_profile", "measure_distance", "material_takeoff", "group_by_elevation", "inspect_model_region", "query_objects", "get_object_properties", "audit_structural_model", "check_connectivity",
                 "find_duplicate_objects", "find_unconnected_objects", "check_restraints", "check_load_assignments",
                 "check_load_combinations", "get_solver_diagnostics", "get_design_summary"]);
     }

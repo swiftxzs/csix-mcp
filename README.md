@@ -165,6 +165,25 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v2.6.2 moving loads and prestress
+
+Open the updated CSiBridge model and call either read-only tool with `{}`. Both are available in the full, modeling, analysis and results profiles.
+
+- **Moving loads.** Use `audit_moving_loads` to trace visible moving cases through lane assignments, floating lanes, vehicle classes and general vehicles. Review `assignment_sample` for the lane and vehicle names behind each sampled assignment. Check CSI display filters before correcting a missing reference.
+- **Prestress.** Use `audit_prestress` to check tendon geometry, section assignments, load patterns, jacking inputs and seven friction and loss fields. The tool reads the native tendon object API directly and distinguishes a zero loss value from a missing one.
+
+Read `status` alongside `issues` and `unavailable`. A result of `checked` covers the supported inputs. A result of `incomplete` means the tool lacked evidence. If the status is `issues`, review the findings and any unavailable data.
+
+### Live checks on CSiBridge 27.1.0
+
+| Temporary model | Moving loads | Prestress |
+| --- | --- | --- |
+| Precast I-girder | Two floating lanes resolved | 16 tendons and 16 assignments checked |
+| Concrete box | Two floating lanes resolved | Incomplete because the model had no tendon objects |
+| Concrete tee | Two floating lanes resolved | Incomplete because the model had no tendon objects |
+
+These audits run before analysis. They do not calculate effective prestress or verify design adequacy. See [supported inputs and limits](docs/tools.md#moving-load-and-prestress-audits) and [reproduction steps](docs/verification.md#v262-load-audits).
+
 ## v2.6.1 staged construction checks
 
 Use `validate_staged_construction` before analysis to check visible construction stages and one bridge?s design dependencies. This read-only tool is available in the CSiBridge full, modeling, analysis and results profiles.
@@ -266,7 +285,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `2.6.1`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `2.6.2`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -334,11 +353,11 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 101 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 103 |
 | SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 82 |
 | ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 83 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.1 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.2 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 

@@ -17,6 +17,12 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+## v2.6.2 load audits
+
+The Release build tested three temporary 24 m models in CSiBridge 27.1.0 through out-of-process COM. Each generated moving case resolved one assignment to two floating lanes and a nonempty vehicle class. The precast model returned 16 tendons and 16 force or stress assignments. Box and tee models contained no tendon objects and correctly returned incomplete prestress coverage.
+
+Run `dotnet run --project RegressionTests -c Release -- --loads-pc csibridge` and repeat with `--loads-box` and `--loads-tee`. The tests check generated inputs before analysis. The precast display table for tendon force or stress returned an error during investigation, so the validator reads the native tendon object API. Offline negative fixtures cover broken lane, vehicle and class references, invalid scales, missing factors, coincident geometry, unknown patterns, missing jacking metadata and unavailable or negative loss inputs.
+
 ## v2.6.1 staged construction
 
 The local Release build passed four temporary 24 m fixtures on CSiBridge 27.1.0 through out-of-process COM. Each test started a new application, generated default loads and called the [read-only validator](tools.md#validate-staged-construction) before analysis.

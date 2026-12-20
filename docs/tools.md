@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The development `full` profile includes 75 shared tools. CSiBridge has 101 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
+The development `full` profile includes 75 shared tools. CSiBridge has 103 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -73,6 +73,8 @@ The tool response and JSON include `withholding_reasons`. All exports list `unve
 | CSiBridge | `inspection` | `get_bridge_rating_results` | RO |
 | CSiBridge | `inspection` | `inspect_construction_stages` | RO |
 | CSiBridge | `bridge` | `validate_staged_construction` | RO |
+| CSiBridge | `bridge` | `audit_moving_loads` | RO |
+| CSiBridge | `bridge` | `audit_prestress` | RO |
 | CSiBridge | `inspection` | `inspect_moving_loads` | RO |
 | CSiBridge | `inspection` | `inspect_prestress` | RO |
 | CSiBridge | `results` | `get_bridge_substructure_results` | RO |
@@ -127,3 +129,15 @@ Call `validate_staged_construction` with the exact bridge name, for example `{"n
 - **Supported operations** include Add Structure, Remove Structure, Load Objects and Load Objects If Added on groups. Load checks cover pattern references and finite nonzero scale factors. Unsupported operations, targets and unresolved initial conditions block a clean result. An empty display table cannot establish coverage.
 
 Review `issues` and `warnings` even when `checks_passed` is true. Operation row numbers refer to the displayed Nonlinear Stage Data table. Use `inspect_construction_stages` to inspect the rows. A passing result covers only the displayed inputs and supported checks. It does not verify load transfer, solver convergence, design adequacy or code compliance.
+
+## Moving load and prestress audits
+
+Run either tool with `{}` after updating the model. Both are model-wide, read-only and available in CSiBridge full, modeling, analysis and results profiles. The response includes current units and model provenance. A status of `checked` covers only the supported inputs. `incomplete` means evidence was unavailable. `issues` indicates findings and can also include unavailable evidence.
+
+### Moving loads
+
+`audit_moving_loads` reads visible LinMoving cases and general vehicle tables using current CSI display filters. Inspect `table_rows` and `assignment_sample` for up to 50 assignment rows with lane and vehicle names. Each reference uses the case and assignment number together. Floating lane names include the parent lane, for example `<LANE1>FLane1`. A zero maximum is accepted for generated assignments. Review filtered or unsupported vehicles in CSI before changing references. Use `inspect_moving_loads` to inspect individual source tables. Vehicle load presence does not establish axle geometry, envelope completeness or code compliance.
+
+### Prestress
+
+`audit_prestress` reads TendonObj geometry, properties and GetLoadForceStress assignments directly. It checks consecutive points, section and pattern references, positive jacking values, jacking metadata presence and finite nonnegative values for curvature, wobble, anchorage, elastic shortening, creep, shrinkage and steel relaxation. Explicit zero and missing values are distinguished. All returned objects are checked. The sample includes up to 30 tendons and five load rows per tendon in native units. The tool does not calculate effective prestress, verify allowable stresses or infer tendon objects from frame section definitions.

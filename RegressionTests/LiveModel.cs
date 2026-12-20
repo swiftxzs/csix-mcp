@@ -5,7 +5,7 @@ using System.Diagnostics;
 
 internal static class LiveModel
 {
-    internal static bool IsBridgeSuite(string suite) => suite is "--stage-i" or "--stage-u" or "--stage-pc" or "--stage-missing" or "--batch-gateway" or "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
+    internal static bool IsBridgeSuite(string suite) => suite is "--loads-pc" or "--loads-box" or "--loads-tee" or "--stage-i" or "--stage-u" or "--stage-pc" or "--stage-missing" or "--batch-gateway" or "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
         "--design-full" or "--design-slab" or "--design-steel" or "--design-u" or "--design-precast" or
         "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel" or "--sample-box" or "--sample-tee" or "--sample-precast";
 
@@ -108,7 +108,7 @@ internal static class LiveModel
             {
                 bool sample = suite is "--sample-box" or "--sample-tee" or "--sample-precast";
                 bool segmented = suite is not ("--bridge" or "--design" or "--audit-steel");
-                int secType = suite switch { "--stage-i" or "--stage-missing" => 9, "--stage-u" => 14, "--stage-pc" => 11, "--design-slab" => 8, "--design-steel" or "--audit-steel" => 9, "--design-u" => 14, "--design-precast" or "--sample-precast" or "--batch-precast" => 11, "--design-tee" or "--sample-tee" or "--batch-tee" => 7, _ => 2 };
+                int secType = suite switch { "--loads-pc"=>11, "--loads-tee"=>7, "--stage-i" or "--stage-missing" => 9, "--stage-u" => 14, "--stage-pc" => 11, "--design-slab" => 8, "--design-steel" or "--audit-steel" => 9, "--design-u" => 14, "--design-precast" or "--sample-precast" or "--batch-precast" => 11, "--design-tee" or "--sample-tee" or "--batch-tee" => 7, _ => 2 };
                 double spanLen = suite == "--design-slab" ? 12d : 24d;
                 await Call("new_bridge_model", new { span_lengths = new[] { spanLen }, section_type = secType });
                 var summary = await Call("bridge_summary");
@@ -122,6 +122,21 @@ internal static class LiveModel
                 // to populate non-composite Mdnc demands before Strength/Service superstructure design.
                 var generated = await Call("generate_default_bridge_loads", new { name,
                     generate_nllc = suite is not ("--audit-steel" or "--stage-missing") && secType is 9 or 11 or 14 });
+                if (suite.StartsWith("--loads-"))
+                {
+                    var moving = await Call("audit_moving_loads");
+                    Console.WriteLine(moving);
+                    var stress = await Call("audit_prestress");
+                    Console.WriteLine(stress);
+                    if ((bool?)moving["checks_passed"]!=true || moving["assigned_lanes"]!.AsArray().Count!=2 ||
+                        moving["assignment_sample"]![0]!["vehicles"]!.AsArray().Count==0)
+                        throw new Exception("Moving load audit failed");
+                    if (secType==11 && ((int?)stress["tendons"]!=16 || (int?)stress["load_assignments"]!=16 ||
+                        (bool?)stress["checks_passed"]!=true)) throw new Exception("Precast tendon audit failed");
+                    if (secType!=11 && ((int?)stress["tendons"]!=0 || (string?)stress["status"]!="incomplete"))
+                        throw new Exception("Missing tendon evidence passed");
+                    return;
+                }
                 if (suite.StartsWith("--stage-"))
                 {
                     var report = await Call("validate_staged_construction", new { name });
