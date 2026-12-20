@@ -50,7 +50,7 @@ For manual setup, set the CSiBridge server argument pair to `"--tool-timeout-sec
 
 On upgrade, `-BridgeLongRun` treats 300 and 600 seconds in the respective settings as installer defaults, even if entered manually. It preserves other deadline values and existing CSiBridge arguments, including read-only restrictions. An explicit `-Profile` replaces the previous profile. Use the switch again on reinstall. Ordinary installation rebuilds the argument list. If a custom Codex argument array uses syntax outside the installer?s JSON-compatible TOML format, edit the deadlines manually.
 
-Restart the client and run `configuration_doctor`. Compare the active gateway deadline with the registration for your client. Resolve warnings about shorter client limits. An unknown limit means the doctor could not determine it. During a run, stderr and the job's `progress.log` show batch progress, total elapsed time and remaining gateway time. A warning before preparation compares the sum of batch limits with the available budget. This is a worst-case check, not a runtime estimate.
+Restart the client and run `configuration_doctor`. Compare the active gateway deadline with the registration for your client. Resolve warnings about shorter client limits. An unknown limit means the doctor could not determine it. During a run, stderr and the job's `progress.log` show batch progress, total elapsed time and remaining gateway time. Foreground runs warn if the next native limit could consume the remaining gateway time or if measured design and verification cycles predict an overrun.
 
 ## Plugin registration
 

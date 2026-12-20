@@ -49,7 +49,7 @@ jobs:
 
       - name: Headless MCP Selftest (no CSI install required)
         run: |
-          $counts = @{ csibridge = 100; sap2000 = 82; etabs = 83 }
+          $counts = @{ csibridge = 101; sap2000 = 82; etabs = 83 }
           foreach ($product in $counts.Keys) {
             $exe = ".\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe"
             foreach ($profile in 'minimal','results','advanced','analysis','modeling') {
@@ -58,7 +58,7 @@ jobs:
               if (!($list -match '^configuration_doctor ')) { throw 'Missing configuration doctor' }
               if ($profile -in 'modeling','analysis','results') {
                 if (!($list -match '^audit_structural_model .*\] RO ')) { throw 'Missing structural audit' }
-                foreach ($tool in 'audit_bridge_demands','validate_bridge_design') {
+                foreach ($tool in 'audit_bridge_demands','validate_bridge_design','validate_staged_construction') {
                   if (($product -eq 'csibridge') -ne [bool]($list -match "^$tool .*\] RO ")) { throw "$product $profile $tool mismatch" }
                 }
               }

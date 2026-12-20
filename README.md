@@ -165,6 +165,23 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v2.6.1 staged construction checks
+
+Use `validate_staged_construction` before analysis to check visible construction stages and one bridge?s design dependencies. This read-only tool is available in the CSiBridge full, modeling, analysis and results profiles.
+
+1. Open the updated model and call `validate_staged_construction` with `{"name":"BOBJ1"}`. Replace `BOBJ1` with the exact bridge object name.
+2. Review `issues` and `warnings` alongside `checks_passed`. The tool checks stage order, inherited cases, group activation and removal, load pattern references and scale factors across the visible model. It also traces the selected bridge?s steel Mdnc and Mdc combinations to staged cases.
+3. Use `inspect_construction_stages` to review the referenced definitions and operation rows. Empty CSI placeholder rows now count as zero stages and zero operations in the validator.
+
+| Temporary CSiBridge model | Stages | Operations | Validation result |
+| --- | ---: | ---: | --- |
+| Steel I-girder | 5 | 17 | Passed |
+| Steel U-girder | 5 | 15 | Passed |
+| Precast I-girder | 4 | 12 | Passed |
+| Steel I-girder with staged loads omitted | 0 | 0 | Flagged missing Mdnc and Mdc dependencies |
+
+These [live tests](docs/verification.md#v261-staged-construction) checked model inputs before analysis. A passing result does not establish load transfer, convergence or structural adequacy. See [supported operations and limits](docs/tools.md#validate-staged-construction).
+
 ## v2.6.0 bridge recovery
 
 CSiBridge can resume a stopped design from its last verified batch. For long runs, use the background tools in the full or analysis profile. Each job processes disposable copies sequentially.
@@ -249,7 +266,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `2.6.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `2.6.1`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -317,11 +334,11 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 100 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 101 |
 | SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 82 |
 | ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 83 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.0 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.1 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 

@@ -17,6 +17,19 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+## v2.6.1 staged construction
+
+The local Release build passed four temporary 24 m fixtures on CSiBridge 27.1.0 through out-of-process COM. Each test started a new application, generated default loads and called the [read-only validator](tools.md#validate-staged-construction) before analysis.
+
+| Test argument | Fixture | Stages | Operations | Expected result observed |
+| --- | --- | ---: | ---: | --- |
+| `--stage-i` | Steel I | 5 | 17 | Two staged cases each for Mdnc and Mdc |
+| `--stage-u` | Steel U | 5 | 15 | Two staged cases each for Mdnc and Mdc |
+| `--stage-pc` | Precast I | 4 | 12 | Supported checks passed |
+| `--stage-missing` | Steel I without generated staged cases | 0 | 0 | Missing Mdnc and Mdc flagged |
+
+Reproduce with `dotnet run --project RegressionTests -c Release -- --stage-i csibridge`, substituting each argument above. Counts apply to these fixtures. Offline tests cover synthetic multi-stage transitions, inherited and cyclic dependencies, invalid loads, overlapping groups, inactive members and blank CSI placeholder rows. No steel batching or numerical design equivalence is claimed.
+
 ## v2.6.0 bridge recovery
 
 On 2026-12-20, the Release build ran disposable 24 m models in CSiBridge 27.1.0.3731 through out-of-process COM with AASHTO LRFD 2020 and kN_m_C units. Each source BDB remained byte-identical through design. The harness checked 24 status rows per batch. Independent checks compared the output BDB and JSON hashes with the summary, verified the source snapshot and matched the exported assignments to the approved demands.

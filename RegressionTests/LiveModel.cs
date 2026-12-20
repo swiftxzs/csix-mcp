@@ -5,7 +5,7 @@ using System.Diagnostics;
 
 internal static class LiveModel
 {
-    internal static bool IsBridgeSuite(string suite) => suite is "--batch-gateway" or "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
+    internal static bool IsBridgeSuite(string suite) => suite is "--stage-i" or "--stage-u" or "--stage-pc" or "--stage-missing" or "--batch-gateway" or "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
         "--design-full" or "--design-slab" or "--design-steel" or "--design-u" or "--design-precast" or
         "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel" or "--sample-box" or "--sample-tee" or "--sample-precast";
 
@@ -108,7 +108,7 @@ internal static class LiveModel
             {
                 bool sample = suite is "--sample-box" or "--sample-tee" or "--sample-precast";
                 bool segmented = suite is not ("--bridge" or "--design" or "--audit-steel");
-                int secType = suite switch { "--design-slab" => 8, "--design-steel" or "--audit-steel" => 9, "--design-u" => 14, "--design-precast" or "--sample-precast" or "--batch-precast" => 11, "--design-tee" or "--sample-tee" or "--batch-tee" => 7, _ => 2 };
+                int secType = suite switch { "--stage-i" or "--stage-missing" => 9, "--stage-u" => 14, "--stage-pc" => 11, "--design-slab" => 8, "--design-steel" or "--audit-steel" => 9, "--design-u" => 14, "--design-precast" or "--sample-precast" or "--batch-precast" => 11, "--design-tee" or "--sample-tee" or "--batch-tee" => 7, _ => 2 };
                 double spanLen = suite == "--design-slab" ? 12d : 24d;
                 await Call("new_bridge_model", new { span_lengths = new[] { spanLen }, section_type = secType });
                 var summary = await Call("bridge_summary");
@@ -121,7 +121,26 @@ internal static class LiveModel
                 // Composite steel I-girders require nonlinear staged-construction load cases (generate_nllc=true)
                 // to populate non-composite Mdnc demands before Strength/Service superstructure design.
                 var generated = await Call("generate_default_bridge_loads", new { name,
-                    generate_nllc = suite != "--audit-steel" && secType is 9 or 11 or 14 });
+                    generate_nllc = suite is not ("--audit-steel" or "--stage-missing") && secType is 9 or 11 or 14 });
+                if (suite.StartsWith("--stage-"))
+                {
+                    var report = await Call("validate_staged_construction", new { name });
+                    Console.WriteLine(report);
+                    if (suite == "--stage-missing")
+                    {
+                        if ((bool?)report["checks_passed"] != false || !report["issues"]!.ToJsonString().Contains("Mdnc") ||
+                            !report["issues"]!.ToJsonString().Contains("Mdc") || (int?)report["stages"] != 0 ||
+                            (int?)report["operations"] != 0)
+                            throw new Exception("Missing steel dependency was not flagged");
+                    }
+                    else if ((int?)report["stages"] != (secType==11 ? 4 : 5) ||
+                        (int?)report["operations"] != (secType switch { 9=>17, 14=>15, _=>12 }) ||
+                        (secType!=11 && (report["steel_dependencies"]?["Mdnc"]?.AsArray().Count != 2 ||
+                                         report["steel_dependencies"]?["Mdc"]?.AsArray().Count != 2)) ||
+                        (bool?)report["checks_passed"] != true)
+                        throw new Exception("Staging audit failed");
+                    return;
+                }
                 if (suite == "--audit-steel")
                 {
                     Console.WriteLine(generated);

@@ -36,7 +36,13 @@ internal static class NativeEvidence
                 });
             Tables("get_bridge_design_results","Bridge Super Design ");
             Tables("get_bridge_rating_results","Bridge Rating","Bridge Super Rating","Load Rating");
-            Tables("inspect_construction_stages","Staged Construction","Stage Definitions");
+            Tables("inspect_construction_stages","Staged Construction","Stage Definitions","Nonlinear Stage Data");
+            server.AddTool(new McpToolDef {
+                Name="validate_staged_construction", Toolset="bridge", ReadOnly=true, Idempotent=true,
+                Description="Check visible model-wide stage sequence, group operations, load references and one bridge's demand dependencies. No design or code verdict.",
+                InputSchema=SchemaBuilder.Object(new(){ ["name"]=Str("Exact bridge object name") },["name"]),
+                Handler=a=>c.Sta.RunAsync<object?>(()=>StageAudit.Read(c,(string)a["name"]!))
+            });
             Tables("inspect_moving_loads","Moving Load","Vehicle","Lane Definition");
             Tables("inspect_prestress","Tendon","Prestress");
         }

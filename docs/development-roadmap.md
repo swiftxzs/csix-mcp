@@ -1,6 +1,6 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v2.6.0 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
+**Current baseline** - v2.6.1 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
 
 **Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
@@ -12,7 +12,8 @@
 | v2.5.1 | Traceable per-batch controls | Implemented, combined reporting withheld |
 | Later v2.5.x patches | Force envelopes and revision comparisons | High |
 | v2.6.0 | Sequential job recovery | [Validation record](verification.md#v260-bridge-recovery) |
-| v2.6.x | Staged construction and product-specific diagnostics | High |
+| v2.6.1 | [Staged construction validation](verification.md#v261-staged-construction) | Implemented and tested |
+| v2.6.x | Moving loads, prestress and product-specific diagnostics | High |
 | v2.7.x | Selection, visual inspection, quantities, reporting and validated scope expansion | Medium |
 | v2.8.x | Reviewed workflow suggestions, caching, benchmarks and response size | Medium |
 | v3.0 | Consistent workflows across all three products with explicit capability limits | Long term |
@@ -165,7 +166,7 @@ Prioritize bridge diagnostics after job recovery. Schedule SAP2000 and ETABS fea
 
 | Product | Proposed scope | First acceptance test |
 | --- | --- | --- |
-| CSiBridge | `validate_staged_construction`, `audit_moving_loads`, `audit_prestress` | Detect out-of-order activation, missing dependencies, broken lane, vehicle or class references and unavailable tendon loss parameters. |
+| CSiBridge | `audit_moving_loads`, `audit_prestress` | Detect broken lane, vehicle or class references and unavailable tendon loss parameters. |
 | CSiBridge | `get_bridge_design_status`, `get_bridge_design_diagnostics`, `get_bridge_design_results`, `get_bridge_envelope`, `get_bridge_rating_results` | Map request status and messages to missing demands. Trace flexure, shear, stress, utilization and rating rows to native tables. Gate combined station, span and girder controls on v2.5 comparisons. |
 | SAP2000 | Frame and truss generation, cable and tension-only inspection, steel and concrete design summaries | Preview generation, require confirmed writes and read back geometry, releases and assignments on a disposable fixture. Compare design summaries with native tables. |
 | SAP2000 | Hinge states, buckling modes, pushover curves and time-history envelopes | Match the native case, mode or step, time, control joint, units and sign. Preserve failed convergence status. |

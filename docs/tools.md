@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The development `full` profile includes 75 shared tools. CSiBridge has 100 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
+The development `full` profile includes 75 shared tools. CSiBridge has 101 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -72,6 +72,7 @@ The tool response and JSON include `withholding_reasons`. All exports list `unve
 | CSiBridge | `inspection` | `get_bridge_design_results` | RO |
 | CSiBridge | `inspection` | `get_bridge_rating_results` | RO |
 | CSiBridge | `inspection` | `inspect_construction_stages` | RO |
+| CSiBridge | `bridge` | `validate_staged_construction` | RO |
 | CSiBridge | `inspection` | `inspect_moving_loads` | RO |
 | CSiBridge | `inspection` | `inspect_prestress` | RO |
 | CSiBridge | `results` | `get_bridge_substructure_results` | RO |
@@ -116,3 +117,13 @@ The tool response and JSON include `withholding_reasons`. All exports list `unve
 See the [workflow and permissions guide](engineering.md) for preview, confirmation, verification and recovery. Use `search_api` to find a CSI method and `api_doc` to inspect its parameters before using `call_api`. The gateway reads local help files for the selected product. Use `list_manuals` for the available manual catalog.
 
 To see the exact tool list for a different profile, run `.\csix\csix.exe --product sap2000 --profile analysis cli list` from the extracted folder.
+
+## Validate staged construction
+
+Call `validate_staged_construction` with the exact bridge name, for example `{"name":"BOBJ1"}`. Available in CSiBridge full, analysis, modeling and results profiles. Run after updating the bridge and generating the intended cases. The tool reads the current model without saving or starting analysis.
+
+- **Model-wide** checks cover visible staged cases, consecutive stages starting at 1, durations, base case dependencies, group membership and operation order. An issue in another visible case can affect the result.
+- **Bridge-specific** checks include the demand audit and tracing steel Mdnc and Mdc combinations to staged cases and native design actions.
+- **Supported operations** include Add Structure, Remove Structure, Load Objects and Load Objects If Added on groups. Load checks cover pattern references and finite nonzero scale factors. Unsupported operations, targets and unresolved initial conditions block a clean result. An empty display table cannot establish coverage.
+
+Review `issues` and `warnings` even when `checks_passed` is true. Operation row numbers refer to the displayed Nonlinear Stage Data table. Use `inspect_construction_stages` to inspect the rows. A passing result covers only the displayed inputs and supported checks. It does not verify load transfer, solver convergence, design adequacy or code compliance.
