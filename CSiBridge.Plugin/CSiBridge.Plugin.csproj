@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>CSiBridge.Plugin</AssemblyName>
     <RootNamespace>CSiBridge.Plugin</RootNamespace>
-    <Version>2.6.3</Version>
+    <Version>2.6.4</Version>
     <Description>In-process CSiBridge plugin for csix</Description>
     <CSiBridgeDir Condition="'$(CSiBridgeDir)' == '' and '$(CSIBRIDGE_DIR)' != ''">$(CSIBRIDGE_DIR)</CSiBridgeDir>
     <CSiBridgeDir Condition="'$(CSiBridgeDir)' == ''">C:\Program Files\Computers and Structures\CSiBridge 27</CSiBridgeDir>

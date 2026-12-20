@@ -190,6 +190,7 @@ internal static class EngineeringChecks
         BatchChecks();
         StageChecks.Run();
         BridgeLoadChecks.Run();
+        SapChecks.Run();
         Check(BridgeDemands.NeedsSteelSets("StICompStrength") && BridgeDemands.NeedsSteelSets("StUCompService") &&
             !BridgeDemands.NeedsSteelSets("PCCompFlexure"), "Steel demand sets must not be required for precast requests");
         var members = new[] { ("A", "B", "Combo", "1"), ("B", "A", "Combo", "1"),

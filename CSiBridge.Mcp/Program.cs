@@ -48,8 +48,8 @@ internal static class Program
     static Program()
     {
         foreach (string profile in new[] { "analysis", "results" })
-            Profiles[profile].UnionWith(["get_force_envelope", "get_critical_results", "compare_models", "compare_analysis_results", "check_equilibrium"]);
-        Profiles["modeling"].UnionWith(["preview_structure", "generate_structure", "select_objects"]);
+            Profiles[profile].UnionWith(["get_time_history_envelope", "get_pushover_steps", "get_buckling_factors", "inspect_sap_member", "get_force_envelope", "get_critical_results", "compare_models", "compare_analysis_results", "check_equilibrium"]);
+        Profiles["modeling"].UnionWith(["inspect_sap_member", "preview_structure", "generate_structure", "select_objects"]);
         foreach (string profile in new[] { "analysis", "results" })
             Profiles[profile].UnionWith(["get_bridge_envelope", "export_bridge_design_diagnostics", "get_bridge_design_status", "get_bridge_design_diagnostics", "get_bridge_design_results",
                 "get_bridge_rating_results", "inspect_construction_stages", "inspect_moving_loads", "inspect_prestress",

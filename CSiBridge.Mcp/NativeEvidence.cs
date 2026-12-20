@@ -74,11 +74,12 @@ internal static class NativeEvidence
         else
         {
             StructuralTools.RegisterGeneration(server,c);
-            Tables("get_hinge_states","Hinge Results","Hinge States");
+            SapDiagnostics.Register(server,c);
+            Tables("get_hinge_states","Hinge Results","Hinge States","Hinge State","Hinge Deformation");
             Tables("get_buckling_modes","Buckling Factors","Buckling Modes");
             Tables("get_pushover_curve","Pushover Curve","Static Pushover");
-            Tables("get_cable_assignments","Cable Assignments","Cable Section","Tension/Compression Limits");
-            Tables("get_frame_design_results","Steel Frame Design","Concrete Frame Design");
+            Tables("get_cable_assignments","Cable Assignments","Cable Section","Tension/Compression Limits","Tension-Compression Limits","Connectivity - Cable");
+            Tables("get_frame_design_results","Steel Frame Design","Concrete Frame Design","Steel Design Summary","Concrete Design Summary","Steel Design 1 - Summary","Concrete Design 1 - Summary","Concrete Design 2 - Summary");
         }
     }
 

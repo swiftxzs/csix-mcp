@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The development `full` profile includes 75 shared tools. CSiBridge has 104 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
+The development `full` profile includes 75 shared tools. CSiBridge has 104 tools, SAP2000 has 86 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -91,6 +91,10 @@ The tool response and JSON include `withholding_reasons`. All exports list `unve
 | ETABS | `inspection` | `get_story_stiffness` | RO |
 | Product | Toolset | Tool | Access |
 | SAP2000 | `.sdb` | `.s2k`, `.$2k` |
+| SAP2000 | `inspection` | `get_buckling_factors` | RO |
+| SAP2000 | `inspection` | `get_time_history_envelope` | RO |
+| SAP2000 | `inspection` | `get_pushover_steps` | RO |
+| SAP2000 | `inspection` | `inspect_sap_member` | RO |
 | SAP2000 | `inspection` | `get_buckling_modes` | RO |
 | SAP2000 | `inspection` | `get_cable_assignments` | RO |
 | SAP2000 | `inspection` | `get_frame_design_results` | RO |
@@ -98,6 +102,10 @@ The tool response and JSON include `withholding_reasons`. All exports list `unve
 | SAP2000 | `inspection` | `get_pushover_curve` | RO |
 | SAP2000 | `modeling` | `generate_structure` | RW |
 | SAP2000 | `modeling` | `preview_structure` | RO |
+
+For SAP2000, supply `case` for signed factors and add `joint` for pushover or history. History defaults to local `U1` and accepts U1?U3 or R1?R3. Each controlling row retains the native time in seconds and tied rows. Pushover pages accept `cursor` and `limit` (up to 200). The caller chooses the joint. The tool does not infer a displacement control point. Both tools temporarily select step output and restore the previous option.
+
+For `inspect_sap_member`, pass `name` and `kind` (frame or cable). Axial behavior describes assigned zero limits only. Use `get_hinge_states` for native result tables separate from frame hinge assignments.
 
 ## Shared tools
 

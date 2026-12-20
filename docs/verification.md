@@ -17,6 +17,23 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+## v2.6.4 SAP2000 diagnostics
+
+Run each suite separately with a licensed SAP2000 installation. Each creates a temporary model in a fresh instance.
+
+```powershell
+foreach ($suite in '--generate','--generate-frame','--sap-members','--sap-results') {
+    dotnet run --project RegressionTests -c Release -- $suite sap2000
+    if ($LASTEXITCODE) { throw "$suite failed" }
+}
+```
+
+SAP2000 27.1 checks covered a nine-member truss and a five-member frame, section and release readback, cable geometry, a tension-only assignment, zero hinge assignments and missing design results.
+
+The 3 m cantilever produced two buckling factors matching the displayed native table, six nonlinear static steps ending at global reactions of ?10 and +20 kN in X and Z, and 31 direct integration samples at 0.01 s intervals. Signed U1 extrema, their times and concurrent U3 values matched the displacement rows. The test checks output option restoration. The steel summary for STRENGTH agreed with the native ratio of 0.25719 to displayed precision.
+
+These comparisons test data extraction. They do not establish design adequacy. Populated concrete design summaries, yielded hinge states, modal and nonlinear histories, and an actual nonconverged case still need live comparisons.
+
 ## v2.6.3 request diagnostics and batch envelopes
 
 The development build opened temporary copies of the first solved batch from each retained v2.6.0 box, tee and precast test job in separate CSiBridge sessions. Both status and diagnostics returned three requests and eight visible station rows per request for each model. The tests checked that diagnostics reported demand assignments and that retained source files stayed unchanged.

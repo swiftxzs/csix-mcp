@@ -231,8 +231,11 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
             {
                 if (name is not ("run_bridge_design_batches" or "start_bridge_design_job" or "resume_bridge_design_job") && (long?)before["model_revision"] == com.ModelRevision)
                 {
-                    bool preserve = name == "save_model" && com.AnalyzedRevision == com.ModelRevision &&
-                        string.Equals(model, (string?)a["path"], StringComparison.OrdinalIgnoreCase) && com.IsModelLocked();
+                    // A completed SAP design changes design output while retaining the locked analysis.
+                    bool preserve = com.AnalyzedRevision == com.ModelRevision &&
+                        (name == "save_model" && string.Equals(model, (string?)a["path"], StringComparison.OrdinalIgnoreCase) ||
+                         name == "run_design" && com.ProductCfg.IsSap2000 && (bool?)before["model_locked"] == true &&
+                         string.Equals(model, com.ModelFile(), StringComparison.OrdinalIgnoreCase)) && com.IsModelLocked();
                     com.BumpModelRevision();
                     if (preserve) com.AnalyzedRevision = com.ModelRevision;
                 }

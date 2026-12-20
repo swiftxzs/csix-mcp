@@ -165,6 +165,22 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v2.6.4 SAP2000 diagnostics
+
+The [Windows x64 release](https://github.com/swiftxzs/csix-mcp/releases/tag/v2.6.4) adds four read-only tools to the SAP2000 analysis and results profiles. The modeling profile also includes member inspection.
+
+For example, ask your client to find the minimum and maximum local U1 displacement at joint `2` in case `HISTORY` and report the U3 displacement at each controlling time. The equivalent tool arguments for `get_time_history_envelope` are below.
+
+```json
+{"case":"HISTORY","joint":"2","component":"U1"}
+```
+
+Replace the example names with your model?s case and joint IDs. Concurrent U3 values come from the same saved rows as the U1 extrema.
+
+After analysis, use `get_buckling_factors` for signed factors by mode, `get_pushover_steps` for saved joint translations paired with global base reactions, or `get_time_history_envelope` for signed extrema and concurrent joint components. Each tool checks the case type and solver status. Save multiple steps for nonlinear static curves.
+
+Use `inspect_sap_member` to read cable geometry or frame axial limits and hinge assignments. For a frame, request `steel`, `concrete_beam` or `concrete_column` after running the matching design. The gateway now preserves the current locked analysis after a successful SAP2000 design run and flags summaries without a governing combination. Review native warnings and errors before interpreting the summary. See the [live test coverage](docs/verification.md#v264-sap2000-diagnostics).
+
 ## v2.6.3 bridge design diagnostics
 
 **For an open model**, call `get_bridge_design_status` with the exact bridge name, for example `{"name":"BOBJ1"}`. Each request shows its progress, visible station count and up to ten unsuccessful station rows with native messages. Use `get_bridge_design_diagnostics` to see demand counts and request-specific issues. Available results do not establish that a design passed.
@@ -303,7 +319,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `2.6.3`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `2.6.4`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -372,10 +388,10 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
 | CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 104 |
-| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 82 |
+| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 86 |
 | ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 83 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.3 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.4 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 

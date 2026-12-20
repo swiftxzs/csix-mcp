@@ -13,6 +13,8 @@ internal static class LiveModel
     {
         if (!product.IsBridge && IsBridgeSuite(suite))
             throw new ArgumentException("This test requires CSiBridge");
+        if (!product.IsSap2000 && suite is "--sap-members" or "--sap-results")
+            throw new ArgumentException("This test requires SAP2000");
         bool batches = suite.StartsWith("--batch-");
         using var com = new CsiBridgeCom(product);
         if (!com.IsAvailable) throw new Exception(com.InitError);
@@ -484,17 +486,17 @@ internal static class LiveModel
                 if (keys.Length < 2) throw new Exception("Missing bridge design result tables");
                 return;
             }
-            if (suite=="--generate")
+            if (suite is "--generate" or "--generate-frame")
             {
                 await Api("PropMaterial.SetMaterial","TestSteel",1);
                 await Api("PropFrame.SetRectangle","R","TestSteel",0.3,0.2);
                 var sections=await Api("PropFrame.GetNameList");
-                var request=new JsonObject { ["kind"]="truss",["width"]=4,["height"]=3,["bays"]=2,
+                var request=new JsonObject { ["kind"]=suite=="--generate"?"truss":"frame",["width"]=4,["height"]=3,["bays"]=2,
                     ["section"]=(string)sections["MyName"]![0]! };
                 var preview=await Call("preview_structure",request);
                 request["approved_plan"]=(string)preview["approved_plan"]!;
                 var created=await Call("generate_structure",request);
-                if (created["frames"]!.AsArray().Count!=9) throw new Exception("Missing truss members");
+                if (created["frames"]!.AsArray().Count!=(suite=="--generate"?9:5)) throw new Exception("Missing generated members");
                 return;
             }
             await Call("snapshot_model_state");
@@ -506,6 +508,92 @@ internal static class LiveModel
             const string load = "CSIXTEST";
             await Api("LoadPatterns.Add", load, 8, 0, true);
             await Api("PointObj.SetLoadForce", top, load, new[] { 10d, 0, -20, 0, 0, 0 }, true);
+            if (suite=="--sap-members")
+            {
+                await Api("FrameObj.SetTCLimits",member,true,0d,false,0d);
+                var info=await Call("inspect_sap_member",new {name=member,design="concrete_beam"});
+                Console.WriteLine(info);
+                if ((int?)info["hinge_assignments"]?["NumberHinges"]!=0 || (string?)info["axial_behavior"]!="tension_only" || (bool?)info["design_available"]!=false)
+                    throw new Exception("Unexpected axial limit or design availability");
+                await Api("PropMaterial.SetMaterial","TestSteel",1);
+                await Api("PropCable.SetProp","CableSec","TestSteel",0.002);
+                var cable=await Api("CableObj.AddByCoord",0,0,0,4,0,3,"","CableSec");
+                var data=await Call("inspect_sap_member",new {kind="cable",name=(string)cable["Name"]!});
+                Console.WriteLine(data);
+                if (!data["section"]!.ToJsonString().Contains("CableSec") || data["points"]?["Point1"]==null || data["geometry"]==null)
+                    throw new Exception("Cable data missing");
+                return;
+            }
+            if (suite=="--sap-results")
+            {
+                await Api("RespCombo.Add","STRENGTH",0);
+                await Api("RespCombo.SetCaseList","STRENGTH",0,load,1d);
+                await Api("DesignSteel.SetComboStrength","STRENGTH",true);
+                await Api("Results.Setup.SetOptionDirectHist",2);
+                const string buck="BUCK", push="PUSH", hist="HISTORY";
+                await Api("PointObj.SetMass",top,new[]{1d,1,1,0,0,0});
+                await Api("LoadCases.Buckling.SetCase",buck);
+                await Api("LoadCases.Buckling.SetParameters",buck,2,1e-8);
+                await Api("LoadCases.Buckling.SetLoads",buck,1,new[]{"Load"},new[]{load},new[]{1d});
+                await Api("LoadCases.StaticNonlinear.SetCase",push);
+                await Api("LoadCases.StaticNonlinear.SetLoads",push,1,new[]{"Load"},new[]{load},new[]{1d});
+                await Api("LoadCases.StaticNonlinear.SetResultsSaved",push,true,5,15,true);
+                await Api("Func.FuncTH.SetUser","PULSE",4,new[]{0d,0.1,0.2,0.3},new[]{0d,1,-1,0});
+                await Api("LoadCases.DirHistLinear.SetCase",hist);
+                await Api("LoadCases.DirHistLinear.SetTimeStep",hist,30,0.01);
+                await Api("LoadCases.DirHistLinear.SetLoads",hist,1,new[]{"Load"},new[]{load},new[]{"PULSE"},new[]{1d},new[]{1d},new[]{0d},new[]{"Global"},new[]{0d});
+                await Call("save_model",new {path});
+                var solved=await Call("run_analysis",new {cases=new[]{load,buck,push,hist}});
+                if ((int?)solved["finished"]!=4) throw new Exception("Expected four finished cases");
+                var modes=(await Call("get_buckling_factors",new {@case=buck}))["modes"]!.AsArray();
+                var native=(await Call("get_buckling_modes"))["tables"]![0]!["rows"]!.AsArray();
+                if (modes.Count!=2 || native.Count!=2) throw new Exception("Missing modes");
+                for(int i=0;i<2;i++)
+                {
+                    var values=native[i]!["values"]!;
+                    double factor=double.Parse(values["ScaleFactor"]!.ToString().Replace(',','.'),System.Globalization.CultureInfo.InvariantCulture);
+                    if (values["OutputCase"]!.ToString()!=buck || (double)modes[i]!["StepNum"]! != i+1 ||
+                        Math.Abs((double)modes[i]!["Factor"]!-factor)>5.01e-7) throw new Exception("Buckling factor mismatch");
+                }
+                async Task<int> Option(string option) => (int)(await Api("Results.Setup.GetOption"+option))["Value"]!;
+                int direct=await Option("DirectHist"), nonlinear=await Option("NLStatic");
+                var history=await Call("get_time_history_envelope",new {@case=hist,joint=top});
+                var curve=await Call("get_pushover_steps",new {@case=push,joint=top});
+                var steps=curve["steps"]!.AsArray();
+                Console.WriteLine(history);
+                if (steps.Count<2 || (double)steps[^1]!["U1"]!<=0 || Math.Abs((double)steps[^1]!["FX"]!+10)>1e-6 ||
+                    Math.Abs((double)steps[^1]!["FZ"]!-20)>1e-6) throw new Exception("Incorrect final equilibrium");
+                if (direct!=await Option("DirectHist") || nonlinear!=await Option("NLStatic")) throw new Exception("Output settings changed");
+                var info=await Call("inspect_sap_member",new {name=member,design="steel"});
+                if ((bool?)info["design_available"]!=false) throw new Exception("Unexpected design results");
+                var raw=(await Call("get_results",new {function="joint_displ",item_type="Object",name=top,cases=new[]{hist}}))["rows"]!.AsArray();
+                if (raw.Count!=31 || (int?)history["row_count"]!=raw.Count) throw new Exception("History length mismatch");
+                var series=raw.Select(r=>(double)r!["U1"]!).ToArray();
+                var controls=history["controls"]!.AsArray();
+                foreach(int i in new[]{0,1})
+                {
+                    var control=controls[i]!;
+                    double expected=i==0?series.Min():series.Max();
+                    int index=Array.IndexOf(series,expected);
+                    if ((double)control["Value"]! != expected || (int)control["SourceRows"]![0]! != index+1 ||
+                        Math.Abs((double)control["Rows"]![0]!["StepNum"]!-index*0.01)>1e-8 ||
+                        (double)control["Rows"]![0]!["U3"]! != (double)raw[index]!["U3"]!)
+                        throw new Exception("Incorrect history control");
+                }
+                Console.WriteLine(await Call("run_design",new {kind="steel",confirm_execution=true}));
+                var steel=await Call("inspect_sap_member",new {name=member,design="steel"});
+                Console.WriteLine(steel);
+                var summary=await Call("get_frame_design_results",new {limit=1});
+                Console.WriteLine(summary);
+                var result=steel["design_rows"]![0]!;
+                var table=summary["tables"]![0]!["rows"]![0]!["values"]!;
+                double ratio=double.Parse(table["Ratio"]!.ToString().Replace(',','.'),System.Globalization.CultureInfo.InvariantCulture);
+                if ((bool?)steel["design_available"]!=true || (string?)result["ComboName"]!="STRENGTH" ||
+                    (string?)table["Combo"]!="STRENGTH" || (string?)table["Frame"]!=member ||
+                    Math.Abs((double)result["Ratio"]!-ratio)>5.01e-6)
+                    throw new Exception("Steel design summary mismatch");
+                return;
+            }
             if (suite == "--inspection")
             {
                 var selection=await Call("get_selection");
