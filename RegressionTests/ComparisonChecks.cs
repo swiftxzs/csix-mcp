@@ -99,6 +99,31 @@ internal static class ComparisonChecks
         input["inventory"]!["reactions"]![0]!["force"]![2]=9d;
         input["inventory"]!["reactions"]![0]!["moment"]![1]=-18d;
         Check(Balanced(),"Triangular load in local axes");
+        JsonNode Review()=>JsonSerializer.SerializeToNode(RevisionTools.Balance(input))!;
+        Check((string?)Review()["assessment"]=="residuals_only","Unchecked coverage");
+        input["expected_ids"]=JsonNode.Parse("""
+        {"concentrated":[],"distributed":["line"],"self_weight":[],"other":[],"reactions":["b"]}
+        """);
+        input["origin"]=JsonNode.Parse("[1,0,0]");
+        var review=Review();
+        Check((string?)review["assessment"]=="balanced" &&
+              (double)review["contributions"]![0]!["moment"]![1]! == 9 &&
+              (double)review["contributions"]![1]!["moment"]![1]! == -9,"Shifted line and support moments");
+        input["expected_ids"]!["self_weight"]=JsonNode.Parse("""["weight","counterweight"]""");
+        review=Review();
+        Check((string?)review["assessment"]=="incomplete" && !Balanced() &&
+              review["missing"]!.AsArray().Count==2,"Zero residual hides missing contributions");
+        input["expected_ids"]!["distributed"]=new JsonArray();
+        input["expected_ids"]!["self_weight"]=JsonNode.Parse("""["line"]""");
+        review=Review();
+        Check((string?)review["unexpected"]![0]!["group"]=="distributed" &&
+              (string?)review["missing"]![0]!["group"]=="self_weight","Misclassified load");
+        input["expected_ids"]!["distributed"]=JsonNode.Parse("""["line"]""");
+        try { Review(); throw new Exception("Accepted duplicate expected IDs"); } catch (ArgumentException) { }
+        input["expected_ids"]!["self_weight"]=new JsonArray();
+        input["inventory"]!["reactions"]![0]!["force"]![2]=8d;
+        Check((string?)Review()["assessment"]=="unbalanced","Force imbalance with matching IDs");
+        input["inventory"]!["reactions"]![0]!["force"]![2]=9d;
         input["inventory"]!["distributed"]![0]!["basis"]![2]![0]=-1d;
         try { Balanced(); throw new Exception("Accepted reflected axes"); } catch (ArgumentException) { }
         Console.WriteLine("Reference, signed control, equilibrium and revision checks passed.");

@@ -136,10 +136,11 @@ The [v2.5.0 comparison matrix](verification-data/README.md#additional-partition-
 
 **Release gate** — Test repeated assignments, ties, sign changes, zero resistance, decimal commas, missing rows and mixed units. Trace every reported control back to its native result. Missing required data blocks a complete report.
 
-### v2.5.x · Critical results and revision comparisons
+### v2.5.2 · Critical results and revision comparisons
 
 - [x] Extend `get_results` and `summarize_results` with `get_critical_results` and `get_force_envelope`. Preserve signed extrema, ties, member, station, local axis, case or combination and step. Keep concurrent force components from the same controlling row.
-- [ ] Implement `check_equilibrium` for static cases with complete load and reaction inventories. Transform forces and moments to a common frame and origin. Account for self-weight and distributed loads. Refuse a pass for unsupported cases or missing contributions.
+- [x] [Check supplied linear static inventories](tools.md#check-a-static-inventory) against expected IDs by group. Trace forces and moments in global axes about one origin, including self-weight and distributed loads. Withhold a balanced assessment for unchecked or incomplete inventories.
+- [ ] Establish inventory completeness from CSI source data for supported cases. Reject unsupported contributions before any model-level equilibrium claim.
 - [ ] Build `compare_models` and `compare_analysis_results` on the existing snapshot and diff tools. Compare geometry, assignments, loads and results with explicit object matching, units and case mapping. Flag ambiguous or unmatched objects.
 
 **Acceptance** - Verify against known extrema, an intentionally unbalanced fixture and a revision with renamed members, changed loads and a removed case. Reproduce each control from its source row.

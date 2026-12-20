@@ -6,6 +6,8 @@ namespace CSiBridge.Mcp;
 // Explicit exports can be compared without attaching a mutable CSI session.
 internal static class RevisionTools
 {
+    static readonly string[] Groups = ["concentrated","distributed","self_weight","other","reactions"];
+
     internal static void Register(McpServer server)
     {
         foreach (string name in new[] { "compare_models", "compare_analysis_results" })
@@ -29,11 +31,13 @@ internal static class RevisionTools
         server.AddTool(new McpToolDef
         {
             Name = "check_equilibrium", ReadOnly = true, Toolset = "results",
-            Description = "Provisional force and moment balance of supplied static resultants or linear force densities. Local components require basis vectors in global axes. Requires complete inventory including self-weight and distributed loads. Does not certify a CSI model.",
+            Description = "Provisional force and moment balance of supplied static resultants or linear force densities. Local components require basis vectors in global axes. Supply expected_ids from a separate inventory to check coverage including self-weight and distributed loads. Otherwise returns residuals only. Does not certify a CSI model.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["case"] = Str("Single static case"), ["units"] = Str("Consistent CSI unit system"),
                 ["case_type"] = Str("Case type",["linear_static"]),
+                ["expected_ids"] = Object(Groups.ToDictionary(g => g,
+                    g => ArrayOf("string", "Expected " + g + " IDs from the source inventory")), Groups),
                 ["inventory"] = Object(), ["origin"] = ArrayOf("number","Global XYZ"),
                 ["force_tolerance"] = Num("Force residual limit"), ["moment_tolerance"] = Num("Moment residual limit")
             },["case","case_type","units","inventory","origin","force_tolerance","moment_tolerance"]),
@@ -62,11 +66,30 @@ internal static class RevisionTools
         var moment = new double[3];
         int applied = 0;
         var ids = new HashSet<string>();
-        var inventory = a["inventory"]!.AsObject();
-        string[] groups = ["concentrated","distributed","self_weight","other","reactions"];
-        if (inventory.Count != groups.Length || groups.Any(group => inventory[group] is not JsonArray))
-            throw new ArgumentException("Supply all five global resultant groups, including explicit empty arrays");
-        foreach (var group in groups)
+        static JsonObject ReadGroups(JsonNode? node, string name)
+        {
+            if (node is not JsonObject obj || obj.Count != Groups.Length || Groups.Any(g => obj[g] is not JsonArray))
+                throw new ArgumentException($"Supply all five groups in {name}, including explicit empty arrays");
+            return obj;
+        }
+        var inventory = ReadGroups(a["inventory"], "inventory");
+        var expected = new HashSet<(string group, string id)>();
+        bool declared = a.ContainsKey("expected_ids");
+        if (declared)
+        {
+            var manifest = ReadGroups(a["expected_ids"], "expected_ids");
+            var unique = new HashSet<string>();
+            foreach (var group in Groups)
+            foreach (var node in manifest[group]!.AsArray())
+            {
+                string id = Label(node);
+                if (!unique.Add(id)) throw new ArgumentException("Duplicate expected ID " + id);
+                expected.Add((group,id));
+            }
+        }
+        var unexpected = new List<object>();
+        var contributions = new List<object>();
+        foreach (var group in Groups)
         {
             var entries = inventory[group]!.AsArray();
             if (group == "reactions" && entries.Count == 0) throw new ArgumentException("No reactions");
@@ -75,6 +98,8 @@ internal static class RevisionTools
                 if (item == null || !ids.Add(Label(item["id"])) || Label(item["case"]) != load ||
                     Label(item["units"]) != units)
                     throw new ArgumentException("Duplicate, wrong case or inconsistent units");
+                string id = Label(item["id"]);
+                if (declared && !expected.Remove((group,id))) unexpected.Add(new { group, id });
                 var axes=Label(item["axes"]);
                 double[][]? basis=null;
                 if (axes=="local")
@@ -109,17 +134,29 @@ internal static class RevisionTools
                 }
                 else { f=Global("force"); m=Global("moment"); }
                 var shift=Cross(r,f);
+                var aboutOrigin=m.Zip(shift,(x,y)=>x+y).ToArray();
+                contributions.Add(new { group, id, force=f, moment=aboutOrigin });
                 for (int i=0;i<3;i++)
                 {
                     force[i]+=f[i];
-                    moment[i]+=m[i]+shift[i];
+                    moment[i]+=aboutOrigin[i];
                 }
                 if (group != "reactions") applied++;
             }
         }
         if (applied == 0 || !force.Concat(moment).All(double.IsFinite)) throw new ArgumentException("Incomplete or overflowing inventory");
-        return new { status = "provisional", supplied_resultants_balance = force.All(x=>Math.Abs(x)<=ft) && moment.All(x=>Math.Abs(x)<=mt),
-            units, origin, force, moment, count = ids.Count, scope = "Supplied resultants and straight linear line loads only. Inventory completeness is not independently verified." };
+        var missing = expected.Select(x => new { x.group, x.id }).ToArray();
+        bool mismatch = missing.Length != 0 || unexpected.Count != 0;
+        bool within = force.All(x=>Math.Abs(x)<=ft) && moment.All(x=>Math.Abs(x)<=mt);
+        return new
+        {
+            status = "provisional",
+            inventory_status = !declared ? "unchecked" : mismatch ? "mismatch" : "matches_expected_ids",
+            assessment = !declared ? "residuals_only" : mismatch ? "incomplete" : within ? "balanced" : "unbalanced",
+            supplied_resultants_balance = !mismatch && within,
+            units, origin, force, moment, count = ids.Count, contributions, missing, unexpected,
+            scope = "Global residuals about the supplied origin. ID coverage checks only the supplied manifest. CSI model completeness is unverified."
+        };
     }
 
     internal static object Compare(JsonObject a, bool results)
