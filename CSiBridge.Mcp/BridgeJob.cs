@@ -43,7 +43,7 @@ internal sealed class BridgeJob : IDisposable
         return dir;
     }
 
-    internal BridgeJob(object evidence, BridgeBatches.Part[] plan, string? home = null)
+    internal BridgeJob(object evidence, BridgeBatches.Part[] plan, string? home = null, string? parent = null)
     {
         home ??= Home;
         Id = Guid.NewGuid().ToString("N");
@@ -56,7 +56,7 @@ internal sealed class BridgeJob : IDisposable
         {
             data = JsonSerializer.SerializeToNode(new
             {
-                schema_version = 1, job_id = Id, directory = Root, started_utc = DateTimeOffset.UtcNow,
+                schema_version = 1, job_id = Id, parent_job_id = parent, directory = Root, started_utc = DateTimeOffset.UtcNow,
                 gateway_pid = Environment.ProcessId, evidence, coverage_verified = false,
                 batches = plan.Select((part, i) => new { batch = i + 1, state = "pending", assignments = part.Demands,
                     combinations = part.Keep, model = $"batch-{i+1}/design.bdb", results = $"batch-{i+1}/results.json" })
@@ -242,6 +242,92 @@ internal sealed class BridgeJob : IDisposable
         }
         info["manifest"] = Path.Combine((string)info["directory"]!, "job.json");
         return info;
+    }
+
+    internal static FileStream Reserve()
+    {
+        Directory.CreateDirectory(Home);
+        Plain(Home);
+        try { return new(Path.Combine(Home, "design.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { throw new CsiError("Another bridge design job is active or storage is unavailable."); }
+    }
+
+    internal static object Cancel(string id, string? home = null)
+    {
+        var obj = Get(id, home);
+        Check((bool?)obj["active"] == true && (string?)obj["state"] is "running" or "preparing" or "verifying",
+            "Only an active job may receive cancellation.");
+        Atomic(Path.Combine(Folder(home ?? Home,id),"cancel.request"),DateTimeOffset.UtcNow.ToString("O"));
+        return new { job_id = id, cancellation_requested = true, note = "Check status for confirmed termination." };
+    }
+
+    internal void Poll(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (File.Exists(Path.Combine(Root,"cancel.request"))) throw new OperationCanceledException("Job cancellation requested");
+    }
+
+    internal static JsonObject Previous(string id, string? home = null)
+    {
+        var previous = Get(id,home);
+        Check((bool?)previous["active"] == false && (string?)previous["state"] is "failed" or "cancelled" &&
+            previous["cleaned_utc"] == null, "Resume requires an inactive failed or cancelled job with retained files.");
+        return previous;
+    }
+
+    internal static int Reusable(JsonObject previous, object evidence, BridgeBatches.Part[] plan)
+    {
+        Check(JsonNode.DeepEquals(previous["evidence"],JsonSerializer.SerializeToNode(evidence)),
+            "Source, build or approved inputs changed. Start a new job.");
+        var batches = previous["batches"]!.AsArray();
+        int verified = (int)previous["last_verified_batch"]!;
+        Check(batches.Count == plan.Length && verified >= 0 && verified <= plan.Length,"Invalid prior plan");
+        for (int i=0;i<plan.Length;i++)
+        {
+            var item = batches[i]!;
+            Check(item["assignments"]!.Deserialize<BridgeBatches.Demand[]>()!.SequenceEqual(plan[i].Demands) &&
+                plan[i].Keep.SetEquals(item["combinations"]!.Deserialize<string[]>()!), "Partition membership changed");
+            if (i < verified)
+                Check((string?)item["state"] == "verified" && item["verification"]?["results_sha256"] != null,
+                    "Retained batch has no verified result fingerprint. Start a new job.");
+        }
+        return verified;
+    }
+
+    internal Dictionary<string,object?> Reuse(JsonObject previous, int i, string model)
+    {
+        string prior = (string)previous["directory"]!;
+        string dir = Path.Combine(prior,$"batch-{i+1}");
+        Plain(dir);
+        string oldModel = Path.Combine(dir,"design.bdb"), oldJson = Path.Combine(dir,"results.json");
+        Plain(oldModel);
+        Plain(oldJson);
+        var verified = previous["batches"]![i]!["verification"]!;
+        var dest = Directory.CreateDirectory(Path.GetDirectoryName(model)!).FullName;
+        Plain(dest);
+        string result = Path.Combine(dest,"results.json");
+        var expected = previous["scratch"]!.AsObject().Where(p => p.Key.StartsWith($"batch-{i+1}/",StringComparison.Ordinal)).ToArray();
+        foreach (var (name,hash) in expected)
+        {
+            Check(Scratch(name),"Invalid retained path");
+            var path = Path.Combine(prior,name);
+            Plain(path);
+            var target = Path.Combine(Root,name);
+            File.Copy(path,target);
+            Check(BridgeEvidence.Hash(target) == (string?)hash,"Modified retained model or analysis");
+        }
+        File.Copy(oldJson,result);
+        Check(BridgeEvidence.Hash(model) == (string?)verified["output_sha256"] &&
+            BridgeEvidence.Hash(result) == (string?)verified["results_sha256"], "Retained output changed");
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(result));
+        Check(doc.RootElement.GetProperty("schema_version").GetInt32() == 2,"Unsupported result schema");
+        var row = verified.Deserialize<Dictionary<string,object?>>()!;
+        row["model"] = model;
+        row["reused_from"] = (string?)previous["job_id"];
+        row["seconds"] = 0d;
+        Record(dest);
+        Step(i,"verified",$"reused batch {i+1}",verified:row);
+        return row;
     }
 
     internal static object List()

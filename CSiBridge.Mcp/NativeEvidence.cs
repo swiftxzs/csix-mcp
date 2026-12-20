@@ -1,0 +1,92 @@
+using System.Text.Json.Nodes;
+using static CSiBridge.Mcp.SchemaBuilder;
+
+namespace CSiBridge.Mcp;
+
+internal static class NativeEvidence
+{
+    internal static void Register(McpServer server,CsiBridgeCom c)
+    {
+        void Tables(string name,params string[] terms)
+        {
+            server.AddTool(new McpToolDef {
+                Name=name, ReadOnly=true, Idempotent=true, Toolset="inspection",
+                Description="Inspect native "+string.Join(", ",terms)+" tables under current CSI display filters. Returns raw evidence with source row numbers. No code checks.",
+                InputSchema=SchemaBuilder.Object(new() {
+                    ["table"]=Str("Exact native table key from the returned inventory"),
+                    ["cursor"]=Int("First row offset per table",0), ["limit"]=Int("Rows per table, 1..500",50)
+                }),
+                Handler=a=>c.Sta.RunAsync<object?>(()=>Read(c,terms,a))
+            });
+        }
+        if (c.ProductCfg.IsBridge)
+        {
+            foreach(var tool in new[]{"get_bridge_design_status","get_bridge_design_diagnostics"})
+                server.AddTool(new McpToolDef {
+                    Name=tool, Toolset="bridge", ReadOnly=true, Idempotent=true,
+                    Description="Native request status by bridge and station status table across all bridges. Diagnostics include demand validation.",
+                    InputSchema=SchemaBuilder.Object(new(){ ["name"]=Str("Exact bridge object name") },["name"]),
+                    Handler=a=>c.Sta.RunAsync<object?>(()=>
+                    {
+                        string bridge=(string)a["name"]!;
+                        var requests=c.Checked("BridgeDesign.GetRequestsSuper",new object[]{bridge}).Outputs;
+                        var demands=tool.EndsWith("diagnostics")?BridgeDemands.Inspect(c,bridge,true):null;
+                        return new { bridge,requests,demands,stations=Read(c,["Bridge Super Design - Design Result Status"],new()) };
+                    })
+                });
+            Tables("get_bridge_design_results","Bridge Super Design ");
+            Tables("get_bridge_rating_results","Bridge Rating","Bridge Super Rating","Load Rating");
+            Tables("inspect_construction_stages","Staged Construction","Stage Definitions");
+            Tables("inspect_moving_loads","Moving Load","Vehicle","Lane Definition");
+            Tables("inspect_prestress","Tendon","Prestress");
+        }
+        else if(c.ProductCfg.IsEtabs)
+        {
+            Tables("get_story_drifts","Story Drifts","Story Max Over Avg Drifts");
+            Tables("get_story_forces","Story Forces");
+            Tables("get_story_stiffness","Story Stiffness");
+            Tables("get_diaphragm_assignments","Diaphragm Assignments","Assignments - Diaphragm");
+            Tables("get_mass_rigidity_centers","Centers Of Mass And Rigidity");
+            Tables("get_pier_spandrel_results","Pier Design","Spandrel Design");
+            Tables("get_modal_mass_participation","Modal Participating Mass Ratios");
+        }
+        else
+        {
+            StructuralTools.RegisterGeneration(server,c);
+            Tables("get_hinge_states","Hinge Results","Hinge States");
+            Tables("get_buckling_modes","Buckling Factors","Buckling Modes");
+            Tables("get_pushover_curve","Pushover Curve","Static Pushover");
+            Tables("get_cable_assignments","Cable Assignments","Cable Section","Tension/Compression Limits");
+            Tables("get_frame_design_results","Steel Frame Design","Concrete Frame Design");
+        }
+    }
+
+    static object Read(CsiBridgeCom c,string[] terms,JsonObject args)
+    {
+        int limit=(int?)args["limit"]??50,offset=(int?)args["cursor"]??0;
+        if (offset<0 || limit is <1 or >500) throw new ArgumentException("Invalid page");
+        var inventory=c.Checked("DatabaseTables.GetAvailableTables").Outputs;
+        var available=CsiBridgeCom.RowsFromColumns(inventory,CsiBridgeCom.CountKey(inventory))
+            .Select(r=>(string)r["TableKey"]!).Where(k=>terms.Any(t=>k.Contains(t,StringComparison.OrdinalIgnoreCase)))
+            .Distinct().Order(StringComparer.Ordinal).ToArray();
+        string? table=(string?)args["table"];
+        if (table!=null && !available.Contains(table)) throw new ArgumentException("Unavailable or unrelated table");
+        List<object> tables=[];
+        List<string> unavailable=[];
+        foreach(string key in table==null ? available.Take(6) : new[]{table})
+        {
+            StaExecutor.Token.ThrowIfCancellationRequested();
+            try
+            {
+                var data=BridgeDemands.Table(c,key);
+                var rows=data.Skip(offset).Take(limit).Select((values,i)=>new { source_row=offset+i+1,values }).ToArray();
+                tables.Add(new {key,total=data.Count,rows,next_cursor=offset+rows.Length<data.Count?(int?)(offset+rows.Length):null});
+            }
+            catch(CsiError ex) { unavailable.Add(key+" - "+ex.Message); }
+        }
+        return new { available,tables,unavailable,unsupported=available.Length==0,
+            omitted_tables=available.Length-tables.Count-unavailable.Count,
+            scope="Current native display selection. Empty rows do not establish completeness. No combined envelope or code verdict.",
+            units=c.GetPresentUnitsName(),provenance=c.BuildProvenance() };
+    }
+}

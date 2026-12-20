@@ -1,8 +1,8 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v2.4.4 adds [job recovery](verification.md#bridge-job-recovery). The next planned milestone is v2.5.0.
+**Current baseline** - v2.4.4 adds [job recovery](verification.md#bridge-job-recovery). The next release gate is v2.5.0. Later tools are under development and are excluded from the v2.4.4 package.
 
-**Next decision** — Establish which saved inputs and results can be trusted before reusing them in comparisons, caches or reports. Two independent tests are needed. Published reference problems check numerical results against an external baseline. Uninterrupted CSiBridge runs check whether partitioning changes the governing result.
+**Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
 | Target | Deliverable | Priority |
 | --- | --- | --- |
@@ -102,13 +102,13 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 - [ ] Inventory official CSI verification problems by product and build. Record example ID, source document, edition, page or table, model provenance, input units, solver settings and expected values. Use local example paths or reproducible model builders when redistribution is unavailable.
 - [ ] Start with a static fixture for each supported product. Check displacements, reactions, member forces and moments at specified locations. Add eigenvalues and natural periods with documented mode matching. For response spectra record damping, scaling, modal combination and directional combination.
 - [ ] Define absolute and relative tolerances per quantity before execution. Normalize units, coordinate systems, station locations and signs. For finite values accept `abs(actual - reference) <= abs_tol + rel_tol * abs(reference)`. Test zero references, rounding boundaries, missing rows, invalid values and deliberate mismatches.
-- [ ] Maintain separate baselines by product, build and example revision. Never replace expected values with measured outputs automatically. Keep synthetic tests separate from published examples.
+- [x] Maintain separate baselines by product, build and example revision. Never replace expected values with measured outputs automatically. Keep synthetic tests separate from published examples.
 
 **Release gate** - Publish a versioned machine-readable comparison table and a human-readable summary. Include expected and actual values, units, differences, tolerances and evidence links per check. Require a passing static example for each product claimed as verified. Report missing evidence or unavailable builds as unverified. Keep discrepancies visible even when batch and uninterrupted runs agree.
 
 ### v2.5.0 · Compare batches with uninterrupted reference designs
 
-- [ ] Create small reinforced box, tee and precast I fixtures with interior cuts and multiple demand sets. Use identical saved inputs in standalone CSiBridge and the batch tool. Record CSI build, code, units, fixture identity and actual partition membership.
+- [x] Create small reinforced box, tee and precast I fixtures with interior cuts and multiple demand sets. Use identical saved inputs in standalone CSiBridge and the batch tool. Record CSI build, code, units, fixture identity and actual partition membership.
 - [ ] Agree on field-specific governing rules, units, absolute and relative tolerances, rounding and tie handling before comparison. Retain the original request, demand-set and combination identities.
 - [ ] Compare positive and negative flexure extrema and associated resistance, shear demand, resistance and controls, and service stress extrema by request, station, side, girder and applicable section point. Include interior and exterior girders, repeated service assignments, nested combinations, ties, near ties and unit conversions.
 
@@ -134,7 +134,7 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 
 ### v2.5.x · Critical results and revision comparisons
 
-- [ ] Extend `get_results` and `summarize_results` with `get_critical_results` and `get_force_envelope`. Preserve signed extrema, ties, member, station, local axis, case or combination and step. Keep concurrent force components from the same controlling row.
+- [x] Extend `get_results` and `summarize_results` with `get_critical_results` and `get_force_envelope`. Preserve signed extrema, ties, member, station, local axis, case or combination and step. Keep concurrent force components from the same controlling row.
 - [ ] Implement `check_equilibrium` for static cases with complete load and reaction inventories. Transform forces and moments to a common frame and origin. Account for self-weight and distributed loads. Refuse a pass for unsupported cases or missing contributions.
 - [ ] Build `compare_models` and `compare_analysis_results` on the existing snapshot and diff tools. Compare geometry, assignments, loads and results with explicit object matching, units and case mapping. Flag ambiguous or unmatched objects.
 
@@ -144,7 +144,7 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 
 **Dependencies** — Use the v2.4.3 source checks and v2.4.4 job manifest.
 
-- [ ] Add start, status, cancel and resume operations with job IDs. Limit access to the current user’s jobs.
+- [x] Add start, status, cancel and resume operations with job IDs. Limit access to the current user’s jobs.
 - [ ] Revalidate retained outputs against source fingerprints, CSI build, schema and plan before reuse. Resolve uncertain process state before restarting work.
 - [ ] Keep sequential execution as the default. Benchmark memory, disk and license use before offering parallel jobs.
 
@@ -168,7 +168,7 @@ Prioritize bridge diagnostics after job recovery. Schedule SAP2000 and ETABS fea
 ### v2.7.x · Visual and spatial inspection
 
 - [ ] Probe CSI API and plugin support by product, build, transport and visible or hidden session before exposing `get_selection`, `select_objects`, `capture_model_view`, `zoom_to_objects` or `restore_view`. Scope capture to the intended model viewport. Save prior view and selection per session and restore temporary changes after errors.
-- [ ] Define point, segment and closest-point semantics for `measure_distance`. Use explicit units and elevation tolerance for `group_by_elevation`. Keep inferred elevation groups distinct from assigned stories.
+- [x] Define point, segment and closest-point semantics for `measure_distance`. Use explicit units and elevation tolerance for `group_by_elevation`. Keep inferred elevation groups distinct from assigned stories.
 - [ ] For `material_takeoff`, report counts, lengths, volumes, density sources and estimated weights with exclusions. Test openings, overlapping elements, offsets and missing densities.
 - [ ] Build `export_engineering_report` from the versioned comparison data. Start with HTML, then add Excel and PDF. Include units, model revision, filters, source references, unsupported checks and incomplete coverage.
 
@@ -188,7 +188,7 @@ Prioritize selected ranges, additional codes and multiple bridges. Defer steel b
 - [ ] Benchmark bulk table retrieval against repeated COM calls. Add streaming CSV export and measure peak memory. Expose `benchmark_tools` for controlled read-only workloads and record latency percentiles, response bytes, failures and workload size.
 - [ ] Cache results only when the model revision, analysis identity, product build, units and selection can be verified. Invalidate on edits, reanalysis, reopen and target changes. Bypass caching on uncertain external changes.
 - [ ] Extend `get_model_context` for a compact `get_model_profile` with counts, units and analysis state. Test compact responses and lazy discovery against the full and restricted inventories. Keep warnings and permission checks visible.
-- [ ] Build `list_bake_suggestions` and `accept_bake_suggestion` on existing baked tools. Preview repeated sequences, parameters and write effects. Require review before saving. Never persist prior confirmations or execute on acceptance.
+- [x] Build `list_bake_suggestions` and `accept_bake_suggestion` on existing baked tools. Preview repeated sequences, parameters and write effects. Require review before saving. Never persist prior confirmations or execute on acceptance.
 
 **Acceptance** - Compare cold and warm results with uncached controls. Include changed inputs, large exports and a denied write. Publish repeatable benchmark conditions and regression thresholds before applying release gates.
 

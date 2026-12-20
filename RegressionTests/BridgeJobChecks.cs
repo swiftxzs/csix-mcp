@@ -31,6 +31,9 @@ internal static class BridgeJobChecks
             Reject(job.Complete);
             Reject(() => BridgeJob.Cleanup(job.Id, home));
             if ((bool?)BridgeJob.Get(job.Id, home)["active"] != true) throw new Exception("Live lease not detected");
+            BridgeJob.Cancel(job.Id,home);
+            try { job.Poll(default); throw new Exception("Expected cancellation"); }
+            catch (OperationCanceledException) { }
             job.GatewayExpired();
             if ((string?)BridgeJob.Get(job.Id, home)["state"] != "timeout_unknown")
                 throw new Exception("Uncertain worker after timeout");
@@ -42,6 +45,25 @@ internal static class BridgeJobChecks
                 throw new Exception("Interrupted job reported incorrectly");
             if (phase != "running") Reject(() => BridgeJob.Cleanup(job.Id, home));
         }
+        using var stopped = Create();
+        string batch = Directory.CreateDirectory(Path.Combine(stopped.Root,"batch-1")).FullName;
+        string model = Path.Combine(batch,"design.bdb"), results = Path.Combine(batch,"results.json");
+        File.WriteAllText(model,"unchanged");
+        File.WriteAllText(results,"""{"schema_version":2}""");
+        stopped.Record(batch);
+        stopped.Step(0,"verified","verified",verified:new { output_sha256=BridgeEvidence.Hash(model),results_sha256=BridgeEvidence.Hash(results) });
+        stopped.Step(1,"running","second");
+        stopped.Fail(new OperationCanceledException(),false,true);
+        stopped.Dispose();
+        var previous = BridgeJob.Previous(stopped.Id,home);
+        if (BridgeJob.Reusable(previous,new { source_file="fixture.bdb" },[part,part])!=1) throw new Exception("Bad resume prefix");
+        Reject(() => BridgeJob.Reusable(previous,new { source_file="changed" },[part,part]));
+        using var next=Create();
+        next.Reuse(previous,0,Path.Combine(next.Root,"batch-1","design.bdb"));
+        if (next.LastVerified != 1) throw new Exception("No verified evidence reused");
+        File.WriteAllText(results,"changed");
+        using var bad=Create();
+        Reject(() => bad.Reuse(previous,0,Path.Combine(bad.Root,"batch-1","design.bdb")));
         using var crashed = Create();
         crashed.Dispose();
         if ((string?)BridgeJob.Get(crashed.Id, home)["state"] != "timeout_unknown") throw new Exception("Lost gateway");

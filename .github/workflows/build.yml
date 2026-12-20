@@ -47,7 +47,7 @@ jobs:
 
       - name: Headless MCP Selftest (no CSI install required)
         run: |
-          $counts = @{ csibridge = 73; sap2000 = 59; etabs = 60 }
+          $counts = @{ csibridge = 99; sap2000 = 82; etabs = 83 }
           foreach ($product in $counts.Keys) {
             $exe = ".\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe"
             foreach ($profile in 'minimal','results','advanced','analysis','modeling') {
@@ -63,8 +63,8 @@ jobs:
               if (($product -eq 'csibridge' -and $profile -eq 'analysis') -ne [bool]($list -match '^run_bridge_design_batches .*\] RW ')) {
                 throw "Unexpected batch design access for $product $profile"
               }
-              foreach ($tool in 'list_bridge_design_jobs','get_bridge_design_job','cleanup_bridge_design_job') {
-                $mode = if ($tool -eq 'cleanup_bridge_design_job') { 'RW' } else { 'RO' }
+              foreach ($tool in 'list_bridge_design_jobs','get_bridge_design_job','cleanup_bridge_design_job','start_bridge_design_job','resume_bridge_design_job','cancel_bridge_design_job') {
+                $mode = if ($tool -notin 'list_bridge_design_jobs','get_bridge_design_job') { 'RW' } else { 'RO' }
                 if (($product -eq 'csibridge' -and $profile -eq 'analysis') -ne [bool]($list -match "^$tool .*\] $mode ")) {
                   throw "$product $profile $tool mismatch"
                 }

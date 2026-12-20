@@ -33,6 +33,10 @@ public static class CsiBridgeTools
     {
         var prod = com.ProductCfg;
         StructuralTools.Register(server, com);
+        NativeEvidence.Register(server, com);
+        ResultControls.Register(server, com);
+        RevisionTools.Register(server);
+        EngineeringReport.Register(server, com.ProductCfg.Key);
         var designKinds = prod.DesignKinds;
         var resultAliases = new Dictionary<string, string>(CommonResultAliases, StringComparer.OrdinalIgnoreCase);
         foreach (var kv in prod.ExtraResultAliases) resultAliases[kv.Key] = kv.Value;
@@ -40,11 +44,11 @@ public static class CsiBridgeTools
         var outDir = Environment.GetEnvironmentVariable("CSI_MCP_OUT")
             ?? Path.Combine(Path.GetTempPath(), $"{prod.Key}-mcp");
 
-        Dictionary<string, object?> LimitRows(List<Dictionary<string, object?>> rows, int maxRows, string? csvPath, string stem)
+        Dictionary<string, object?> LimitRows(IReadOnlyList<Dictionary<string, object?>> rows, int maxRows, string? csvPath, string stem)
         {
             if (maxRows is < 1 or > 10000) throw new ArgumentException("Use max_rows from 1 to 10000");
             if (rows.Count <= maxRows && string.IsNullOrWhiteSpace(csvPath))
-                return new() { ["count"] = rows.Count, ["rows"] = rows, ["total_rows"] = rows.Count,
+                return new() { ["count"] = rows.Count, ["rows"] = rows.ToList(), ["total_rows"] = rows.Count,
                     ["returned_rows"] = rows.Count, ["truncated"] = false, ["next_cursor"] = null };
             if (csvPath != null && !string.Equals(Path.GetExtension(csvPath), ".csv", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Provide an unused .csv path");
@@ -446,6 +450,28 @@ public static class CsiBridgeTools
                 Handler = a => Task.FromResult<object?>(cleanup ? BridgeJob.Cleanup(RequireStr(a, "job_id")) : BridgeJob.Inspect(RequireStr(a, "job_id")))
             });
         }
+        foreach (string toolName in new[] { "start_bridge_design_job", "resume_bridge_design_job", "cancel_bridge_design_job" })
+        {
+            bool resume = toolName == "resume_bridge_design_job", cancel = toolName == "cancel_bridge_design_job";
+            var properties = new Dictionary<string,JsonObject>();
+            if (resume || cancel) properties["job_id"] = Str("Exact local job ID");
+            if (!cancel)
+            {
+                properties["name"] = Str("Bridge name in the connected saved model");
+                properties["batch_timeout_sec"] = SchemaBuilder.Int("Native deadline in seconds",300);
+            }
+            server.AddTool(new McpToolDef
+            {
+                Name = toolName, Toolset = "bridge",
+                Description = cancel ? "Request cooperative cancellation of one active local job. Check its status for termination." :
+                    resume ? "Start a new job from retained verified batches after checking identity, plan and output hashes." :
+                    "Start sequential background design from an analyzed in-place save. Poll get_bridge_design_job.",
+                InputSchema = SchemaBuilder.Object(properties, cancel ? ["job_id"] : resume ? ["job_id","name"] : ["name"]),
+                Handler = a => cancel ? Task.FromResult<object?>(BridgeJob.Cancel(RequireStr(a,"job_id"))) :
+                    BridgeBatches.Run(com,RequireStr(a,"name"),(int?)a["batch_timeout_sec"] ?? 300,
+                        background:true,resume:resume ? RequireStr(a,"job_id") : null)
+            });
+        }
         server.AddTool(new McpToolDef
         {
             Name = "run_bridge_design_batches", Toolset = "bridge",
@@ -803,8 +829,9 @@ public static class CsiBridgeTools
                 var cols = (CsiBridgeCom.Pick(outDict, "included") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
                 var data = CsiBridgeCom.Pick(outDict, "tabledata") as List<object?> ?? [];
                 var num = Convert.ToInt32(CsiBridgeCom.Pick(outDict, "number") ?? 0);
-                var rows = CsiBridgeCom.RowsFromFlat(cols, data, num);
-                rows = ApplyRowFilterAndSort(rows, args["filter"] as JsonObject, GetStrOpt(args, "sort_by"), GetBool(args, "descending", false));
+                var rows = CsiBridgeCom.ViewFromFlat(cols, data, num);
+                if (args["filter"] != null || args["sort_by"] != null)
+                    rows = ApplyRowFilterAndSort(rows.ToList(), args["filter"] as JsonObject, GetStrOpt(args, "sort_by"), GetBool(args, "descending", false));
 
                 int totalFiltered = rows.Count;
                 int cursor = Math.Max(0, GetInt(args, "cursor", 0));
@@ -980,7 +1007,7 @@ public static class CsiBridgeTools
                     callArgs["ItemTypeElm"] = ItemTypes[GetStr(args, "item_type", "Group")];
 
                 var outDict = com.Checked($"Results.{fn}", callArgs).Outputs;
-                var rows = CsiBridgeCom.RowsFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
+                var rows = CsiBridgeCom.ViewFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
                 var limit = GetInt(args, "max_rows", 500);
                 var offset = GetIntOpt(args, "cursor");
                 var res = offset.HasValue ? Page(rows, offset.Value, limit) : LimitRows(rows, limit, GetStrOpt(args, "csv_path"), fn);
@@ -1172,7 +1199,7 @@ public static class CsiBridgeTools
                     _ => throw new CsiError($"Unknown kind {kind}")
                 };
 
-                var rows = CsiBridgeCom.RowsFromColumns(inv.Outputs, CsiBridgeCom.CountKey(inv.Outputs));
+                var rows = CsiBridgeCom.ViewFromColumns(inv.Outputs, CsiBridgeCom.CountKey(inv.Outputs));
                 var limit = GetInt(args, "max_rows", 500);
                 var res = GetIntOpt(args, "cursor") is int offset ? Page(rows, offset, limit)
                     : LimitRows(rows, limit, GetStrOpt(args, "csv_path"), $"bridge_super_{kind}");
@@ -1342,10 +1369,10 @@ public static class CsiBridgeTools
         });
     }
 
-    internal static Dictionary<string, object?> Page(List<Dictionary<string, object?>> rows, int offset, int limit)
+    internal static Dictionary<string, object?> Page(IReadOnlyList<Dictionary<string, object?>> rows, int offset, int limit)
     {
         if (offset < 0 || limit is < 1 or > 10000) throw new ArgumentException("Invalid page");
-        var page = rows.Skip(offset).Take(limit).ToList();
+        var page = Enumerable.Range(offset, Math.Min(limit, Math.Max(0, rows.Count-offset))).Select(i=>rows[i]).ToList();
         bool more = offset + page.Count < rows.Count;
         return new() { ["rows"] = page, ["cursor"] = offset, ["total_rows"] = rows.Count,
             ["returned_rows"] = page.Count, ["truncated"] = more, ["next_cursor"] = more ? offset + page.Count : null };

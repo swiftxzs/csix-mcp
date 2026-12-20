@@ -53,7 +53,7 @@ public sealed class ToolBaker
         return Path.Combine(_dir, safe + ".json");
     }
 
-    public BakedToolDef Save(string name, string description, List<string> parameters, List<BakedStep> steps, string? product = null)
+    public BakedToolDef Save(string name, string description, List<string> parameters, List<BakedStep> steps, string? product = null, bool createOnly = false)
     {
         if (!Regex.IsMatch(name, @"^[\w-]{1,100}$") || steps.Count > 100 ||
             parameters.Distinct().Count() != parameters.Count || parameters.Any(k => !Regex.IsMatch(k, @"^\w+$")))
@@ -71,7 +71,8 @@ public sealed class ToolBaker
             Steps = steps,
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
-        File.WriteAllText(FileFor(name), JsonSerializer.Serialize(def, JsonOpts), new UTF8Encoding(false));
+        using var output = new FileStream(FileFor(name),createOnly ? FileMode.CreateNew : FileMode.Create,FileAccess.Write,FileShare.None);
+        JsonSerializer.Serialize(output,def,JsonOpts);
         return def;
     }
 

@@ -4,7 +4,7 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 
 namespace CSiBridge.Mcp;
 
-internal static class StructuralTools
+internal static partial class StructuralTools
 {
     static readonly StringComparer CI = StringComparer.OrdinalIgnoreCase;
     internal static void Register(McpServer server, CsiBridgeCom com)
@@ -31,6 +31,7 @@ internal static class StructuralTools
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => Task.FromResult<object?>(ConfigurationDoctor.Inspect(server.Options.ToolTimeoutSeconds))
         });
+        Spatial(server,com);
         Add("query_objects", "Page through joints, frames or areas. Filter by names, section, material, group, story or global joint bounds in current units.",
             a => Query(com, a, false), SchemaBuilder.Object(new()
             {
@@ -93,7 +94,7 @@ internal static class StructuralTools
     static int Limit(JsonObject args) => ((int?)args["limit"] ?? 100) is >= 1 and <= 1000 and var n
         ? n : throw new ArgumentException("limit must be 1..1000");
 
-    static object Query(CsiBridgeCom com, JsonObject a, bool one)
+    static object Query(CsiBridgeCom com, JsonObject a, bool one, bool intersect = false)
     {
         var kind = (string?)a["kind"] ?? "frame";
         var type = kind switch { "point" => "PointObj", "frame" => "FrameObj", "area" => "AreaObj", _ => throw new ArgumentException("Unknown kind") };
@@ -161,7 +162,7 @@ internal static class StructuralTools
             if (one || bounds != null || kind == "point")
             {
                 var coords = joints.Select(j => Position(com, j)).ToArray();
-                if (bounds != null && !coords.Any(p => Enumerable.Range(0, 3).All(k => p[k] >= bounds[k] && p[k] <= bounds[k + 3]))) continue;
+                if (bounds != null && !(intersect && kind == "frame" && Intersects(coords[0], coords[1], bounds)) && !coords.Any(p => Enumerable.Range(0, 3).All(k => p[k] >= bounds[k] && p[k] <= bounds[k + 3]))) continue;
                 row["coordinates"] = coords;
             }
             rows.Add(row);

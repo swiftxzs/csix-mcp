@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "product": "csibridge",
+  "build": "27.1.0.3731",
+  "example": "Example 1-005a",
+  "manual": "Frames/Problem 1-005.pdf",
+  "revision": 0,
+  "model_sha256": "B6F5ECF0645C586EBBA211ECFDF88006AA13037A8EE441CDFE2604635D786C52",
+  "document_sha256": "E2C6B083C82AF37D03CBDABA3032070173E545B80FA5159AC9117F81FCDBB8A0",
+  "solver": "installed fixture settings",
+  "settings": {},
+  "precision": "half last printed unit, no relative allowance",
+  "checks": [
+    {
+      "Case": "1",
+      "Object": "1",
+      "Station": null,
+      "Field": "F3",
+      "Units": "kip",
+      "Expected": 6.293,
+      "Actual": 6.293402694206136,
+      "Error": 0.0004026942061354788,
+      "AbsoluteTolerance": 0.0005,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 3
+    },
+    {
+      "Case": "1",
+      "Object": "1",
+      "Station": null,
+      "Field": "M2",
+      "Units": "kip-in",
+      "Expected": -906.25,
+      "Actual": -906.249999079186,
+      "Error": 9.208140454575187E-07,
+      "AbsoluteTolerance": 0.0005,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 3
+    }
+  ]
+}

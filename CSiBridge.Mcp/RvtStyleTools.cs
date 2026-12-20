@@ -647,6 +647,8 @@ public static class RvtStyleTools
         });
 
         // --- Batch Execution ---
+        var suggestions = new WorkflowSuggestions();
+        suggestions.Register(server, baker, com.ProductCfg.Key);
         server.AddTool(new McpToolDef
         {
             Name = "batch_execute",
@@ -682,6 +684,7 @@ public static class RvtStyleTools
 
                 bool stopOnError = GetBool(args, "stop_on_error", true);
                 var outcome = await ToolBaker.ExecutePlan(server, validated, 1, _ => !stopOnError);
+                if (outcome["ok"] is true && cp == null) suggestions.Observe(validated);
                 outcome["checkpoint"] = cp;
                 return outcome;
             }

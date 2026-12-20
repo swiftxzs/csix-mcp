@@ -1059,13 +1059,28 @@ public sealed class CsiBridgeCom : IDisposable
         return null;
     }
 
-    public static List<Dictionary<string, object?>> RowsFromFlat(List<string> fields, List<object?> data, int count)
+    // CSI materializes arrays. Project one row at a time for paging and CSV.
+    private sealed class RowView(int count, Func<int, Dictionary<string, object?>> at)
+        : IReadOnlyList<Dictionary<string, object?>>
+    {
+        public int Count => count;
+        public Dictionary<string, object?> this[int i] => i >= 0 && i < count ? at(i) : throw new ArgumentOutOfRangeException(nameof(i));
+        public IEnumerator<Dictionary<string, object?>> GetEnumerator()
+        {
+            for (int i=0;i<count;i++) yield return at(i);
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    public static List<Dictionary<string, object?>> RowsFromFlat(List<string> fields, List<object?> data, int count) =>
+        ViewFromFlat(fields,data,count).ToList();
+
+    internal static IReadOnlyList<Dictionary<string, object?>> ViewFromFlat(List<string> fields, List<object?> data, int count)
     {
         if (count < 0 || (count > 0 && fields.Count == 0) || (long)count * fields.Count != data.Count)
             throw new CsiError("Table dimensions disagree with record count", CsiErrorCode.VERIFICATION_FAILED);
-        var rows = new List<Dictionary<string, object?>>(count);
         int width = fields.Count;
-        for (int i = 0; i < count; i++)
+        return new RowView(count, i =>
         {
             var row = new Dictionary<string, object?>(width, StringComparer.Ordinal);
             for (int j = 0; j < width; j++)
@@ -1073,12 +1088,14 @@ public sealed class CsiBridgeCom : IDisposable
                 int idx = i * width + j;
                 row[fields[j]] = idx < data.Count ? data[idx] : "";
             }
-            rows.Add(row);
-        }
-        return rows;
+            return row;
+        });
     }
 
-    public static List<Dictionary<string, object?>> RowsFromColumns(Dictionary<string, object?> outputs, string? countKey)
+    public static List<Dictionary<string, object?>> RowsFromColumns(Dictionary<string, object?> outputs, string? countKey) =>
+        ViewFromColumns(outputs,countKey).ToList();
+
+    internal static IReadOnlyList<Dictionary<string, object?>> ViewFromColumns(Dictionary<string, object?> outputs, string? countKey)
     {
         int n = countKey is not null && outputs.TryGetValue(countKey, out var cv) && cv is int ci ? ci : 0;
         var cols = new Dictionary<string, List<object?>>(StringComparer.Ordinal);
@@ -1092,14 +1109,12 @@ public sealed class CsiBridgeCom : IDisposable
 
         if (n < 0 || n > 0 && cols.Count == 0)
             throw new CsiError("Missing result columns", CsiErrorCode.VERIFICATION_FAILED);
-        var rows = new List<Dictionary<string, object?>>(n);
-        for (int i = 0; i < n; i++)
+        return new RowView(n, i =>
         {
             var row = new Dictionary<string, object?>(cols.Count, StringComparer.Ordinal);
             foreach (var (k, list) in cols)
                 row[k] = list[i];
-            rows.Add(row);
-        }
-        return rows;
+            return row;
+        });
     }
 }

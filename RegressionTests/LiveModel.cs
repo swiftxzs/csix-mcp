@@ -5,7 +5,7 @@ using System.Diagnostics;
 
 internal static class LiveModel
 {
-    internal static bool IsBridgeSuite(string suite) => suite is "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
+    internal static bool IsBridgeSuite(string suite) => suite is "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
         "--design-full" or "--design-slab" or "--design-steel" or "--design-u" or "--design-precast" or
         "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel" or "--sample-box" or "--sample-tee" or "--sample-precast";
 
@@ -40,7 +40,7 @@ internal static class LiveModel
         {
             Console.WriteLine($"Starting {name}");
             var arguments = JsonSerializer.SerializeToNode(input ?? new {})!.AsObject();
-            if (name is "run_analysis" or "run_bridge_design_batches") arguments["confirm_execution"] = true;
+            if (name is "run_analysis" or "run_bridge_design_batches" or "start_bridge_design_job" or "resume_bridge_design_job" or "cancel_bridge_design_job") arguments["confirm_execution"] = true;
             if (name is "new_blank_model" or "new_bridge_model" or "open_model" ||
                 name == "disconnect" && (bool?)arguments["close_app"] == true)
             {
@@ -238,6 +238,49 @@ internal static class LiveModel
                         }
                         throw new Exception("Expected native timeout");
                     }
+                    if (suite == "--batch-restart")
+                    {
+                        async Task<JsonNode> Poll(string jobId, bool interrupt)
+                        {
+                            using var observer = Process.Start(start)!;
+                            try
+                            {
+                                var timer = Stopwatch.StartNew();
+                                while (timer.Elapsed.TotalMinutes < 30)
+                                {
+                                    await Task.Delay(1500);
+                                    await observer.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+                                    {
+                                        jsonrpc = "2.0", id = ++id, method = "tools/call",
+                                        @params = new { name = "get_bridge_design_job", arguments = new { job_id = jobId } }
+                                    }));
+                                    var response = JsonNode.Parse((await observer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)))!)!;
+                                    var status = JsonNode.Parse((string)response["result"]!["content"]![0]!["text"]!)!;
+                                    if ((string?)status["job_id"] != jobId) throw new Exception(status.ToJsonString());
+                                    if ((bool?)status["active"] == false) return status;
+                                    if (interrupt && (int?)status["last_verified_batch"] == 1 && (string?)status["state"] == "running")
+                                    {
+                                        await Call("cancel_bridge_design_job", new { job_id = jobId });
+                                        interrupt = false;
+                                    }
+                                }
+                                throw new TimeoutException(jobId);
+                            }
+                            finally { observer.StandardInput.Close(); await observer.WaitForExitAsync(); }
+                        }
+                        string original = (string)(await Call("start_bridge_design_job", new { name }))["job_id"]!;
+                        Console.WriteLine("Original " + original);
+                        var stopped = await Poll(original, true);
+                        if ((string?)stopped["state"] != "cancelled" || (int?)stopped["last_verified_batch"] != 1)
+                            throw new Exception("Bad cancellation " + stopped["state"]);
+                        string resumed = (string)(await Call("resume_bridge_design_job", new { name, job_id = original }))["job_id"]!;
+                        Console.WriteLine("Replacement " + resumed);
+                        var completed = await Poll(resumed, false);
+                        if ((string?)completed["batches"]?[0]?["verification"]?["reused_from"] != original ||
+                            (bool?)completed["coverage_verified"] != true || (int?)completed["last_verified_batch"] != 5 ||
+                            !bytes.SequenceEqual(File.ReadAllBytes(path))) throw new Exception("Invalid restart evidence");
+                        return;
+                    }
                     var report = await Call("run_bridge_design_batches", new { name });
                     var job = await Call("get_bridge_design_job", new { job_id = (string)report["job_id"]! });
                     if ((bool?)job["coverage_verified"] != true || (bool?)job["active"] != false ||
@@ -340,6 +383,19 @@ internal static class LiveModel
                 if (keys.Length < 2) throw new Exception("Missing bridge design result tables");
                 return;
             }
+            if (suite=="--generate")
+            {
+                await Api("PropMaterial.SetMaterial","TestSteel",1);
+                await Api("PropFrame.SetRectangle","R","TestSteel",0.3,0.2);
+                var sections=await Api("PropFrame.GetNameList");
+                var request=new JsonObject { ["kind"]="truss",["width"]=4,["height"]=3,["bays"]=2,
+                    ["section"]=(string)sections["MyName"]![0]! };
+                var preview=await Call("preview_structure",request);
+                request["approved_plan"]=(string)preview["approved_plan"]!;
+                var created=await Call("generate_structure",request);
+                if (created["frames"]!.AsArray().Count!=9) throw new Exception("Missing truss members");
+                return;
+            }
             await Call("snapshot_model_state");
             var frame = await Api("FrameObj.AddByCoord", 0, 0, 0, 0, 0, 3, "");
             string member = (string)frame["Name"]!;
@@ -351,6 +407,23 @@ internal static class LiveModel
             await Api("PointObj.SetLoadForce", top, load, new[] { 10d, 0, -20, 0, 0, 0 }, true);
             if (suite == "--inspection")
             {
+                var selection=await Call("get_selection");
+                string session=(string)selection["provenance"]!["model_session"]!;
+                foreach(bool selected in new[]{true,false})
+                {
+                    var response=await Call("select_objects",new {model_session=session,frames=new[]{member},selected});
+                    if(response["selection"]!.AsArray().Count!=(selected?1:0)) throw new Exception("Selection mismatch");
+                }
+                var profile=await Call("get_model_profile");
+                var distance=await Call("measure_distance",new {first=bottom,second=top});
+                var quantities=await Call("material_takeoff");
+                Console.WriteLine(quantities);
+                var levels=await Call("group_by_elevation",new {tolerance=0.001});
+                var region=await Call("inspect_model_region",new {bounds=new[]{-1,-1,1,1,1,2}});
+                if ((int?)profile["frames"]!=1 || (double?)distance["distance"]!=3 ||
+                    (double?)quantities["totalLength"]!=3 || (int?)quantities["count"]!=1 ||
+                    levels["groups"]!.AsArray().Count!=2 || region["rows"]!.AsArray().Count!=1)
+                    throw new Exception("Spatial inspection mismatch");
                 var area = await Api("AreaObj.AddByCoord", 3, new double[]{0,3,0}, new double[]{0,0,3}, new double[]{3,3,3}, "");
                 var isolated = await Api("PointObj.AddCartesian", 5d, 5d, 5d, "");
                 var areaInfo = await Call("get_object_properties", new {kind="area",name=(string)area["Name"]!});
@@ -491,6 +564,12 @@ internal static class LiveModel
                     double ea = (double)props["Area"]! * (double)elastic["E"]!;
                     var displacement = await Call("get_results", new { function="joint_displ", item_type="Object", name=top, cases });
                     var axial = await Call("get_results", new { function="frame_force", item_type="Object", name=member, cases });
+                    var controls=await Call("get_force_envelope",new {name=member,scope="Object",cases,components=new[]{"P"}});
+                    var critical=await Call("get_critical_results",new {name=top,scope="Object",cases,function="JointDispl",components=new[]{"U3"}});
+                    if (controls["controls"]!.AsArray().Count!=2 ||
+                        controls["controls"]!.AsArray().Any(x=>Math.Abs((double)x!["Value"]!+20)>1e-5) ||
+                        (double)critical["controls"]![0]!["Value"]! != (double)displacement["rows"]![0]!["U3"]!)
+                        throw new Exception("Signed control mismatch");
                     double dz = (double)displacement["rows"]![0]!["U3"]!;
                     Console.WriteLine($"AXIAL displacement {dz:R} expected {-60/ea:R}");
                     if (!(ea > 0 && double.IsFinite(ea) && Math.Abs(dz + 60 / ea) <= (60 / ea) * 1e-4) ||

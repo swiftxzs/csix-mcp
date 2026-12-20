@@ -4,6 +4,27 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 
+if (args is ["--published" or "--published-extra", var productKey, var destination])
+{
+    await PublishedChecks.Run(ProductConfig.Resolve(productKey), destination, args[0] == "--published-extra");
+    return;
+}
+if (args is ["--compare-bridge", var completedId, var referenceFolder, var outputFolder])
+{
+    BridgeComparison.Run(completedId,referenceFolder,outputFolder);
+    return;
+}
+if (args is ["--small-reference", var original, var size, var reverse])
+{
+    await BridgeReference.Small(original, int.Parse(size), bool.Parse(reverse));
+    return;
+}
+if (args is ["--bridge-reference", var jobId, var timeLimit])
+{
+    await BridgeReference.Run(jobId, int.Parse(timeLimit));
+    return;
+}
+
 if (args is ["--check-bridge-tables", .. var folders])
 {
     BridgeEvidenceChecks.Replay(folders);
@@ -28,10 +49,34 @@ if (args is ["--plugin-build"])
     return;
 }
 
-if (args is [var suite, var productName] && (suite is "--live" or "--advanced" or "--inspection" || LiveModel.IsBridgeSuite(suite)))
+if (args is [var suite, var productName] && (suite is "--generate" or "--live" or "--advanced" or "--inspection" || LiveModel.IsBridgeSuite(suite)))
 {
     await LiveModel.Run(ProductConfig.Resolve(productName), args[0]);
     Console.WriteLine($"{args[0]} {productName} passed.");
+    return;
+}
+
+if (args is ["--benchmark-projection", "stream" or "materialize", var rowCountText])
+{
+    int n=int.Parse(rowCountText,System.Globalization.CultureInfo.InvariantCulture);
+    if (n is <1 or >1000000) throw new ArgumentOutOfRangeException(nameof(size));
+    var fields=Enumerable.Range(0,8).Select(i=>"Field"+i).ToList();
+    var data=Enumerable.Range(0,n*fields.Count).Select(i=>(object?)(double)i).ToList();
+    GC.Collect();
+    long initial=GC.GetTotalMemory(true), allocated=GC.GetAllocatedBytesForCurrentThread();
+    var clock=Stopwatch.StartNew();
+    IReadOnlyList<Dictionary<string,object?>> rows=args[1]=="stream"
+        ? CsiBridgeCom.ViewFromFlat(fields,data,n) : CsiBridgeCom.RowsFromFlat(fields,data,n);
+    double sum=0;
+    foreach(var row in rows) foreach(var value in row.Values) sum+=(double)value!;
+    clock.Stop();
+    long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
+    long live=GC.GetTotalMemory(true)-initial;
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { mode=args[1], n, fields=fields.Count, sum,
+        elapsed_ms=clock.Elapsed.TotalMilliseconds, allocated_bytes=bytes, live_bytes=live,
+        peak_working_set=Process.GetCurrentProcess().PeakWorkingSet64 }));
+    GC.KeepAlive(data);
+    GC.KeepAlive(rows);
     return;
 }
 
@@ -119,6 +164,7 @@ try
     await EngineeringChecks.Run(temp.FullName);
     BridgeEvidenceChecks.Run(temp.FullName);
     BridgeJobChecks.Run(temp.FullName);
+    ComparisonChecks.Run();
     await BudgetChecks.Run();
     await TestDeadlines();
     await TestRequests();

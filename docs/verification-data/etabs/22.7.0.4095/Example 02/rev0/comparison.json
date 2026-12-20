@@ -1,0 +1,190 @@
+{
+  "schema_version": 1,
+  "product": "etabs",
+  "build": "22.7.0.4095",
+  "example": "Example 02",
+  "manual": "Example 02.pdf",
+  "revision": 0,
+  "model_sha256": "5B960D018FA6B6541B3CFDCB01B8CFE82FBD2BC327DDBA18FDCA311CAA115CB4",
+  "document_sha256": "6C61D8149FA58E3937E4523452D1E8CC3CCA2EC750DB8F52F137DCDA20DCD0FE",
+  "solver": "installed fixture settings",
+  "settings": {
+    "GetDampConstant": {
+      "Damp": 0.05
+    },
+    "GetModalComb": {
+      "MyType": 1,
+      "F1": 1,
+      "F2": 0,
+      "Td": 0
+    },
+    "GetDirComb": {
+      "MyType": 1,
+      "SF": 0
+    },
+    "GetLoads": {
+      "NumberLoads": 1,
+      "LoadName": [
+        "U1"
+      ],
+      "Func": [
+        "RSFUNC1"
+      ],
+      "SF": [
+        386.4
+      ],
+      "CSys": [
+        "Global"
+      ],
+      "Ang": [
+        90
+      ]
+    },
+    "GetModalCase": {
+      "ModalCase": "Modal"
+    }
+  },
+  "precision": "half last printed unit, no relative allowance",
+  "checks": [
+    {
+      "Case": "Modal",
+      "Object": "mode 1",
+      "Station": null,
+      "Field": "Period",
+      "Units": "s",
+      "Expected": 0.4414,
+      "Actual": 0.4413500023209368,
+      "Error": 4.999767906321839E-05,
+      "AbsoluteTolerance": 5E-05,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 2
+    },
+    {
+      "Case": "Modal",
+      "Object": "mode 1",
+      "Station": null,
+      "Field": "Derived eigenvalue",
+      "Units": "1/s^2",
+      "Expected": 202.62595701672043,
+      "Actual": 202.67186797783248,
+      "Error": 0.045910961112042514,
+      "AbsoluteTolerance": 0.04591309270188049,
+      "RelativeTolerance": 0,
+      "Outcome": "provisional",
+      "Page": 2
+    },
+    {
+      "Case": "Modal",
+      "Object": "mode 2",
+      "Station": null,
+      "Field": "Period",
+      "Units": "s",
+      "Expected": 0.1575,
+      "Actual": 0.157515787783255,
+      "Error": 1.578778325500574E-05,
+      "AbsoluteTolerance": 5E-05,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 2
+    },
+    {
+      "Case": "Modal",
+      "Object": "mode 2",
+      "Station": null,
+      "Field": "Derived eigenvalue",
+      "Units": "1/s^2",
+      "Expected": 1591.4706013346408,
+      "Actual": 1591.151591613939,
+      "Error": 0.3190097207018425,
+      "AbsoluteTolerance": 1.0109388986572867,
+      "RelativeTolerance": 0,
+      "Outcome": "provisional",
+      "Page": 2
+    },
+    {
+      "Case": "Modal",
+      "Object": "mode 3",
+      "Station": null,
+      "Field": "Period",
+      "Units": "s",
+      "Expected": 0.109,
+      "Actual": 0.10900412974609984,
+      "Error": 4.129746099840181E-06,
+      "AbsoluteTolerance": 5E-05,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 2
+    },
+    {
+      "Case": "Modal",
+      "Object": "mode 3",
+      "Station": null,
+      "Field": "Derived eigenvalue",
+      "Units": "1/s^2",
+      "Expected": 3322.819426341001,
+      "Actual": 3322.567653483332,
+      "Error": 0.2517728576690388,
+      "AbsoluteTolerance": 3.050557035926886,
+      "RelativeTolerance": 0,
+      "Outcome": "provisional",
+      "Page": 2
+    },
+    {
+      "Case": "SPEC2",
+      "Object": "1",
+      "Station": 0,
+      "Field": "M3",
+      "Units": "kip-in",
+      "Expected": 11730,
+      "Actual": 11729.775737960937,
+      "Error": 0.2242620390625234,
+      "AbsoluteTolerance": 0.5,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 3
+    },
+    {
+      "Case": "SPEC2",
+      "Object": "3",
+      "Station": null,
+      "Field": "U2",
+      "Units": "in",
+      "Expected": 0.955,
+      "Actual": 0.955246105472911,
+      "Error": 0.0002461054729110401,
+      "AbsoluteTolerance": 0.0005,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 3
+    },
+    {
+      "Case": "SPEC2",
+      "Object": "5",
+      "Station": null,
+      "Field": "U2",
+      "Units": "in",
+      "Expected": 1.716,
+      "Actual": 1.7155304700900964,
+      "Error": 0.00046952990990356547,
+      "AbsoluteTolerance": 0.0005,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 3
+    },
+    {
+      "Case": "SPEC2",
+      "Object": "7",
+      "Station": null,
+      "Field": "U2",
+      "Units": "in",
+      "Expected": 2.139,
+      "Actual": 2.1389387714712496,
+      "Error": 6.122852875023455E-05,
+      "AbsoluteTolerance": 0.0005,
+      "RelativeTolerance": 0,
+      "Outcome": "matched",
+      "Page": 3
+    }
+  ]
+}
