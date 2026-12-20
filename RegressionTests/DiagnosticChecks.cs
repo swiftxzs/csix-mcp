@@ -13,7 +13,7 @@ internal static class DiagnosticChecks
     static void Reject(Action action)
     {
         try { action(); }
-        catch (Exception e) when (e is InvalidDataException or CsiError or IOException) { return; }
+        catch (Exception e) when (e is InvalidDataException or CsiError or IOException or ArgumentException) { return; }
         throw new Exception("Invalid diagnostic evidence accepted");
     }
 
@@ -58,6 +58,19 @@ internal static class DiagnosticChecks
         foreach(bool partial in new[]{false,true})
         {
             string id=Make(partial);
+            JsonNode Query(JsonObject args) => JsonSerializer.SerializeToNode(BridgeDiagnostics.Envelope(id,args,home))!;
+            Reject(()=>Query(new()));
+            Reject(()=>Query(new(){["batch"]=partial?2:3}));
+            Reject(()=>Query(new(){["batch"]=1,["limit"]=101}));
+            Reject(()=>Query(new(){["batch"]=1,["field"]="ratio"}));
+            var page=Query(new(){["batch"]=1,["limit"]=1});
+            Check((int?)page["next_cursor"]==1 && (int?)page["total"]==2 && (bool?)page["combined_report"]==false &&
+                (bool?)page["job_coverage_verified"]==!partial, "Envelope page or scope");
+            var filtered=Query(new(){["batch"]=1,["field"]="DemandMin",["station"]="0",["girder"]="G",["side"]="After"});
+            var first=filtered["controls"]![0]!;
+            Check((int?)filtered["total"]==1 && (double?)first["Value"]==-4 && (double?)first["Associated"]!["ResistNeg"]==0 &&
+                (int?)first["Sources"]![0]!["Batch"]==1 && (int?)Query(new(){["batch"]=1,["station"]="123"})["total"]==0,
+                "Envelope filters and source");
             var result=JsonSerializer.SerializeToNode(BridgeDiagnostics.Export(id,home))!;
             var report=JsonNode.Parse(File.ReadAllBytes((string)result["json"]!))!;
             Check((bool?)report["combined_report"]==false && (bool?)report["coverage_verified"]==!partial &&
@@ -84,6 +97,7 @@ internal static class DiagnosticChecks
             Check(count==controls.Count,"Incomplete CSV");
             File.AppendAllText(Path.Combine(home,id,"batch-1","results.json")," ");
             Reject(()=>BridgeDiagnostics.Export(id,home));
+            Reject(()=>Query(new(){["batch"]=1}));
         }
         Reject(()=>BridgeDiagnostics.Export(Make(wrongUnits:true),home));
         Reject(()=>BridgeDiagnostics.Export(Make(missing:true),home));
@@ -92,6 +106,13 @@ internal static class DiagnosticChecks
         BridgeControls.Record row=new(1,"a",1,"service","A","",3,new());
         var tied=BridgeDiagnostics.PerBatch(key,[row,row with {Batch=2},row with {Combo="B"},row with {Batch=2,Combo="B"}],batches).ToArray();
         Check(tied.Length==2 && tied.All(c=>c.Ties==2 && c.Sources.Length==2),"Duplicate service traces or lost ties");
-        Console.WriteLine("Bridge diagnostic exports passed.");
+        var summary=JsonSerializer.SerializeToNode(NativeEvidence.RequestSummary("B",["R","S","T"],[4,4,1],
+            [new(){["BridgeObj"]="Other",["DesReqName"]="R",["Status"]="0"},
+             new(){["BridgeObj"]="B",["DesReqName"]="R",["Status"]="2",["Message"]="missing input"}],null))!;
+        Check((string?)summary[0]!["result_state"]=="station_issues" &&
+            (int?)summary[0]!["station_issues"]![0]!["source_row"]==2 &&
+            (string?)summary[1]!["result_state"]=="no_visible_rows" &&
+            (string?)summary[2]!["result_state"]=="request_incomplete","Native bridge status mapping");
+        Console.WriteLine("Bridge diagnostic exports, request status and envelope queries passed.");
     }
 }

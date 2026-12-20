@@ -1,6 +1,6 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v2.6.2 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
+**Current baseline** - v2.6.3 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
 
 **Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
@@ -14,7 +14,8 @@
 | v2.6.0 | Sequential job recovery | [Validation record](verification.md#v260-bridge-recovery) |
 | v2.6.1 | [Staged construction validation](verification.md#v261-staged-construction) | Implemented and tested |
 | v2.6.2 | [Moving load and prestress audits](verification.md#v262-load-audits) | Implemented and tested |
-| v2.6.x | Bridge design diagnostics and product-specific tools | High |
+| v2.6.3 | [Request diagnostics and per-batch envelopes](verification-data/README.md#v263-box-partition-review) | Combined reporting withheld |
+| v2.6.x | SAP2000 and ETABS engineering tools | High |
 | v2.7.x | Selection, visual inspection, quantities, reporting and validated scope expansion | Medium |
 | v2.8.x | Reviewed workflow suggestions, caching, benchmarks and response size | Medium |
 | v3.0 | Consistent workflows across all three products with explicit capability limits | Long term |

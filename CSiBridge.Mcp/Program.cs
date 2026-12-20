@@ -51,7 +51,7 @@ internal static class Program
             Profiles[profile].UnionWith(["get_force_envelope", "get_critical_results", "compare_models", "compare_analysis_results", "check_equilibrium"]);
         Profiles["modeling"].UnionWith(["preview_structure", "generate_structure", "select_objects"]);
         foreach (string profile in new[] { "analysis", "results" })
-            Profiles[profile].UnionWith(["export_bridge_design_diagnostics", "get_bridge_design_status", "get_bridge_design_diagnostics", "get_bridge_design_results",
+            Profiles[profile].UnionWith(["get_bridge_envelope", "export_bridge_design_diagnostics", "get_bridge_design_status", "get_bridge_design_diagnostics", "get_bridge_design_results",
                 "get_bridge_rating_results", "inspect_construction_stages", "inspect_moving_loads", "inspect_prestress",
                 "get_story_drifts", "get_story_forces", "get_story_stiffness", "get_diaphragm_assignments", "get_mass_rigidity_centers",
                 "get_pier_spandrel_results", "get_modal_mass_participation", "get_hinge_states", "get_buckling_modes",
@@ -285,7 +285,7 @@ internal static class Program
         if (!server.TryGetTool(toolName, out _)) throw new ArgumentException("Unknown or disabled tool");
         var reply = await server.HandleToolsCallAsync(new JsonObject { ["name"] = toolName, ["arguments"] = parsed }, async () =>
         {
-            if (toolName is not ("export_bridge_design_diagnostics" or "export_engineering_report" or "cancel_bridge_design_job" or "compare_models" or "compare_analysis_results" or "check_equilibrium" or "list_bridge_design_jobs" or "get_bridge_design_job" or "cleanup_bridge_design_job" or "configuration_doctor" or "connect" or "switch_target" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "inspect_api" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records" or "verify_ledger_integrity" or "save_baked_tool" or "delete_baked_tool")
+            if (toolName is not ("get_bridge_envelope" or "export_bridge_design_diagnostics" or "export_engineering_report" or "cancel_bridge_design_job" or "compare_models" or "compare_analysis_results" or "check_equilibrium" or "list_bridge_design_jobs" or "get_bridge_design_job" or "cleanup_bridge_design_job" or "configuration_doctor" or "connect" or "switch_target" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "inspect_api" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records" or "verify_ledger_integrity" or "save_baked_tool" or "delete_baked_tool")
                 && (bool?)parsed["plan_only"] != true)
                 await com.Sta.RunAsync(() => com.Connect("attach"));
         });

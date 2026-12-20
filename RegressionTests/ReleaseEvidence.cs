@@ -135,7 +135,7 @@ internal static class ReleaseEvidence
         var audit=JsonNode.Parse(File.ReadAllBytes(Path.Combine(root,"control-audit.json")))!;
         var runs=audit["runs"]!.AsArray();
         Require((int?)audit["schema_version"]==1 && (bool?)audit["combined_report"]==false &&
-            (string?)audit["basis"]=="provisional_exact_displayed_decimal" && runs.Count==9,
+            (string?)audit["basis"]=="provisional_exact_displayed_decimal" && runs.Count==10,
             "Invalid independent control audit");
         var entries=files.Select(path=>JsonNode.Parse(File.ReadAllBytes(path))!).ToList();
         foreach(var entry in entries)
@@ -229,6 +229,34 @@ internal static class ReleaseEvidence
                     JsonNode.DeepEquals(original["source"],entry["source"]),"Changed paired reference");
             }
         }
+        // Compare identical input and reference hashes across both box partition sizes.
+        var split=entries.Single(e=>(string?)e["order"]=="original" &&
+            (string?)e["reference_job_id"]!=(string?)e["job_id"] &&
+            e["batches"]![0]!["assignments"]!.ToJsonString().Contains("MultiCell"));
+        var baseline=observations[(string)split["reference_job_id"]!];
+        var separated=observations[(string)split["job_id"]!];
+        Require(baseline.Count==480 && separated.Count==baseline.Count,"Incomplete paired box controls");
+        int recovered=0;
+        foreach(var (location,before) in baseline)
+        {
+            var original=JsonSerializer.Deserialize<string[]>(before)!;
+            var after=JsonSerializer.Deserialize<string[]>(separated[location])!;
+            Require(original.Take(4).SequenceEqual(after.Take(4)) && original[5]==after[5],
+                "Paired box value or reference changed");
+            if (original[4]!="provisional_control_difference")
+            {
+                Require(original[4]==after[4],"Unexpected change in box control classification");
+                continue;
+            }
+            var key=JsonSerializer.Deserialize<string[]>(location)!;
+            Require(key[1] is "6" or "12" or "18" && key[2]=="Before" && key[6]=="DemandMin" &&
+                after[4]=="provisional_additional_ties" && after.Skip(6).Count()==3 &&
+                after.Skip(6).Contains(System.Text.RegularExpressions.Regex.Replace(original[5],@"^b0:r[0-9]+ ","")),
+                "Uninterrupted flexure controller missing from split batch ties");
+            recovered++;
+        }
+        Require(recovered==12,"Unexpected number of box controller changes");
+        Console.WriteLine($"Paired box run recovered {recovered} reference controllers among ties. Equivalence remains unverified.");
         foreach(var entry in entries.Where(e=>(string?)e["order"]=="reverse"))
         {
             var before=observations[(string)entry["reference_job_id"]!];

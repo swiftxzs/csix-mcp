@@ -17,6 +17,14 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+## v2.6.3 request diagnostics and batch envelopes
+
+The development build opened temporary copies of the first solved batch from each retained v2.6.0 box, tee and precast test job in separate CSiBridge sessions. Both status and diagnostics returned three requests and eight visible station rows per request for each model. The tests checked that diagnostics reported demand assignments and that retained source files stayed unchanged.
+
+To repeat on a supported complete local job with retained model files, set `$env:CSIX_TEST_JOB` to its ID, then run `dotnet run --project RegressionTests -c Release -- --job-status csibridge`. The fixture expects the three requests and eight station sides used in these examples.
+
+The [paired box test](verification-data/README.md#v263-box-partition-review) used a fresh design run on disposable copies. An independent decimal replay matched 14,016 traces across the paginated envelope, JSON and CSV interfaces. This checks extraction against native rows. Combined equivalence remains unverified.
+
 ## v2.6.2 load audits
 
 The Release build tested three temporary 24 m models in CSiBridge 27.1.0 through out-of-process COM. Each generated moving case resolved one assignment to two floating lanes and a nonempty vehicle class. The precast model returned 16 tendons and 16 force or stress assignments. Box and tee models contained no tendon objects and correctly returned incomplete prestress coverage.

@@ -93,6 +93,32 @@ def compare(reference, partitioned):
     return outcomes
 
 
+def check_pages(exe, job, identity, batch, expected):
+    actual = Counter()
+    cursor = 0
+    while True:
+        args = dict(job_id=job, batch=batch, cursor=cursor, limit=100)
+        data = subprocess.check_output([exe, "--product", "csibridge", "--profile", "results",
+                                        "cli", "get_bridge_envelope", json.dumps(args)], stderr=subprocess.PIPE)
+        page = json.loads(data, parse_float=Decimal)
+        require(page["identity"] == identity and page["job_id"] == job and page["batch"] == batch
+                and page["combined_report"] is False and page["equivalence"] == "unverified"
+                and page["job_coverage_verified"] is True, job)
+        for item in page["controls"]:
+            loc = tuple(item["Location"][k] for k in LOCATION)
+            trace, = item["Sources"]
+            require(item["Verification"] == "provisional" and trace["Batch"] == batch, loc)
+            actual[loc, item["Value"], item["DemandSet"], item["Combination"], item["Step"],
+                   tuple(sorted(item["Associated"].items())), item["Ties"], batch,
+                   trace["Row"], trace["File"], trace["ResultsSha256"]] += 1
+        cursor += len(page["controls"])
+        if page.get("next_cursor") is None:
+            require(cursor == page["total"], "Incomplete envelope page")
+            break
+        require(page["next_cursor"] == cursor and page["controls"], "Invalid cursor")
+    require(actual == expected, f"Envelope trace mismatch {job}, batch {batch}")
+
+
 def check_exports(exe, job, identity, expected):
     result = subprocess.check_output([exe, "--product", "csibridge", "--profile", "results",
                                       "cli", "export_bridge_design_diagnostics", json.dumps({"job_id": job})])
@@ -124,7 +150,7 @@ def check_exports(exe, job, identity, expected):
     require(actual == expected and summary["traces"] == sum(expected.values()), f"CSV trace mismatch {job}")
 
 
-def replay(path, refs, exe):
+def replay(path, refs, exe, pages=False):
     matrix = json.loads(path.with_suffix(".json").read_bytes())
     job = matrix["job_id"]
     identity = matrix["source"]
@@ -141,6 +167,8 @@ def replay(path, refs, exe):
             selected = winners(key, rows)
             for control, (source, index) in selected.items():
                 expected[key, *control, len(selected), source, index, file, part["sha256"]] += 1
+        if pages:
+            check_pages(exe, job, identity, batch, Counter({k: n for k, n in expected.items() if k[-4] == batch}))
     check_exports(exe, job, identity, expected)
     outcomes = compare(reference, combined)
     require(digest(path.read_bytes()) == matrix["observations_sha256"], path)
@@ -159,10 +187,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--references", type=Path, default=Path(os.environ.get("TEMP", ".")))
+    parser.add_argument("--pages", action="store_true", help="Also verify every single-batch envelope page")
     args = parser.parse_args()
     refs = {digest(p.read_bytes()): p for p in args.references.glob("csix-uninterrupted-*/results.json")}
-    runs = [replay(p, refs, args.exe.resolve()) for p in sorted(DATA.glob("bridge-*.csv"))]
-    require(len(runs) == 9, "Incomplete reduced matrix")
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=3 if args.pages else 1) as pool:
+        runs = list(pool.map(lambda p: replay(p, refs, args.exe.resolve(), args.pages),
+                             sorted(DATA.glob("bridge-*.csv"))))
+    require(len(runs) == 10, "Incomplete reduced matrix")
     units = {}
     for family in ("box", "precast", "tee"):
         evidence = json.loads((DATA / f"units-{family}.json").read_bytes())

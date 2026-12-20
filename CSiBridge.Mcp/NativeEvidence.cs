@@ -31,7 +31,13 @@ internal static class NativeEvidence
                         string bridge=(string)a["name"]!;
                         var requests=c.Checked("BridgeDesign.GetRequestsSuper",new object[]{bridge}).Outputs;
                         var demands=tool.EndsWith("diagnostics")?BridgeDemands.Inspect(c,bridge,true):null;
-                        return new { bridge,requests,demands,stations=Read(c,["Bridge Super Design - Design Result Status"],new()) };
+                        const string key="Bridge Super Design - Design Result Status";
+                        var stations=Read(c,[key],new(),out var rows);
+                        var names=(requests.GetValueOrDefault("RequestName") as List<object?> ?? []).Select(x=>x?.ToString()??"").ToArray();
+                        var statuses=requests.GetValueOrDefault("RequestStatus") as List<object?> ?? [];
+                        var summary=RequestSummary(bridge,names,statuses,rows,demands);
+                        return new { bridge,requests,demands,stations,request_summary=summary,
+                            scope="Summary uses visible rows for the named bridge. Raw station preview includes all bridges. Available results do not establish design adequacy." };
                     })
                 });
             Tables("get_bridge_design_results","Bridge Super Design ");
@@ -76,8 +82,34 @@ internal static class NativeEvidence
         }
     }
 
-    static object Read(CsiBridgeCom c,string[] terms,JsonObject args)
+    internal static object RequestSummary(string bridge,string[] names,List<object?> statuses,
+        List<Dictionary<string,object?>> rows,Dictionary<string,object?>? demands)
     {
+        var assignments=demands?.GetValueOrDefault("demand_sets") as Dictionary<string,object?>[] ?? [];
+        var issues=demands?.GetValueOrDefault("issues") as HashSet<string> ?? [];
+        var byRequest=rows.Select((r,i)=>(r,index:i+1)).Where(x=>x.r.GetValueOrDefault("BridgeObj")?.ToString()==bridge)
+            .ToLookup(x=>x.r.GetValueOrDefault("DesReqName")?.ToString());
+        return names.Select((name,i)=>{
+            var stations=byRequest[name].ToArray();
+            var problems=stations.Where(x=>x.r.GetValueOrDefault("Status")?.ToString()!="0").ToArray();
+            var status=statuses.Count==names.Length?statuses[i]?.ToString():null;
+            return new { request=name,native_status=status,visible_station_rows=stations.Length,
+                result_state=status==null?"unknown":status!="4"?"request_incomplete":stations.Length==0?"no_visible_rows":
+                    problems.Length>0?"station_issues":"results_available",
+                station_issue_count=problems.Length,
+                station_issues=problems.Take(10).Select(x=>new {source_row=x.index,station=x.r.GetValueOrDefault("Station"),
+                    side=x.r.GetValueOrDefault("Location"),status=x.r.GetValueOrDefault("Status"),message=x.r.GetValueOrDefault("Message")}),
+                demand_count=demands==null?(int?)null:assignments.Count(r=>r.GetValueOrDefault("DesReqName")?.ToString()==name),
+                demand_issues=issues.Where(s=>s.StartsWith(name+":",StringComparison.Ordinal)||s.StartsWith(name+"/",StringComparison.Ordinal))
+            };
+        }).ToArray();
+    }
+
+    static object Read(CsiBridgeCom c,string[] terms,JsonObject args) => Read(c,terms,args,out _);
+
+    static object Read(CsiBridgeCom c,string[] terms,JsonObject args,out List<Dictionary<string,object?>> source)
+    {
+        source=[];
         int limit=(int?)args["limit"]??50,offset=(int?)args["cursor"]??0;
         if (offset<0 || limit is <1 or >500) throw new ArgumentException("Invalid page");
         var inventory=c.Checked("DatabaseTables.GetAvailableTables").Outputs;
@@ -94,6 +126,7 @@ internal static class NativeEvidence
             try
             {
                 var data=BridgeDemands.Table(c,key);
+                if (key=="Bridge Super Design - Design Result Status") source=data;
                 var rows=data.Skip(offset).Take(limit).Select((values,i)=>new { source_row=offset+i+1,values }).ToArray();
                 tables.Add(new {key,total=data.Count,rows,next_cursor=offset+rows.Length<data.Count?(int?)(offset+rows.Length):null});
             }

@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The development `full` profile includes 75 shared tools. CSiBridge has 103 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
+The development `full` profile includes 75 shared tools. CSiBridge has 104 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -62,6 +62,7 @@ The tool response and JSON include `withholding_reasons`. All exports list `unve
 | CSiBridge | `bridge` | [`export_bridge_design_diagnostics`](#export-bridge-diagnostics-from-a-retained-job) | RO |
 | CSiBridge | `bridge` | `get_bridge_design_diagnostics` | RO |
 | CSiBridge | `bridge` | `get_bridge_design_status` | RO |
+| CSiBridge | `bridge` | [`get_bridge_envelope`](#read-a-single-bridge-batch) | RO |
 | CSiBridge | `bridge` | `resume_bridge_design_job` | RW |
 | CSiBridge | `bridge` | `start_bridge_design_job` | RW |
 | CSiBridge | `bridge` | `validate_bridge_design` | RO |
@@ -141,3 +142,22 @@ Run either tool with `{}` after updating the model. Both are model-wide, read-on
 ### Prestress
 
 `audit_prestress` reads TendonObj geometry, properties and GetLoadForceStress assignments directly. It checks consecutive points, section and pattern references, positive jacking values, jacking metadata presence and finite nonnegative values for curvature, wobble, anchorage, elastic shortening, creep, shrinkage and steel relaxation. Explicit zero and missing values are distinguished. All returned objects are checked. The sample includes up to 30 tendons and five load rows per tendon in native units. The tool does not calculate effective prestress, verify allowable stresses or infer tendon objects from frame section definitions.
+
+## Read a single bridge batch
+
+Use the CSiBridge full, analysis or results profile. Obtain a local job ID from `list_bridge_design_jobs` in full or analysis. Call `get_bridge_envelope` without a CSI connection. Replace the placeholder ID and use an exact native station string.
+
+```json
+{"job_id":"<local job ID>","batch":1,"station":"6","side":"Before","field":"DemandMin","limit":20}
+```
+
+The batch is one-based and required. Only a verified batch of an inactive completed, failed or cancelled job is eligible. The gateway checks that result file against the manifest, source evidence, assignments, schema and coverage. The job-level coverage flag comes from the manifest. Other result files and current BDB contents are outside the query. For all verified batches use `export_bridge_design_diagnostics`.
+
+Optional filters use exact text for request, station, side, girder, part, point and field. Omit filters to discover native labels. Read `available_fields`, `total` and `controls`. Pass `next_cursor` as `cursor` until absent or null. The page limit is 1?100. A page can split ties. A zero match count is not a zero demand.
+
+- DemandMin and DemandMax retain the corresponding signed resistance from the source row. No ratio is inferred.
+- StressMin and StressMax retain the stress point and girder part.
+- DCRatio uses native flagged shear rows and carries Vu, Mu, Nu and Vr together. Keep the native units and case context.
+- Each provisional control includes the demand set, combination, step, distinct tie count, source file, one-based row and retained fingerprints. Never merge these values into a design verdict.
+
+For a connected model, `get_bridge_design_status` and `get_bridge_design_diagnostics` summarize all visible station rows for the named bridge. Each request shows up to ten unsuccessful rows with their original table indices. The raw station preview retains its multi-bridge scope. The diagnostics variant adds demand counts and request-specific issues. Review the full demand audit for model-wide findings.

@@ -165,6 +165,24 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v2.6.3 bridge design diagnostics
+
+**For an open model**, call `get_bridge_design_status` with the exact bridge name, for example `{"name":"BOBJ1"}`. Each request shows its progress, visible station count and up to ten unsuccessful station rows with native messages. Use `get_bridge_design_diagnostics` to see demand counts and request-specific issues. Available results do not establish that a design passed.
+
+**For a retained job**, use `get_bridge_envelope` in the full, analysis or results profile. This read-only query works without opening CSI. Choose one verified batch from an inactive job and replace the placeholder ID below.
+
+```json
+{"job_id":"<local job ID>","batch":1,"field":"DemandMin","limit":20}
+```
+
+The response preserves signed values, tied controls, concurrent quantities and source rows. To continue, pass `next_cursor` as `cursor` until the response omits it or returns null. [Query examples and limits](docs/tools.md#read-a-single-bridge-batch) cover station, girder and request filters.
+
+### What the checks established
+
+- Temporary copies of solved box, tee and precast models each returned three requests with eight visible station rows per request.
+- An [independent replay](docs/verification.md#v263-request-diagnostics-and-batch-envelopes) matched 14,016 source traces across paginated queries and JSON and CSV exports.
+- **Combined envelopes remain disabled.** In the [paired box test](docs/verification-data/README.md#v263-box-partition-review), all 480 displayed values matched the uninterrupted run. At 12 locations, separating the demand sets into smaller batches brought the uninterrupted controller back among the ties. The controlling combinations still depend on how the demands are grouped.
+
 ## v2.6.2 moving loads and prestress
 
 Open the updated CSiBridge model and call either read-only tool with `{}`. Both are available in the full, modeling, analysis and results profiles.
@@ -285,7 +303,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `2.6.2`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `2.6.3`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -353,11 +371,11 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 103 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 104 |
 | SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 82 |
 | ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 83 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.2 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.6.3 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 

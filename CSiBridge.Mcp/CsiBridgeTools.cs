@@ -446,6 +446,20 @@ public static class CsiBridgeTools
             InputSchema = SchemaBuilder.Object(new() { ["job_id"] = Str("Job ID from list_bridge_design_jobs") }, ["job_id"]),
             Handler = a => Task.FromResult<object?>(BridgeDiagnostics.Export(RequireStr(a, "job_id")))
         });
+        server.AddTool(new McpToolDef
+        {
+            Name = "get_bridge_envelope", Toolset = "bridge", ReadOnly = true, Idempotent = true,
+            Description = "Read provisional controls for one verified batch of an inactive local bridge job. Exact native text filters. No combined envelope or design verdict.",
+            InputSchema = SchemaBuilder.Object(new() {
+                ["job_id"]=Str("Retained local bridge job ID"), ["batch"]=SchemaBuilder.Int("One-based verified batch"),
+                ["request"]=Str("Exact design request"), ["station"]=Str("Exact native station text"),
+                ["side"]=Str("Native station side"), ["girder"]=Str("Exact girder name"),
+                ["part"]=Str("Girder part"), ["point"]=Str("Stress point"),
+                ["field"]=Str("DemandMin, DemandMax, StressMin, StressMax or DCRatio"),
+                ["cursor"]=SchemaBuilder.Int("Zero-based result offset",0), ["limit"]=SchemaBuilder.Int("1..100",20)
+            }, ["job_id","batch"]),
+            Handler = a => Task.FromResult<object?>(BridgeDiagnostics.Envelope(RequireStr(a,"job_id"),a))
+        });
         foreach (string action in new[] { "get_bridge_design_job", "cleanup_bridge_design_job" })
         {
             bool cleanup = action == "cleanup_bridge_design_job";

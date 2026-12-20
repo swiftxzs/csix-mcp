@@ -5,7 +5,7 @@ using System.Diagnostics;
 
 internal static class LiveModel
 {
-    internal static bool IsBridgeSuite(string suite) => suite is "--loads-pc" or "--loads-box" or "--loads-tee" or "--stage-i" or "--stage-u" or "--stage-pc" or "--stage-missing" or "--batch-gateway" or "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
+    internal static bool IsBridgeSuite(string suite) => suite is "--job-status" or "--loads-pc" or "--loads-box" or "--loads-tee" or "--stage-i" or "--stage-u" or "--stage-pc" or "--stage-missing" or "--batch-gateway" or "--batch-restart" or "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
         "--design-full" or "--design-slab" or "--design-steel" or "--design-u" or "--design-precast" or
         "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel" or "--sample-box" or "--sample-tee" or "--sample-precast";
 
@@ -95,6 +95,33 @@ internal static class LiveModel
                     throw new Exception("Expected a newly launched application.");
             }
             if ((string?)status["present_units"] != "kN_m_C") throw new Exception("Wrong startup units");
+            if (suite=="--job-status")
+            {
+                string jobId=Environment.GetEnvironmentVariable("CSIX_TEST_JOB") ?? throw new ArgumentException("Set CSIX_TEST_JOB");
+                var job=BridgeJob.Get(jobId);
+                if ((bool?)job["active"]!=false || (bool?)job["coverage_verified"]!=true || job["cleaned_utc"]!=null)
+                    throw new InvalidDataException("Use an inactive complete retained job");
+                var root=(string)job["directory"]!;
+                string model=Path.Combine(root,"batch-1","design.bdb");
+                BridgeJob.Plain(Path.GetDirectoryName(model)!);
+                var files=BridgeEvidence.Inventory(model);
+                if (BridgeEvidence.Hash(model)!=(string?)job["batches"]![0]!["verification"]!["output_sha256"])
+                    throw new InvalidDataException("Changed BDB");
+                BridgeEvidence.Copy(model,path,files);
+                await Call("open_model",new {path});
+                var bridge=(string)job["evidence"]!["identity"]!["Bridge"]!;
+                foreach(string tool in new[]{"get_bridge_design_status","get_bridge_design_diagnostics"})
+                {
+                    var result=await Call(tool,new {name=bridge});
+                    var requests=result["request_summary"]!.AsArray();
+                    Console.WriteLine(requests);
+                    if (requests.Count!=3 || requests.Any(r=>(string?)r!["result_state"]!="results_available" ||
+                        (int?)r["visible_station_rows"]!=8 || tool.EndsWith("diagnostics") && (int?)r["demand_count"] is not >0))
+                        throw new Exception("Unexpected request summary");
+                }
+                BridgeEvidence.Verify(model,files);
+                return;
+            }
             if (product.IsEtabs && suite == "--advanced")
             {
                 await Call("new_blank_model", new { grid = new { NumberStorys = 1, TypicalStoryHeight = 3d,

@@ -170,7 +170,7 @@ On the box fixture, cancellation during batch 2 left batch 1 verified. A second 
 
 ## v2.5.1 independent control audit
 
-The [audit summary](control-audit.json) records nine reduced comparisons. A separate Python implementation read the retained CSI table exports and checked their SHA-256 hashes against the matrix. It compared 12,576 per-batch source traces in each export format, including row number, location, controlling assignment, step, tie count and concurrent values. The replay uses decimal arithmetic on the displayed strings, including decimal commas and exponents. It selects signed minima and maxima and uses the native shear controller flag. It does not recalculate CSI design equations.
+The original v2.5.1 audit covered nine reduced comparisons. The [current audit summary](control-audit.json) also includes the v2.6.3 rerun. A separate Python implementation read the retained CSI table exports and checked their SHA-256 hashes against the matrix. It compared 12,576 per-batch source traces in each export format, including row number, location, controlling assignment, step, tie count and concurrent values. The replay uses decimal arithmetic on the displayed strings, including decimal commas and exponents. It selects signed minima and maxima and uses the native shear controller flag. It does not recalculate CSI design equations.
 
 All 5,856 displayed primary values agreed with the uninterrupted runs. Of these, 4,698 had identical control sets, 1,146 included additional ties and 12 had different controls in the size-2 box comparison. The replay compares the set, combination, step and concurrent fields together. Zero resistance remains a reported value. No ratio is inferred from it.
 
@@ -179,7 +179,23 @@ The existing alternate-unit summaries record 2,110 differences in 3,000 normaliz
 To reproduce on the original Windows validation host, use Python 3.11 or newer and a Release build. The script reads retained jobs in `%LOCALAPPDATA%\csix\bridge-jobs` and searches `%TEMP%\csix-uninterrupted-*` for reference exports by hash. Pass `--references DIR` to change the parent directory. The gateway creates fresh diagnostic directories in the jobs. The script writes the summary to stdout only after all comparisons pass.
 
 ```powershell
-python RegressionTests/audit_controls.py dist/finish251/csix.exe
+python RegressionTests/audit_controls.py CSiBridge.Mcp/bin/Release/net10.0-windows/csix.exe --pages
 ```
 
 The offline `--verify-matrix docs/verification-data` check compares the committed audit to the recorded native hashes, comparison outcomes and unit counts. It requires no private models.
+
+## v2.6.3 box partition review
+
+The [size 2 run](bridge-box-s2.json) and [size 1 rerun](bridge-box-s2-split.json) share the saved model, analysis hashes, nine demand assignments and uninterrupted reference. CSiBridge 27.1.0.3731 ran three new partitions on temporary copies. The size 1 rerun assigned one demand set per request per partition.
+
+| Displayed result versus uninterrupted reference | [Size 2](bridge-box-s2.csv) | [Size 1](bridge-box-s2-split.csv) |
+| --- | ---: | ---: |
+| Matching controls | 318 | 318 |
+| Reference controls plus additional ties | 150 | 162 |
+| Different controls at the same displayed value | 12 | 0 |
+
+All 12 changes involved DemandMin on the Before side of stations 6, 12 and 18 across four girders. In the size 2 output, DSet-1 and DSet-2 controlled at the displayed value. With separate batches, DSet-3 / Str-III6 also appeared, matching the uninterrupted controller. At station 6 the displayed minimum was 2483.3556 kN-m and ResistNeg was zero. No ratio was calculated. Displayed equality cannot distinguish hidden precision from internal tie selection.
+
+The ten reduced comparisons now total 6,336 observations and 14,016 per-batch traces. Of these observations, 5,016 matched controls, 1,308 included additional ties and 12 retained a controller difference. The three unavailable references and alternate-unit differences remain unresolved. Combined reporting stays disabled.
+
+On the original validation host, rerun `RegressionTests.exe --repartition <reference-directory> 1 false <new-output-directory>` against the retained size 2 reference. The independent replay command above also checks paginated results. The offline matrix check verifies the paired CSV classifications, source hashes and recovery of the reference controller in all twelve ties.

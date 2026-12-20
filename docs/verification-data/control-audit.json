@@ -31,6 +31,20 @@
       }
     },
     {
+      "matrix": "bridge-box-s2-split",
+      "native_sha256": [
+        "6510AED636980BF9F8771AAE23BC265E0D84F1AE2DFA41E0B8AC0801F01EDBC0",
+        "B4B67FF65F26E495913E4DCC33F0F3C5F2D2F0132E33C6D440818F094AD92690",
+        "866EB35CD0B6AD831F05DB25FCD56AB68F1437FF4B0CA0E86298B66C8BE65473",
+        "8B9AE1B8F0BFE8C68C9AA046E8E62144468C6F1EF029D7C3C95CDAB5DF6C3D5C"
+      ],
+      "traces": 1440,
+      "counts": {
+        "provisional_additional_ties": 162,
+        "provisional_equal": 318
+      }
+    },
+    {
       "matrix": "bridge-box-s2",
       "native_sha256": [
         "6510AED636980BF9F8771AAE23BC265E0D84F1AE2DFA41E0B8AC0801F01EDBC0",

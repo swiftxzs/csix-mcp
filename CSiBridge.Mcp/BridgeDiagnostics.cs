@@ -49,7 +49,10 @@ internal static class BridgeDiagnostics
         }
     }
 
-    internal static object Export(string id, string? home = null)
+    sealed record Evidence(string Root,string State,BridgeEvidence.Identity Identity,JsonArray Batches,
+        int Verified,bool Complete,BridgeBatches.Demand[] Missing,List<string> Reasons,Control[] Controls);
+
+    static Evidence Load(string id,string? home,int? selected=null)
     {
         var job = BridgeJob.Get(id,home);
         var state = (string?)job["state"];
@@ -65,6 +68,8 @@ internal static class BridgeDiagnostics
         int verified = (int)job["last_verified_batch"]!;
         if (verified < 1 || verified > batches.Count || state=="verified" && verified!=batches.Count)
             throw new InvalidDataException("No usable verified batch prefix.");
+        if (selected is int number && (number<1 || number>verified))
+            throw new ArgumentException($"Choose one verified batch from 1 through {verified}.");
         var files = new List<(int,string)>();
         var covered = new HashSet<BridgeBatches.Demand>();
         var planned = evidence["demands"]!.Deserialize<HashSet<BridgeBatches.Demand>>()!;
@@ -79,6 +84,7 @@ internal static class BridgeDiagnostics
                 ((string?)batch["verification"]?["results_sha256"])?.Length!=64)
                 throw new InvalidDataException($"Batch {i} lacks verified source fingerprints. Run a new design job.");
             covered.UnionWith(batch["assignments"]!.Deserialize<BridgeBatches.Demand[]>()!);
+            if (selected!=null && selected!=i) continue;
             BridgeJob.Plain(dir);
             BridgeJob.Plain(file);
             files.Add((i,file));
@@ -88,11 +94,44 @@ internal static class BridgeDiagnostics
         var groups = Read(files,evidence,batches);
         var controls = groups.SelectMany(pair=>PerBatch(pair.Key,pair.Value,batches)).ToArray();
         if (controls.Length==0) throw new InvalidDataException("No traceable controls.");
-        int traces = controls.Sum(c=>c.Sources.Length);
         bool complete = state=="verified" && (bool?)job["coverage_verified"]==true;
         var reasons = new List<string> { "unverified_governing_rules", "unverified_bridge_precision" };
         if (!complete) reasons.Add("incomplete_coverage");
         var missing = planned.Except(covered).ToArray();
+        return new(root,state!,identity,batches,verified,complete,missing,reasons,controls);
+    }
+
+    internal static object Envelope(string id,JsonObject args,string? home=null)
+    {
+        int number=(int?)args["batch"] ?? 0, offset=(int?)args["cursor"] ?? 0, limit=(int?)args["limit"] ?? 20;
+        if (number<1 || offset<0 || limit is <1 or >100) throw new ArgumentException("Invalid batch or page.");
+        string? field=(string?)args["field"];
+        if (field is not (null or "DemandMin" or "DemandMax" or "StressMin" or "StressMax" or "DCRatio"))
+            throw new ArgumentException("Unsupported control field.");
+        var data=Load(id,home,number);
+        bool Match(string key,string value) => args[key]==null || (string?)args[key]==value;
+        bool Include(Location k) => Match("request",k.Request) && Match("station",k.Station) &&
+            Match("side",k.Side) && Match("girder",k.Girder) && Match("part",k.Part) &&
+            Match("point",k.Point) && Match("field",k.Field);
+        var filtered=data.Controls.Where(c=>Include(c.Location)).ToArray();
+        if (offset>filtered.Length) throw new ArgumentException("Cursor exceeds matching controls.");
+        var page=filtered.Skip(offset).Take(limit).ToArray();
+        return new {
+            schema_version=Version,job_id=id,batch=number,identity=data.Identity,job_state=data.State,
+            job_coverage_verified=data.Complete,verified_batches=data.Verified,planned_batches=data.Batches.Count,
+            missing_assignments=data.Missing.Length,verification=Status,combined_report=false,equivalence="unverified",
+            withholding_reasons=data.Reasons,warning=Warning,
+            scope="Selected batch result hash and coverage checked. Job coverage is from the manifest.",
+            available_fields=data.Controls.Select(c=>c.Location.Field).Distinct().Order(StringComparer.Ordinal),
+            total=filtered.Length,next_cursor=offset+page.Length<filtered.Length?(int?)(offset+page.Length):null,
+            controls=page
+        };
+    }
+
+    internal static object Export(string id, string? home = null)
+    {
+        var (root,state,identity,batches,verified,complete,missing,reasons,controls)=Load(id,home);
+        int traces=controls.Sum(c=>c.Sources.Length);
         string path = Path.Combine(root,"diagnostics-"+Guid.NewGuid().ToString("N"));
         string temp = path+".tmp";
         Directory.CreateDirectory(temp);
