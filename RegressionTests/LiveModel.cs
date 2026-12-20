@@ -13,6 +13,7 @@ internal static class LiveModel
     {
         if (!product.IsBridge && IsBridgeSuite(suite))
             throw new ArgumentException("This test requires CSiBridge");
+        using var registration = new RegistrationGuard(product);
         using var com = new CsiBridgeCom(product);
         if (!com.IsAvailable) throw new Exception(com.InitError);
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "csix.exe"))
@@ -156,6 +157,11 @@ internal static class LiveModel
                 var analysis = await Call("run_analysis");
                 if ((string?)analysis["cases"]?["MOVE1"] != "finished" || (int)analysis["failed"]! != 0)
                     throw new Exception("Bridge analysis failed");
+                var combinations = await Call("check_load_combinations");
+                Console.WriteLine("COMBOS " + combinations.ToJsonString());
+                if ((int?)combinations["combinations"]?["members"] is not > 0)
+                    throw new Exception("No combination members");
+                // Unused defaults (e.g. FatIGroup1) can be empty. Gate on the selected requests below.
                 var audit = await Call("audit_bridge_demands", new { name });
                 var ready = await Call("validate_bridge_design", new { name });
                 Console.WriteLine(ready);
@@ -185,12 +191,23 @@ internal static class LiveModel
                     ArgumentList = { path, "/B", "P", "/C" }
                 })!;
                 Console.WriteLine($"Design process {design.Id}");
-                await WaitForDesign(design, before["RequestName"]!.ToJsonString(), suite == "--design-full" ? 1800 : 300);
+                try { await WaitForDesign(design, before["RequestName"]!.ToJsonString(), suite == "--design-full" ? 1800 : 300); }
+                catch (TimeoutException)
+                {
+                    foreach (var log in temp.GetFiles("*.LOG"))
+                    {
+                        Console.Error.WriteLine($"Last CSI log writes: {log.Name} {log.LastWriteTimeUtc:O}, {log.Length} bytes");
+                        foreach (var line in File.ReadLines(log.FullName).TakeLast(8)) Console.Error.WriteLine(line);
+                    }
+                    throw;
+                }
                 Console.WriteLine($"Design process exited {design.ExitCode}");
                 if (design.ExitCode != 0) throw new Exception("CSiBridge design failed");
                 await Call("connect", new { mode = "start", visible = false,
                     program_path = Path.Combine(com.InstallDir, "CSiBridge.exe") });
                 await Call("open_model", new { path });
+                var designSummary = await Call("get_design_summary");
+                if (designSummary["tables"]!.AsArray().Count == 0) throw new Exception("Missing design summary");
                 var after = await Api("BridgeDesign.GetRequestsSuper", name);
                 Console.WriteLine(after);
                 // The batch process can exit successfully even when individual
@@ -241,7 +258,26 @@ internal static class LiveModel
             await Api("PointObj.SetRestraint", bottom, new[] { true, true, true, true, true, true });
             const string load = "CSIXTEST";
             await Api("LoadPatterns.Add", load, 8, 0, true);
-            await Api("PointObj.SetLoadForce", top, load, new[] { 10d, 0, 0, 0, 0, 0 }, true);
+            await Api("PointObj.SetLoadForce", top, load, new[] { 10d, 0, -20, 0, 0, 0 }, true);
+            if (suite == "--inspection")
+            {
+                var area = await Api("AreaObj.AddByCoord", 3, new double[]{0,3,0}, new double[]{0,0,3}, new double[]{3,3,3}, "");
+                var isolated = await Api("PointObj.AddCartesian", 5d, 5d, 5d, "");
+                var areaInfo = await Call("get_object_properties", new {kind="area",name=(string)area["Name"]!});
+                Console.WriteLine(areaInfo);
+                if (areaInfo["rows"]![0]!["joints"]!.AsArray().Count != 3) throw new Exception("Area joint count");
+                var query = await Call("query_objects", new {kind="point", bounds=new[]{4,4,4,6,6,6}});
+                if ((string?)query["rows"]?[0]?["name"] != (string?)isolated["Name"]) throw new Exception("Point filter");
+                foreach (var check in new[]{"check_connectivity","check_restraints","find_unconnected_objects","find_duplicate_objects"})
+                {
+                    var result = await Call(check);
+                    if ((int?)result["topology"]?["isolated_count"] != 1 || (int?)result["topology"]?["component_count"] != 2)
+                        throw new Exception("Disconnected component not found: " + result);
+                }
+                var assigned = await Call("check_load_assignments");
+                if ((int?)assigned["loads"]?["counts"]?[load]!=1) throw new Exception("Missing force");
+                return;
+            }
             if (suite == "--advanced")
             {
                 const string nl = "CSIXNL", rs = "CSIXRS";
@@ -334,6 +370,44 @@ internal static class LiveModel
                 if ((bool?)ready["can_proceed"] != true) throw new Exception("Preflight failed: " + ready);
                 var analysis = await Call("run_analysis", new { cases });
                 if ((string?)analysis["cases"]?[load] != "finished") throw new Exception("Solver failed");
+                if (force == 10)
+                {
+                    var modelAudit = await Call("audit_structural_model");
+                    Console.WriteLine("AUDIT " + modelAudit.ToJsonString());
+                    if ((int?)modelAudit["topology"]?["component_count"] != 1 ||
+                        (int?)modelAudit["loads"]?["counts"]?[load] != 1 ||
+                        (int?)modelAudit["topology"]?["components"]?[0]?["restrained_joints"] != 1)
+                        throw new Exception("Incorrect structural audit");
+                    var properties = await Call("get_object_properties", new { kind = "frame", name = member });
+                    Console.WriteLine("FRAME " + properties.ToJsonString());
+                    var info = properties["rows"]![0]!;
+                    var matches = await Call("query_objects", new { kind = "frame", section = (string)info["section"]!,
+                        material = (string)info["material"]!, bounds = new[] { -1, -1, 2, 1, 1, 4 } });
+                    if ((string?)matches["rows"]?[0]?["name"] != member) throw new Exception("Frame filter failed");
+                    var props = await Api("PropFrame.GetSectProps", (string)info["section"]!);
+                    var elastic = await Api("PropMaterial.GetMPIsotropic", (string)info["material"]!);
+                    Console.WriteLine($"SECTION {props.ToJsonString()} ELASTIC {elastic.ToJsonString()}");
+                    double ea = (double)props["Area"]! * (double)elastic["E"]!;
+                    var displacement = await Call("get_results", new { function="joint_displ", item_type="Object", name=top, cases });
+                    var axial = await Call("get_results", new { function="frame_force", item_type="Object", name=member, cases });
+                    double dz = (double)displacement["rows"]![0]!["U3"]!;
+                    Console.WriteLine($"AXIAL displacement {dz:R} expected {-60/ea:R}");
+                    if (!(ea > 0 && double.IsFinite(ea) && Math.Abs(dz + 60 / ea) <= (60 / ea) * 1e-4) ||
+                        axial["rows"]!.AsArray().Count == 0 || axial["rows"]!.AsArray().Any(r=>!(Math.Abs((double)r!["P"]! + 20)<1e-5)))
+                        throw new Exception("Axial benchmark failed");
+                    var joint = await Call("get_object_properties", new { kind = "point", name = top });
+                    if ((int?)joint["rows"]?[0]?["forces"]?["NumberItems"] != 1) throw new Exception("Joint forces missing");
+                    const string caseSelection = "DatabaseTables.GetLoadCasesSelectedForDisplay";
+                    var displayed = await Api(caseSelection);
+                    Console.WriteLine("DISPLAY "+displayed.ToJsonString());
+                    await Call("get_table", new {table_key="Analysis Messages", load_cases=cases});
+                    if (!JsonNode.DeepEquals(displayed,await Api(caseSelection))) throw new Exception("Table selection changed");
+                    var diag = await Call("get_solver_diagnostics");
+                    Console.WriteLine("SOLVER " + diag.ToJsonString());
+                    if ((int?)diag["cases"]?[load] != 4 || (bool?)analysis["solver_messages"]?["available"] != true) throw new Exception("Solver diagnostics failed");
+                    await Call("get_design_summary");
+                }
+                var previous = await Api("Results.Setup.GetCaseSelectedForOutput", load);
                 var reactions = await Call("get_results", new { function = "base_react", cases });
                 var verified = await Call("verify_analysis", new { cases, units = "kN_m_C", references = new[]
                 {
@@ -345,10 +419,12 @@ internal static class LiveModel
                 var row = reactions["rows"]![0]!;
                 if ((string?)row["LoadCase"] != load || Math.Abs((double)row["FX"]! + force) > 1e-5 ||
                     Math.Abs((double)row["ParamMy"]! + 3 * force) > 1e-5) throw new Exception("Unexpected reaction");
-                var again = await Call("get_results", new { function = "base_react" });
+                if (!JsonNode.DeepEquals(previous, await Api("Results.Setup.GetCaseSelectedForOutput", load)))
+                    throw new Exception("Changed output selection");
+                var again = await Call("get_results", new { function = "base_react", cases });
                 if (!JsonNode.DeepEquals(reactions["rows"], again["rows"]))
                     throw new Exception("Lost the selected output case");
-                var summary = await Call("summarize_results", new { function = "base_react" });
+                var summary = await Call("summarize_results", new { function = "base_react", cases });
                 if (Math.Abs((double)summary["envelope"]!["FX"]!["abs_max"]! - force) > 1e-5)
                     throw new Exception("Unexpected envelope");
             }

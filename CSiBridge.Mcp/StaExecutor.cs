@@ -46,6 +46,14 @@ public sealed class StaExecutor : IDisposable
     private static readonly AsyncLocal<CancellationToken> Current = new();
     internal static CancellationToken Token => Current.Value;
 
+    internal static void Cleanup(Action restore)
+    {
+        var token = Current.Value;
+        Current.Value = CancellationToken.None;
+        try { restore(); }
+        finally { Current.Value = token; }
+    }
+
     [System.Runtime.InteropServices.DllImport("ole32.dll")]
     private static extern int CoEnableCallCancellation(nint reserved);
     [System.Runtime.InteropServices.DllImport("ole32.dll")]

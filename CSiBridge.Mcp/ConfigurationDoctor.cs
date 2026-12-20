@@ -1,0 +1,109 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using Tomlyn;
+using Tomlyn.Model;
+
+namespace CSiBridge.Mcp;
+
+internal static class ConfigurationDoctor
+{
+    static string? VersionOf(string? path) => File.Exists(path)
+        ? FileVersionInfo.GetVersionInfo(path).ProductVersion?.Split('+')[0] : null;
+
+    internal static object Inspect()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var clients = new List<object>();
+        var plugins = new List<object>();
+        var running = new List<object>();
+        var errors = new List<string>();
+        foreach (var app in ProductConfig.All)
+        {
+            foreach (var client in new[] { "Codex", "Claude Code" })
+            {
+                try
+                {
+                    var name = "csi-" + app.Key;
+                    string? command;
+                    string[] args;
+                    bool enabled;
+                    if (client == "Codex")
+                    {
+                        var config = Toml.ToModel(File.ReadAllText(Path.Combine(home, ".codex", "config.toml")));
+                        var servers = (TomlTable)config["mcp_servers"];
+                        var entry = (TomlTable)servers[name];
+                        command = (string)entry["command"];
+                        args = ((TomlArray)entry["args"]).Cast<string>().ToArray();
+                        enabled = !entry.TryGetValue("enabled", out var on) || on is true;
+                        if (servers.ContainsKey("csix-" + app.Key)) errors.Add($"{client} duplicate alias for {app.Key}");
+                    }
+                    else
+                    {
+                        var servers = JsonNode.Parse(File.ReadAllText(Path.Combine(home, ".claude.json")))!["mcpServers"]!;
+                        var entry = servers[name]!;
+                        command = (string?)entry["command"];
+                        args = entry["args"]!.AsArray().Select(n => (string)n!).ToArray();
+                        enabled = (bool?)entry["disabled"] != true;
+                        if (servers["csix-" + app.Key] != null) errors.Add($"{client} duplicate alias for {app.Key}");
+                    }
+                    string? Option(string key) => Array.LastIndexOf(args, key) is >= 0 and var i ? args.ElementAtOrDefault(i + 1) : null;
+                    var profile = Option("--profile") ?? "full";
+                    var version = VersionOf(command);
+                    bool ok = enabled && version == Program.AppVersion && Option("--product") == app.Key &&
+                        string.Equals(Path.GetFileName(command), "csix.exe", StringComparison.OrdinalIgnoreCase);
+                    clients.Add(new { client, product = app.Key, enabled, version, profile, read_only = args.Contains("--read-only"), ok });
+                    if (!ok) errors.Add($"{client} {app.Key}: check executable, version, enabled state and product");
+                }
+                catch (Exception ex) { errors.Add($"{client} {app.Key}: missing or invalid registration ({ex.GetType().Name})"); }
+            }
+            try
+            {
+                int major = app.IsEtabs ? 22 : 27;
+                var file = Path.Combine(local, "Computers and Structures", $"{app.DisplayName} {major}", $"{app.DisplayName}v{major}.settings");
+                var plugin = CheckPlugin(file, app);
+                plugins.Add(plugin);
+                if (!plugin.ok) errors.Add($"{app.Key}: check plugin version, registration and visibility");
+            }
+            catch (Exception ex) { errors.Add($"{app.Key}: missing or invalid plugin registration ({ex.GetType().Name})"); }
+        }
+        foreach (var process in Process.GetProcessesByName("csix"))
+            using (process)
+            {
+                try
+                {
+                    var version = VersionOf(process.MainModule?.FileName);
+                    running.Add(new { pid = process.Id, version });
+                    if (version != Program.AppVersion) errors.Add($"Check gateway PID {process.Id} version");
+                }
+                catch (Exception) { errors.Add("Unable to inspect a gateway process"); }
+            }
+        return new
+        {
+            gateway = Program.AppVersion,
+            clients,
+            plugins,
+            running,
+            errors,
+            scope = "User configurations only. Check project overrides separately. Process list includes this gateway. No live connection or plugin invocation."
+        };
+    }
+
+    internal sealed record PluginStatus(string product, string? version, bool visible, bool registered, bool ok);
+
+    internal static PluginStatus CheckPlugin(string file, ProductConfig app)
+    {
+        var outer = XElement.Load(file);
+        var list = XElement.Parse(outer.Elements("PlugIn").Single().Value.TrimStart('\uFEFF'));
+        var entry = list.Elements("string").Select(x => XElement.Parse(x.Value.TrimStart('\uFEFF')))
+            .Single(e => string.Equals(e.Element("m_name")?.Value, app.DisplayName + ".Plugin", StringComparison.OrdinalIgnoreCase));
+        var path = entry.Element("m_Path")?.Value;
+        var version = VersionOf(path);
+        bool visible = entry.Element("m_Hide")?.Value == "false";
+        bool registered = entry.Element("m_found")?.Value == "true" &&
+            entry.Element("ClassVersion")?.Value == (app.IsEtabs ? "1" : "2") &&
+            string.Equals(Path.GetFileName(path), app.DisplayName + ".Plugin.dll", StringComparison.OrdinalIgnoreCase);
+        return new(app.Key, version, visible, registered, registered && visible && version == Program.AppVersion);
+    }
+}

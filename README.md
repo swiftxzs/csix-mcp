@@ -14,7 +14,7 @@
   <a href="https://github.com/swiftxzs/csix-mcp/actions/workflows/build.yml"><img alt="Build and verification" src="https://github.com/swiftxzs/csix-mcp/actions/workflows/build.yml/badge.svg" /></a>
   <a href="#technical-specifications"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1674ca" /></a>
   <a href="#architecture"><img alt=".NET 10" src="https://img.shields.io/badge/.NET-10-6744b2" /></a>
-  <a href="docs/tools.md"><img alt="10 toolsets" src="https://img.shields.io/badge/MCP-10%20toolsets-087e82" /></a>
+  <a href="docs/tools.md"><img alt="11 toolsets" src="https://img.shields.io/badge/MCP-11%20toolsets-087e82" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-365469" /></a>
 </p>
 
@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.3.4-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.3.4/csix-v2.3.4-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download [csix-v2.4.0-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.4.0/csix-v2.4.0-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,7 +128,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.3.4"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Look for `"version": "2.4.0"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
@@ -165,19 +165,33 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
-## What changed in v2.3.4
+## What changed in v2.4.0
 
-**Check a bridge before starting design.** Two read-only tools trace a bridge’s design requests to the load cases they depend on. On a composite steel bridge, they can catch a missing `Mdnc` combination before you spend time on design. `Mdnc` represents dead load applied before the deck and girders act together.
+**Inspect the structure before solving it.** All three products gain 12 read-only tools. Start with a question like “Which joints are disconnected from the frame and slab model? Show coordinates and support conditions. Don’t edit anything.”
 
-> **Try asking** “Find my bridge object, audit its demands and tell me which requests are missing load combinations. Don’t change the model or run analysis.”
+| What to ask | What csix checks |
+| --- | --- |
+| “Find beams with this section near level 3.” | `query_objects` filters by section, material, group, joint coordinates or ETABS story. `get_object_properties` drills into one object. |
+| “What should I review before analysis?” | `audit_structural_model` screens connectivity, duplicates, joint restraints, selected loads and response combinations. |
+| “Which cases need investigation?” | `get_solver_diagnostics` returns case status and available CSI analysis messages. `summarize_results` includes the governing rows. |
+| “Did CSI produce design results?” | `get_design_summary` locates available status and summary tables. Review the original tables for design decisions. |
+| “Is the right plugin registered?” | `configuration_doctor` checks Codex and Claude Code user settings, executable versions and plugin visibility without connecting to CSI. |
+
+**Fixes included from the v2.3.5 plan.** The gateway restores temporary result and table selections, sorts decimal-comma values numerically, protects exported spreadsheet cells and only advertises prompts whose tools are available. Composite steel requests get stricter Mdnc and Mdc assignment checks.
+
+[Try the inspection workflow](docs/engineering.md#structural-inspection) · [Check or repair plugins](docs/setup.md#plugin-registration) · [See live verification](docs/verification.md#live-checks-for-this-release)
+
+### Checking bridge design demands
+
+`Mdnc` represents dead load applied before the deck and girders act together. For a composite steel design, check the staged cases before running design.
 
 1. Find the bridge name with `bridge_summary`. For a **new** staged steel model, set `generate_nllc: true` when generating default loads. The gateway warns about possible missing staging and leaves your chosen setting in place.
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The gateway and all three plugins ship at `2.3.4`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The gateway and all three plugins ship at `2.4.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
-**ETABS 22 plugin registration.** Earlier installers used the same plugin record for all three apps. ETABS could drop its menu item after restart. Close the CSI apps and rerun setup to write the correct record for each product.
+**Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
 **Safer upgrades.** Setup checks all selected client configurations before writing. If a write fails, it tries to restore earlier files without overwriting outside edits. See [installer recovery](docs/setup.md).
 
@@ -212,7 +226,7 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 | Track changes | Save a checkpoint and compare model states before and after an edit. | `save_checkpoint` · `diff_model_state` |
 | Explore the API | Search installed help and check the arguments a method expects. | `search_api` · `api_doc` |
 
-[Browse all 10 toolsets and their access levels →](docs/tools.md)
+[Browse all 11 toolsets and their access levels →](docs/tools.md)
 
 ## CSiBridge design limitations
 
@@ -241,11 +255,11 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 57 |
-| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 47 |
-| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 48 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 69 |
+| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 59 |
+| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 60 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 47 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 59 shared tools. CSiBridge adds ten bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 
@@ -262,7 +276,7 @@ These are the versions used in earlier model tests. Other releases may expose di
 | ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.3.4 ZIP includes all three plugins built at v2.3.4. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
+> The v2.4.0 ZIP includes all three plugins built at v2.4.0. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 

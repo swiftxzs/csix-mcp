@@ -816,7 +816,17 @@ public static class RvtStyleTools
             }
         });
 
-        // --- Built-in MCP Workflow Prompts ---
+        // Only expose prompts whose dependencies survived profile and toolset filtering.
+        bool Has(params string[] names) => names.All(n => server.TryGetTool(n, out _));
+        if (Has("status", "list_tables", "get_table"))
+            server.AddPrompt(new McpPromptDef
+            {
+                Name = "inspect_model",
+                Description = $"Inspect the active {com.ProductCfg.DisplayName} model without edits.",
+                Render = _ => "Confirm the path and units with `status`. Discover available tables with `list_tables` and inspect relevant rows with `get_table`. Report data gaps."
+            });
+        if (!com.ProductCfg.IsBridge) return;
+        if (Has("health","bridge_summary","audit_model","list_load_patterns","list_load_cases","report_task_result","audit_bridge_demands"))
         server.AddPrompt(new McpPromptDef
         {
             Name = "bridge_model_audit",
@@ -824,10 +834,11 @@ public static class RvtStyleTools
             Render = _ =>
                 "1. Call `health` and `bridge_summary` to inspect the active CSiBridge model.\n" +
                 "2. Call `audit_model` to check pending bridge object updates, lock state, unanalyzed/failed load cases, and element counts.\n" +
-                "3. Call `list_load_patterns` and `list_load_cases`.\n" +
+                "3. Call `list_load_patterns` and `list_load_cases`. Run `audit_bridge_demands` for each bridge.\n" +
                 "4. Summarize all findings and warnings, and save a structured report via `report_task_result`."
         });
 
+        if (Has("status","save_checkpoint","survey_change_impact","set_model_locked","search_api","api_doc","call_api","edit_table","update_bridge_object","record_change","audit_model"))
         server.AddPrompt(new McpPromptDef
         {
             Name = "safe_bridge_edit",
@@ -841,13 +852,14 @@ public static class RvtStyleTools
                     "Follow this safe CSiBridge editing loop:\n" +
                     "1. Call `status` and `save_checkpoint` before making any modification.\n" +
                     "2. Call `survey_change_impact` on the target material, deck section, layout line, load pattern, or bridge object.\n" +
-                    "3. If the model is locked, unlock it with `set_model_locked(locked=false)`.\n" +
+                    "3. If the model is locked, explain result loss and obtain approval before using `set_model_locked` with explicit destructive confirmation.\n" +
                     "4. Look up exact API signatures with `search_api` / `api_doc`, then apply edits via `call_api` or `edit_table`.\n" +
                     "5. If Bridge Modeler objects were edited, call `update_bridge_object`.\n" +
                     "6. Record the change with `record_change` and verify with `audit_model`.";
             }
         });
 
+        if (Has("get_bridge_super_cut_results","get_results","report_task_result"))
         server.AddPrompt(new McpPromptDef
         {
             Name = "superstructure_results_review",
@@ -865,6 +877,7 @@ public static class RvtStyleTools
             }
         });
 
+        if (Has("list_load_cases","search_api","api_doc","list_tables","get_table"))
         server.AddPrompt(new McpPromptDef
         {
             Name = "staged_construction_check",

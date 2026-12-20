@@ -18,6 +18,8 @@ internal static class EngineeringChecks
 
     private interface ISelection
     {
+        int GetCaseSelectedForOutput(string Name, ref bool Selected);
+        int GetComboSelectedForOutput(string Name, ref bool Selected);
         int DeselectAllCasesAndCombosForOutput();
         int SetCaseSelectedForOutput(string Name);
     }
@@ -70,9 +72,12 @@ internal static class EngineeringChecks
             Name = [""];
             return 0;
         }
+        public bool Selected;
+        public int GetCaseSelectedForOutput(string Name, ref bool Selected) { Selected = this.Selected; return 0; }
+        public int GetComboSelectedForOutput(string Name, ref bool Selected) { Selected = false; return 0; }
         public int Selections;
-        public int DeselectAllCasesAndCombosForOutput() { Selections++; return 0; }
-        public int SetCaseSelectedForOutput(string Name) => Name == "P" ? 0 : 1;
+        public int DeselectAllCasesAndCombosForOutput() { Selections++; Selected = false; return 0; }
+        public int SetCaseSelectedForOutput(string Name) { Selected = true; return Name == "P" ? 0 : 1; }
         public int BaseReact(ref int NumberResults, ref string[] LoadCase, ref double[] FZ)
         {
             NumberResults = 1;
@@ -128,6 +133,21 @@ internal static class EngineeringChecks
 
     public static async Task Run(string root)
     {
+        Check(CsiBridgeTools.TryNumber("1,25",out double decimalValue) && decimalValue==1.25 &&
+            !CsiBridgeTools.TryNumber("1,2.3",out _) && CsiBridgeTools.CsvEscape("=1+1") == "'=1+1" &&
+            CsiBridgeTools.CsvEscape("-2.5") == "-2.5", "Localized numbers and safe spreadsheet export");
+        var sorted = CsiBridgeTools.ApplyRowFilterAndSort([new() { ["X"]="1,5" },new(){["X"]="1,25"},new(){["X"]="2"}],null,"X",false);
+        Check((string?)sorted[0]["X"]=="1,25" && (string?)sorted[2]["X"]=="2", "Comma decimal sort order");
+        Check(StructuralTools.Attention(new(){["Type"]="Warning"}) &&
+            StructuralTools.Attention(new(){["Message"]="unstable model"}) &&
+            !StructuralTools.Attention(new(){["Type"]="Information",["Message"]="Total time"}), "Analysis messages");
+        Check(StructuralTools.Coordinate(0)==0 && StructuralTools.Coordinate(3L)==3, "Plugin integer coordinates");
+        var topology = JsonSerializer.SerializeToNode(StructuralTools.Topology(
+            new(){["A"]=[-0.00001,0,0],["B"]=[1,0,0],["C"]=[0,0,0],["D"]=[0,0,1]},
+            new(){["frame:1"]=["A","B"],["frame:2"]=["B","A"],["frame:3"]=["B","D"]},
+            new(){["A"]=[true,true,true,false,false,false]},0.001,10))!;
+        Check((int)topology["duplicate_count"]! == 1 && (int)topology["component_count"]! == 2 &&
+            (int)topology["coincident_count"]! == 1 && (int)topology["isolated_count"]! == 1, "Topology fixtures");
         Check(BridgeDemands.NeedsSteelSets("StICompStrength") && BridgeDemands.NeedsSteelSets("StUCompService") &&
             !BridgeDemands.NeedsSteelSets("PCCompFlexure"), "Steel demand sets must not be required for precast requests");
         var members = new[] { ("A", "B", "Combo", "1"), ("B", "A", "Combo", "1"),
@@ -176,6 +196,12 @@ internal static class EngineeringChecks
             Check((double)report["comparisons"]![0]!["actual"]! == 80 &&
                 (double)report["comparisons"]![0]!["absolute_error"]! > 0, "Missing comparison evidence");
             await Call("verify_analysis", verify.Replace("\"P\"", "\"p\""), true);
+            await Call("verify_analysis",verify.Replace("80","80.1").Replace("0.01","0.01,\"relative_tolerance\":0.002"),true);
+            Check(!fake.Selected, "Output selection leaked");
+            var limited = new McpServer(product.Key, "limited", new() { AllowedToolNames = new(StringComparer.OrdinalIgnoreCase) { "status" } });
+            RvtStyleTools.RegisterAll(limited, com, docs, safety, baker);
+            Check(limited.Prompts.Count == 0, "Prompt depends on unavailable tools");
+            Check(server.Prompts.Any(p => p.Name == "bridge_model_audit")==product.IsBridge, "Product prompt mismatch");
             int selections = fake.Selections;
             await Call("verify_analysis", verify.Replace("0.01", "-1"), false);
             await Call("verify_analysis", verify.Replace("0.01", "\"0.01\""), false);
@@ -184,6 +210,7 @@ internal static class EngineeringChecks
             await Call("verify_analysis", """{"cases":["P"],"units":"N_m_C"}""", false);
             Check(selections == fake.Selections, "Invalid verification changed output selection");
             var mismatch = await Call("verify_analysis", verify.Replace("80", "90"), false);
+            Check(!fake.Selected, "Failed verification leaked selection");
             Check(mismatch.Contains("measured") && mismatch.Contains("absolute error"), "Missing failed comparison values");
             await Call("verify_analysis", verify.Replace("kN_m_C", "N_m_C"), false);
             async Task PlanFile(string tool, string path, bool success) =>

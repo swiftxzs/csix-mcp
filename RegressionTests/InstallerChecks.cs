@@ -341,7 +341,8 @@ internal static class InstallerChecks
                     function Get-Process([string]$Name) {
                         if ($Name -eq $env:TEST_RUNNING_CSI) { return $true }
                     }
-                    & $env:TEST_INSTALLER -Client codex @args
+                    if ($args -contains '-PluginsOnly') { & $env:TEST_INSTALLER @args }
+                    else { & $env:TEST_INSTALLER -Client codex @args }
                     """, new UTF8Encoding(false));
 
                 bool allowInvalid = false;
@@ -440,6 +441,11 @@ internal static class InstallerChecks
 
                 // Force rollback across clients and plugins by blocking ETABS backup path with a directory
                 var config = Path.Combine(home, ".codex", "config.toml");
+                var userSettings = File.ReadAllBytes(config);
+                Run(["-PluginsOnly", "-UnhidePlugins"]);
+                Check(File.ReadAllBytes(config).SequenceEqual(userSettings), "Plugin-only repair touched Codex");
+                foreach (var file in files.Values)
+                    Check(ReadPluginRecords(file).Single().Element("m_Hide")?.Value == "false", "Plugin remained hidden");
                 File.Delete(config);
                 foreach (var (app, p) in files) File.WriteAllBytes(p, original[app]);
                 var blocked = files["ETABS"] + ".csix.bak";

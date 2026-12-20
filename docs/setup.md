@@ -31,6 +31,17 @@ The installer updates the command and argument list for each selected product. I
 
 ## Plugin registration
 
+Run these commands from an extracted release. The doctor reads the current Windows user’s Codex and Claude Code registrations for all three products. It reports the configured profiles, matching versions, visible plugin entries and running gateway PIDs. It cannot confirm project overrides, native menu loading or an existing chat’s connection. A client you do not use can appear as missing.
+
+```powershell
+.\csix\csix.exe --product sap2000 cli configuration_doctor
+# After closing CSI, preview a plugin-only repair
+.\install.ps1 -PluginsOnly -Product all -WhatIf
+.\install.ps1 -PluginsOnly -Product all
+```
+
+Add `-UnhidePlugins` to explicitly restore visibility. Plugin-only mode leaves MCP client settings untouched. Run the doctor again after the next application shutdown. In live tests, hidden ETABS 22 sessions could discard the entry and SAP2000 27 could reset the discovery flag. The test harness attempts to restore previously valid registrations when the application exits and unrelated plugin records are unchanged. The installer does not keep a background process running to rewrite preferences.
+
 ETABS 22 uses plugin record version 1. SAP2000 27 and CSiBridge 27 use version 2. If an older installation lost the ETABS menu item after restart, rerun setup while ETABS is closed.
 
 The installer registers the selected products once per Windows user, even if you configure multiple clients. It updates the DLL path for an existing csix entry, preserves its menu label and other plugins, and skips unchanged files. It does not launch CSI, run a plugin or dismiss any application warnings.

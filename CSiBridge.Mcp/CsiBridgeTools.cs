@@ -32,6 +32,7 @@ public static class CsiBridgeTools
     public static void RegisterAll(McpServer server, CsiBridgeCom com, CsiDocs docs)
     {
         var prod = com.ProductCfg;
+        StructuralTools.Register(server, com);
         var designKinds = prod.DesignKinds;
         var resultAliases = new Dictionary<string, string>(CommonResultAliases, StringComparer.OrdinalIgnoreCase);
         foreach (var kv in prod.ExtraResultAliases) resultAliases[kv.Key] = kv.Value;
@@ -56,11 +57,28 @@ public static class CsiBridgeTools
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
             var fields = rows.Count > 0 ? rows[0].Keys.ToList() : [];
-            using (var sw = new StreamWriter(File.Open(path, FileMode.CreateNew, FileAccess.Write), new UTF8Encoding(true)))
+            var pending = Path.Combine(dir ?? "", $".csix-{Guid.NewGuid():N}.tmp");
+            using var file = File.Open(pending, FileMode.CreateNew, FileAccess.Write);
+            try
             {
-                sw.WriteLine(string.Join(",", fields.Select(CsvEscape)));
-                foreach (var r in rows)
-                    sw.WriteLine(string.Join(",", fields.Select(f => CsvEscape(r.GetValueOrDefault(f)?.ToString() ?? ""))));
+                using (var sw = new StreamWriter(file, new UTF8Encoding(true)))
+                {
+                    sw.WriteLine(string.Join(",", fields.Select(CsvEscape)));
+                    foreach (var r in rows)
+                    {
+                        StaExecutor.Token.ThrowIfCancellationRequested();
+                        sw.WriteLine(string.Join(",", fields.Select(f => CsvEscape(Convert.ToString(
+                            r.GetValueOrDefault(f), System.Globalization.CultureInfo.InvariantCulture) ?? ""))));
+                    }
+                }
+                StaExecutor.Token.ThrowIfCancellationRequested();
+                File.Move(pending, path, overwrite: false);
+            }
+            catch
+            {
+                file.Dispose();
+                File.Delete(pending);
+                throw;
             }
 
             int shown = Math.Min(maxRows, 50);
@@ -578,6 +596,7 @@ public static class CsiBridgeTools
                     ["failed"] = statuses.Values.Count(c => c is 2 or 3),
                     ["not_run"] = statuses.Values.Count(c => c == 1),
                     ["selected_cases"] = selected,
+                    ["solver_messages"] = StructuralTools.SolverMessages(com),
                     ["provenance"] = Provenance(args)
                 };
                 if (cases != null)
@@ -728,10 +747,8 @@ public static class CsiBridgeTools
                 var tableKey = RequireStr(args, "table_key");
                 var loadCases = GetStrList(args, "load_cases");
                 var combos = GetStrList(args, "combos");
-                if (loadCases is not null)
-                    com.Checked("DatabaseTables.SetLoadCasesSelectedForDisplay", new object?[] { loadCases.ToArray() });
-                if (combos is not null)
-                    com.Checked("DatabaseTables.SetLoadCombinationsSelectedForDisplay", new object?[] { combos.ToArray() });
+                using var caseFilter = TableSelection.Use(com, "Cases", loadCases);
+                using var comboFilter = TableSelection.Use(com, "Combinations", combos);
 
                 var fields = GetStrList(args, "fields");
                 var outDict = com.Checked("DatabaseTables.GetTableForDisplayArray", new Dictionary<string, object?>
@@ -910,7 +927,7 @@ public static class CsiBridgeTools
                 var fn = resultAliases.GetValueOrDefault(fnInput, fnInput);
                 if (fn.Contains('.') || Capabilities.Lookup(prod.Namespace, "cAnalysisResults", com.FindMethod($"Results.{fn}").Method.Name) != Access.Read)
                     throw new CsiError("Unknown results method", CsiErrorCode.API_UNSUPPORTED);
-                SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
+                using var outputSelection = OutputSelection.Use(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
 
                 var lookup = com.FindMethod($"Results.{fn}");
                 var paramNames = lookup.Method.GetParameters().Select(p => p.Name!.ToLowerInvariant()).ToHashSet();
@@ -941,7 +958,7 @@ public static class CsiBridgeTools
             InputSchema = SchemaBuilder.Object(new() { ["cases"] = ArrayOf("string", "Modal cases to select") }),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
-                SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), null);
+                using var outputSelection = OutputSelection.Use(com, GetStrList(args, "cases"), null);
                 var data = com.Checked("Results.ModalParticipatingMassRatios").Outputs;
                 var rows = CsiBridgeCom.RowsFromColumns(data, CsiBridgeCom.CountKey(data));
                 var summaries = rows.GroupBy(r => (string)r["LoadCase"]!).Select(group =>
@@ -981,7 +998,7 @@ public static class CsiBridgeTools
                 var fn = resultAliases.GetValueOrDefault(fnInput, fnInput);
                 if (fn.Contains('.') || Capabilities.Lookup(prod.Namespace, "cAnalysisResults", com.FindMethod($"Results.{fn}").Method.Name) != Access.Read)
                     throw new CsiError("Unknown results method", CsiErrorCode.API_UNSUPPORTED);
-                SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
+                using var outputSelection = OutputSelection.Use(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
 
                 var lookup = com.FindMethod($"Results.{fn}");
                 var paramNames = lookup.Method.GetParameters().Select(p => p.Name!.ToLowerInvariant()).ToHashSet();
@@ -1016,9 +1033,12 @@ public static class CsiBridgeTools
                         {
                             envelope[col] = new Dictionary<string, object?>
                             {
-                                ["min"] = Math.Round(minV, 6),
-                                ["max"] = Math.Round(maxV, 6),
-                                ["abs_max"] = Math.Round(absMaxV, 6),
+                                ["min"] = minV,
+                                ["min_row"] = minRow,
+                                ["max"] = maxV,
+                                ["max_row"] = maxRow,
+                                ["abs_max"] = absMaxV,
+                                ["abs_max_row"] = absRow,
                                 ["abs_max_case"] = absRow?.GetValueOrDefault("LoadCase") ?? absRow?.GetValueOrDefault("OutputCase"),
                                 ["abs_max_obj"] = absRow?.GetValueOrDefault("Obj") ?? absRow?.GetValueOrDefault("Elm") ?? absRow?.GetValueOrDefault("Story")
                             };
@@ -1082,7 +1102,7 @@ public static class CsiBridgeTools
                     return new Dictionary<string, object?> { ["provenance"] = Provenance(args), ["bridge_name"] = bridge, ["cut_count"] = count, ["cuts"] = cuts };
                 }
 
-                SelectOutputCasesAndCombos(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
+                using var outputSelection = OutputSelection.Use(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
                 int cutIdx = GetInt(args, "cut_index", 1);
 
                 InvokeResult inv = kind switch
@@ -1289,19 +1309,6 @@ public static class CsiBridgeTools
             ["returned_rows"] = page.Count, ["truncated"] = more, ["next_cursor"] = more ? offset + page.Count : null };
     }
 
-    private static void SelectOutputCasesAndCombos(CsiBridgeCom com, List<string>? cases, List<string>? combos)
-    {
-        // Deselecting without a replacement leaves CSI unable to return any rows.
-        if (cases is not { Count: > 0 } && combos is not { Count: > 0 }) return;
-        com.Checked("Results.Setup.DeselectAllCasesAndCombosForOutput");
-        if (cases is not null)
-            foreach (var c in cases)
-                com.Checked("Results.Setup.SetCaseSelectedForOutput", new Dictionary<string, object?> { ["Name"] = c });
-        if (combos is not null)
-            foreach (var c in combos)
-                com.Checked("Results.Setup.SetComboSelectedForOutput", new Dictionary<string, object?> { ["Name"] = c });
-    }
-
     private static List<string> SafeNameList(CsiBridgeCom com, string path)
     {
         try
@@ -1327,12 +1334,20 @@ public static class CsiBridgeTools
         catch { return null; }
     }
 
-    private static List<Dictionary<string, object?>> ApplyRowFilterAndSort(
+    internal static List<Dictionary<string, object?>> ApplyRowFilterAndSort(
         List<Dictionary<string, object?>> rows,
         JsonObject? filter,
         string? sortBy,
         bool descending)
     {
+        if (rows.Count > 0)
+        {
+            var columns = rows[0].Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(sortBy) && !columns.Contains(sortBy))
+                throw new ArgumentException("Unknown sort column: " + sortBy);
+            if (filter != null && filter.Any(pair => !columns.Contains(pair.Key)))
+                throw new ArgumentException("Unknown filter column");
+        }
         IEnumerable<Dictionary<string, object?>> seq = rows;
 
         if (filter is not null && filter.Count > 0)
@@ -1357,9 +1372,8 @@ public static class CsiBridgeTools
             {
                 var sa = a.FirstOrDefault(r => r.Key.Equals(sortBy, StringComparison.OrdinalIgnoreCase)).Value?.ToString() ?? "";
                 var sb = b.FirstOrDefault(r => r.Key.Equals(sortBy, StringComparison.OrdinalIgnoreCase)).Value?.ToString() ?? "";
-                int cmp = (double.TryParse(sa, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var da) &&
-                           double.TryParse(sb, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var db))
-                    ? da.CompareTo(db)
+                bool na = TryNumber(sa, out double da), nb = TryNumber(sb, out double db);
+                int cmp = na && nb ? da.CompareTo(db) : na != nb ? (na ? -1 : 1)
                     : string.Compare(sa, sb, StringComparison.OrdinalIgnoreCase);
                 return descending ? -cmp : cmp;
             });
@@ -1368,8 +1382,14 @@ public static class CsiBridgeTools
         return list;
     }
 
-    private static string CsvEscape(string s)
+    internal static bool TryNumber(string s, out double value) =>
+        double.TryParse(s.Replace(',', '.'), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
+
+    internal static string CsvEscape(string s)
     {
+        if (s.TrimStart() is [var first, ..] && first is '=' or '+' or '-' or '@' && !TryNumber(s, out _))
+            s = "'" + s;
         if (s.Contains(',') || s.Contains('"') || s.Contains('\n') || s.Contains('\r'))
             return "\"" + s.Replace("\"", "\"\"") + "\"";
         return s;

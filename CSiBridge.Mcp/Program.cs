@@ -45,6 +45,15 @@ internal static class Program
         }
     };
 
+    static Program()
+    {
+        foreach (var allowed in Profiles.Values) allowed.Add("configuration_doctor");
+        foreach (string profile in new[] { "analysis", "modeling", "results" })
+            Profiles[profile].UnionWith(["query_objects", "get_object_properties", "audit_structural_model", "check_connectivity",
+                "find_duplicate_objects", "find_unconnected_objects", "check_restraints", "check_load_assignments",
+                "check_load_combinations", "get_solver_diagnostics", "get_design_summary"]);
+    }
+
     private static readonly string[] SelftestPaths =
     [
         "FrameObj.AddByCoord",
@@ -265,7 +274,7 @@ internal static class Program
         if (!server.TryGetTool(toolName, out _)) throw new ArgumentException("Unknown or disabled tool");
         var reply = await server.HandleToolsCallAsync(new JsonObject { ["name"] = toolName, ["arguments"] = parsed }, async () =>
         {
-            if (toolName is not ("connect" or "switch_target" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "inspect_api" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records" or "verify_ledger_integrity" or "save_baked_tool" or "delete_baked_tool")
+            if (toolName is not ("configuration_doctor" or "connect" or "switch_target" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "inspect_api" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records" or "verify_ledger_integrity" or "save_baked_tool" or "delete_baked_tool")
                 && (bool?)parsed["plan_only"] != true)
                 await com.Sta.RunAsync(() => com.Connect("attach"));
         });
@@ -288,7 +297,7 @@ internal static class Program
 
         bool handshakeOk = initResp is not null && initResp.Contains($"csix-{com.ProductCfg.Key}") &&
                            toolsResp is not null && toolsResp.Contains("\"annotations\"") &&
-                           promptsResp is not null && promptsResp.Contains("bridge_model_audit");
+                           promptsResp is not null && promptsResp.Contains("\"prompts\"");
 
         var comSummary = com.Sta.Run(() =>
         {
@@ -351,7 +360,7 @@ internal static class Program
               --profile <name>             minimal, modeling, analysis, results, advanced or full (default)
               --max-risk <0..5>            Host permission ceiling (default 5)
               --no-toast                   Disable the live bottom-right Activity Toast HUD window
-              --toolsets <csv>             Comma-separated toolsets: core,bridge,tables,results,docs,meta,audit,checkpoints,reports,toolbaker
+              --toolsets <csv>             Comma-separated toolsets: core,bridge,tables,results,docs,meta,audit,checkpoints,reports,toolbaker,inspection
               --max-response-chars <int>   Spill oversized JSON responses to temp file (default 120000)
               --tool-timeout-sec <int>     Per-tool execution timeout in seconds (default 300; 0 = none)
             """);

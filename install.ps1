@@ -1,13 +1,17 @@
 # .\install.ps1 -Client codex,claude-code -Product all -Profile full -WhatIf
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $true, ParameterSetName = 'Clients')]
     [string[]]$Client,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Plugins')]
+    [switch]$PluginsOnly,
+    [switch]$UnhidePlugins,
     [string[]]$Product = @('csibridge'),
     [ValidateSet('minimal', 'modeling', 'analysis', 'results', 'advanced', 'full')]
     [string]$Profile = 'minimal',
     [switch]$ReadOnly,
     [switch]$NoToast,
+    [Parameter(ParameterSetName = 'Clients')]
     [switch]$SkipPlugins
 )
 
@@ -26,7 +30,7 @@ $paths = @{
     claude = Join-Path $env:APPDATA 'Claude\claude_desktop_config.json'
     antigravity = Join-Path $env:USERPROFILE '.gemini\config\mcp_config.json'
 }
-$clients = @($Client -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique)
+$clients = if ($PluginsOnly) { @() } else { @($Client -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique) }
 foreach ($c in $clients) {
     if (!$paths.ContainsKey($c)) { throw "Unknown client '$c'. Use codex, claude-code, claude or antigravity." }
 }
@@ -149,7 +153,13 @@ function Update-PluginList([string]$Text, [string]$Name, [string]$Dll) {
     $info = $record.SelectSingleNode('/PlugIn/m_Info')
     $needsInfo = $version -eq '1' -and $info -and !$info.InnerText
     $compact = $version -eq '1' -and !$nodes[0].InnerText.Contains([char]10)
-    if (!$compact -and $pathNode.InnerText -ceq $Dll -and $found -and $found.InnerText -ceq 'true' -and
+    $hide = $record.SelectSingleNode('/PlugIn/m_Hide')
+    $show = $UnhidePlugins -and (!$hide -or $hide.InnerText -cne 'false')
+    if ($show) {
+        if (!$hide) { $hide = $record.DocumentElement.AppendChild($record.CreateElement('m_Hide')) }
+        $hide.InnerText = 'false'
+    }
+    if (!$show -and !$compact -and $pathNode.InnerText -ceq $Dll -and $found -and $found.InnerText -ceq 'true' -and
         $versionNode.InnerText -eq $version -and !$needsInfo) { return $Text }
     $versionNode.InnerText = $version
     if ($needsInfo) { $info.InnerText = 'ETABS MCP in-process host for csix (local named pipe)' }
@@ -220,6 +230,7 @@ $plugins = if (!$SkipPlugins) {
                 'etabs'     { Get-PluginChange ETABS 22 }
             }
         } catch {
+            if ($PluginsOnly) { throw }
             Write-Warning "Skipped $p plugin. $($_.Exception.Message) COM remains available."
         }
     }

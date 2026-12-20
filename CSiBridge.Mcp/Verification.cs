@@ -61,7 +61,7 @@ internal static class Verification
                 CsiErrorCode.VERIFICATION_FAILED);
     }
 
-    private sealed record Reference(string Case, string Column, double Expected, double Tolerance);
+    private sealed record Reference(string Case, string Column, double Expected, double Tolerance, double Relative);
 
     private static string MomentKey(string key) => key == "ParamMy" ? "MY" : key;
 
@@ -96,7 +96,7 @@ internal static class Verification
 
     private static Reference ParseReference(JsonNode? entry)
     {
-        if (entry is not JsonObject obj || obj.Count != 4 ||
+        if (entry is not JsonObject obj || obj.Count != (obj.ContainsKey("relative_tolerance") ? 5 : 4) ||
             obj["case"] is not JsonValue name || !name.TryGetValue<string>(out var c) || string.IsNullOrWhiteSpace(c) ||
             obj["column"] is not JsonValue column || !column.TryGetValue<string>(out var key) ||
             key is not ("FX" or "FY" or "FZ" or "MX" or "MY" or "ParamMy" or "MZ") ||
@@ -104,7 +104,11 @@ internal static class Verification
             obj["tolerance"] is not JsonValue tolerance || !tolerance.TryGetValue<double>(out var limit) ||
             !double.IsFinite(limit) || limit < 0)
             throw new ArgumentException("Each reference requires case, reaction column, finite expected value and nonnegative absolute tolerance.");
-        return new(c, MomentKey(key), target, limit);
+        double relative = 0;
+        if (obj.ContainsKey("relative_tolerance") &&
+            (obj["relative_tolerance"] is not JsonValue val || !val.TryGetValue(out relative) || !double.IsFinite(relative) || relative < 0))
+            throw new ArgumentException("Relative tolerance must be a nonnegative finite fraction.");
+        return new(c, MomentKey(key), target, limit, relative);
     }
 
     internal static List<object> CheckReactions(List<Dictionary<string, object?>> rows, string[] requested, JsonArray? references)
@@ -137,9 +141,10 @@ internal static class Verification
             if (!groups.TryGetValue(r.Case, out var group) || group.Count != 1 ||
                 !group[0].TryGetValue(r.Column, out double value))
                 throw new CsiError("Reference needs exactly one result row and a matching component", CsiErrorCode.VERIFICATION_FAILED);
-            Compare(value, r.Expected, r.Tolerance, $"{r.Case} {r.Column}");
+            var effective = Math.Max(r.Tolerance, Math.Abs(r.Expected) * r.Relative);
+            Compare(value, r.Expected, effective, $"{r.Case} {r.Column}");
             comparisons.Add(new { @case = r.Case, column = r.Column, expected = r.Expected, actual = value,
-                absolute_error = Math.Abs(value - r.Expected), tolerance = r.Tolerance });
+                absolute_error = Math.Abs(value - r.Expected), tolerance = r.Tolerance, relative_tolerance = r.Relative, effective_tolerance = effective });
         }
         return comparisons;
     }
@@ -201,7 +206,7 @@ internal static class Verification
             {
                 ["cases"] = ArrayOf("string", "Cases to verify, default all"),
                 ["detail"] = Str("Include reaction rows", ["summary", "full"], "summary"),
-                ["references"] = ArrayOf("object", "Each {case,column,expected,tolerance} uses absolute tolerance"),
+                ["references"] = ArrayOf("object", "Each {case,column,expected,tolerance,relative_tolerance?} uses max(absolute tolerance, abs(expected) times relative fraction)"),
                 ["units"] = Str("Required for references")
             }),
             Handler = a => com.Sta.RunAsync<object?>(() =>
@@ -214,9 +219,7 @@ internal static class Verification
                 if (provenance["present_units"] is not string actualUnits ||
                     (a["units"] is JsonNode units && !string.Equals((string?)units, actualUnits, StringComparison.OrdinalIgnoreCase)))
                     throw new CsiError("Specify matching result units", CsiErrorCode.UNIT_MISMATCH);
-                com.Checked("Results.Setup.DeselectAllCasesAndCombosForOutput");
-                foreach (var c in requested)
-                    com.Checked("Results.Setup.SetCaseSelectedForOutput", new Dictionary<string, object?> { ["Name"] = c });
+                using var selection = OutputSelection.Use(com, requested.ToList(), null);
                 var data = com.Checked("Results.BaseReact").Outputs;
                 var rows = CsiBridgeCom.RowsFromColumns(data, CsiBridgeCom.CountKey(data));
                 var comparisons = CheckReactions(rows, requested, a["references"] as JsonArray);
@@ -226,7 +229,7 @@ internal static class Verification
                     throw new CsiError("Result source changed", CsiErrorCode.MODEL_CHANGED);
                 provenance = current;
                 return new { verified_cases = requested, reaction_rows = rows.Count, references_checked = comparisons.Count, comparisons,
-                    solver_warnings = "not checked", provenance, rows = (string?)a["detail"] == "full" ? rows : null };
+                    solver_warnings = StructuralTools.SolverMessages(com), provenance, rows = (string?)a["detail"] == "full" ? rows : null };
             })
         });
     }

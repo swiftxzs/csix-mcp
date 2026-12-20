@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The v2.3.4 `full` profile includes 47 shared tools. CSiBridge adds ten bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. A read-only result query can still change the current output selection.
+The v2.4.0 `full` profile includes 59 shared tools. CSiBridge adds ten bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -39,7 +39,8 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 | `checkpoints` | — | `manage_checkpoints`, `save_checkpoint` |
 | `core` | `connect`, `disconnect`, `status` | `call_api`, `edit_table`, `new_blank_model`, `open_model`, `run_analysis`, `run_design`, `save_model`, `set_model_locked`, `set_units` |
 | `docs` | `api_doc`, `inspect_api`, `list_manuals`, `search_api` | — |
-| `meta` | `get_current_target`, `health`, `list_available_targets`, `switch_target` | `batch_execute` |
+| `inspection` | `query_objects`, `get_object_properties`, `audit_structural_model`, `check_connectivity`, `find_duplicate_objects`, `find_unconnected_objects`, `check_restraints`, `check_load_assignments`, `check_load_combinations`, `get_solver_diagnostics`, `get_design_summary` | — |
+| `meta` | `configuration_doctor`, `get_current_target`, `health`, `list_available_targets`, `switch_target` | `batch_execute` |
 | `reports` | `get_report_history`, `report_task_result` | — |
 | `results` | `get_results`, `modal_summary`, `summarize_results`, `verify_analysis` | — |
 | `tables` | `get_table`, `list_tables`, `table_fields` | — |

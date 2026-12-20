@@ -22,14 +22,16 @@ dotnet run --project RegressionTests -c Release
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.3.4-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.4.0-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity, the four DLL versions and commit, and installer and plugin registration checks in isolated profiles. The [audit](guide-audit.md) lists the remaining limits.
 
 ## Live checks for this release
 
-The v2.3.4 checks used fresh application instances and temporary models. All three products passed save and reopen, preflight, snapshot comparison, static analysis, load modification and reanalysis. For a 3 m cantilever, a 10 kN lateral force gave base FX of -10 kN and MY of -30 kN·m. At 25 kN the expected reactions were -25 kN and -75 kN·m. All four comparisons passed with an absolute tolerance of 0.00001 in the respective units.
+The v2.4.0 inspection fixture created a frame, a triangular area and an isolated joint. All three products returned the expected two components and one isolated joint. The static fixture included a 20 kN compressive load on a 3 m member. The benchmark checks member axial force against −20 kN and vertical displacement against −60/(EA) metres using the model’s section area and elastic modulus. The displacement tolerance is 0.01% and the member force tolerance is 0.00001 kN.
+
+The v2.4.0 checks used fresh application instances and temporary models. All three products passed save and reopen, preflight, snapshot comparison, static analysis, load modification and reanalysis. For a 3 m cantilever, a 10 kN lateral force gave base FX of -10 kN and MY of -30 kN·m. At 25 kN the expected reactions were -25 kN and -75 kN·m. All four comparisons passed with an absolute tolerance of 0.00001 in the respective units.
 
 | Application | Additional checks passed |
 | --- | --- |
@@ -41,7 +43,7 @@ On the 24 m staged steel I bridge, all ten analysis cases finished. With two dec
 
 **Reopening an ETABS model.** In a new ETABS 22 process, a 25 kN load on the reopened test model produced -1905 kN·m instead of -75 kN·m even though the display units were correct. The gateway now initializes a blank model in the selected units before a confirmed open in a gateway-started, unsaved ETABS session. Attached sessions are excluded. The repeat test verified the 3 m height before changing the load and obtained -75 kN·m. Check a known dimension and reference reaction on your own models.
 
-**Known warning.** Tracing located the CSI `test.Y_` warning during model reopen. Saving solved results before reopening eliminated it in the SAP2000 and CSiBridge fixtures. ETABS logged it on reopen in earlier tests. In the v2.3.4 cold reopen check the file was absent immediately before and after opening. Its subsequent geometry, case status and force and moment checks passed. The underlying CSI file behavior remains unresolved.
+**Known warning.** Tracing located the CSI `test.Y_` warning during model reopen. Saving solved results before reopening eliminated it in the SAP2000 and CSiBridge fixtures. ETABS logged it on reopen in earlier tests. In the v2.4.0 cold reopen check the file was absent immediately before and after opening. Its subsequent geometry, case status and force and moment checks passed. The underlying CSI file behavior remains unresolved.
 
 See [in-process plugins](#in-process-plugins) for the native menu test scope.
 
@@ -50,12 +52,15 @@ See [in-process plugins](#in-process-plugins) for the native menu test scope.
 The commands below launch CSI applications. Run them only on Windows with the matching CSI products installed and licensed. Each command launches a new hidden application through MCP, creates a temporary 3 m cantilever, saves and reopens it, and runs two static analyses. The second run unlocks the model and replaces the load. The test checks the base force and moment, repeat queries without filters, and the force envelope. It requests shutdown of its own instance and removes the temporary model after disconnection.
 
 ```powershell
+foreach ($product in 'csibridge','sap2000','etabs') {
+    dotnet run --project RegressionTests -c Release -- --inspection $product
+}
 dotnet run --project RegressionTests -c Release -- --live csibridge
 dotnet run --project RegressionTests -c Release -- --live sap2000
 dotnet run --project RegressionTests -c Release -- --live etabs
 ```
 
-For `get_results` and `summarize_results`, pass `cases` or `combos` to set the output selection. Omitting both or supplying empty lists preserves the current CSI selection.
+For `get_results` and `summarize_results`, pass `cases` or `combos` to select output temporarily. Omitting both or supplying empty lists preserves the current CSI selection.
 
 The advanced suite applies a horizontal force and axial compression, runs a P-delta case, extracts eigenmodes and runs a uniform response spectrum. ETABS uses a one-story grid and a mass source that includes additional point masses. Run these from the repository root.
 
@@ -101,7 +106,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.3.4 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.0 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release

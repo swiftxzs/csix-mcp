@@ -7,7 +7,7 @@ internal static class BridgeDemands
     static readonly StringComparer CI = StringComparer.OrdinalIgnoreCase;
     static string Field(Row row, string field) => row.GetValueOrDefault(field)?.ToString()?.Trim() ?? "";
 
-    static List<Row> Table(CsiBridgeCom com, string key)
+    internal static List<Row> Table(CsiBridgeCom com, string key)
     {
         var data = com.Checked("DatabaseTables.GetTableForDisplayArray", new Row
         {
@@ -71,11 +71,21 @@ internal static class BridgeDemands
             var rows = sets[id].ToArray();
             if (rows.Length == 0) errors.Add($"{id}: missing demand sets.");
             if (NeedsSteelSets(Field(request, "CheckType")))
+            {
+                var steel = new HashSet<string>(CI);
                 foreach (string key in new[] { "Mdnc", "Mdc" })
-                    if (!rows.Any(r => CI.Equals(Field(r, "DmndSet"), key + " Combo"))) errors.Add($"{id}: missing {key}.");
+                {
+                    var assigned = rows.Where(r => CI.Equals(Field(r, "DmndSet"), key + " Combo")).ToArray();
+                    if (assigned.Length != 1 || Field(assigned[0], "Combo") == "")
+                        errors.Add($"{id}: missing or ambiguous {key} combination.");
+                    else if (!steel.Add(Field(assigned[0], "Combo")))
+                        errors.Add($"{id}: Mdnc and Mdc reference the same combination.");
+                }
+            }
             foreach (var row in rows)
             {
                 string combo = Field(row, "Combo"), load = Field(row, "LoadCase"), label = Field(row, "DmndSet");
+                if (combo != "" && load != "") errors.Add($"{id}/{label}: ambiguous case and combination.");
                 if (combo == "" && load == "") errors.Add($"{id}/{label}: missing case or combination.");
                 if (load != "") CheckCase(load);
                 if (combo == "" || dependencies.ContainsKey(combo)) continue;

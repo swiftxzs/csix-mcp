@@ -70,7 +70,9 @@ jobs:
           for dll in csix/csix CSiBridge.Plugin/CSiBridge.Plugin SAP2000.Plugin/SAP2000.Plugin ETABS.Plugin/ETABS.Plugin; do
             grep -Fx "$dll.dll" files.txt
           done
-          test "$(grep -ic '\.dll$' files.txt)" = 4
+          grep -Fx 'csix/Tomlyn.dll' files.txt
+          grep -Fx 'docs/Tomlyn-LICENSE.txt' files.txt
+          test "$(grep -ic '\.dll$' files.txt)" = 5
           jq -n --arg tag "$TAG" --arg commit "$GITHUB_SHA" '{tag:$tag,commit:$commit,checks:["sha256","zip-integrity","four-project-dlls","versions-and-commit","packaged-installer","plugin-registration"]}' > checks.json
       - name: Sign the release verification statement with GitHub OIDC
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

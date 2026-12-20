@@ -1,4 +1,4 @@
-# Engineering workflows in v2.3.4
+# Engineering workflows in v2.4.0
 
 [README](../README.md) · [Tool directory](tools.md) · [Guide audit](guide-audit.md)
 
@@ -79,7 +79,7 @@ After approved `run_analysis` execution, check `verify_analysis` with the intend
 }
 ```
 
-Use absolute tolerances from your project. Verification checks case completion, base reaction availability, dimensions and finite values. It changes the output selection. For multi-step or dynamic cases, review individual rows and governing steps before comparing forces. Inspect the CSI analysis log and design output separately. Gateway revisions track changes observed in this process. External edits may be invisible. A null analysis revision means the gateway cannot establish freshness.
+Use absolute tolerances from your project. Verification checks case completion, base reaction availability, dimensions and finite values. Temporary result selections are restored. If supplied, `relative_tolerance` is a fraction. The allowed error is the larger of `tolerance` and `abs(expected) × relative_tolerance`. For multi-step or dynamic cases, review individual rows and governing steps before comparing forces. Inspect the CSI analysis log and design output separately. Gateway revisions track changes observed in this process. External edits may be invisible. A null analysis revision means the gateway cannot establish freshness.
 
 ## Bridge design readiness
 
@@ -88,3 +88,16 @@ Use `audit_bridge_demands` or `validate_bridge_design` in the CSiBridge modeling
 The audit checks assigned cases, combination members and factors. It flags zero or unreadable factors, circular references and nesting beyond 64 levels. The steel I and U composite checks expect Mdnc and Mdc assignments and a staged case under Mdnc. Precast I requests use numbered sets. The validator also checks pending updates, model lock, known revision changes, enabled requests and completion of referenced cases. Put it before dependent writes in a workflow. Only the validator stops execution on `can_proceed: false`.
 
 These checks rely on CSiBridge 27.1 table names and field values. Inspect the original tables if a different version, language or custom request uses other conventions. A valid reference does not establish that factors, stage order, load combinations or capacity meet a design code. Review CSI design status messages separately.
+
+## Structural inspection
+
+Available in full, modeling, analysis and results profiles. Check the active path, model revision and units first. Use a persistent session and avoid editing during a scan.
+
+1. Use `query_objects` with `{"kind":"frame","limit":100,"cursor":0}`. Optional filters are `names`, `section`, `material`, `group`, `story` (ETABS) and `bounds` (six numbers, minimum XYZ then maximum XYZ). Bounds match any defining joint inside the box. The cursor advances over source objects, so continue until `next_cursor` is null even after an empty page.
+2. Use `get_object_properties` with `{"kind":"frame","name":"1"}`, substituting a returned name. Points, frames and areas have different available fields. Materials refer to the section definition.
+3. Run `audit_structural_model` with `{"tolerance":0.001,"limit":50}` only if 0.001 is an appropriate coincidence distance in current length units. The tolerance defaults to 0.000001. The limit caps examples, not the scan. Large models may need a longer timeout.
+4. Follow up with `check_connectivity`, `find_unconnected_objects`, `find_duplicate_objects` or `check_restraints`. Coincidence is a candidate match to a prior joint. Duplicate frames share endpoints in either order. Duplicate areas share the same joint set. Incidence excludes springs, links, constraints, offsets and solver meshing. Local restraint flags cannot prove stability. Never automatically merge or delete flagged objects.
+5. `check_load_assignments` covers joint forces and frame point and distributed loads. Patterns without those assignments can still carry other loads. `check_load_combinations` checks all response combinations, including unused ones. The 27.1 steel fixture included an empty `FatIGroup1`. Inspect affected design requests separately.
+6. After analysis, use `get_solver_diagnostics` for case statuses and CSI message samples. `run_analysis` and `verify_analysis` include a bounded message screen. Inspect all original rows, particularly with localized messages, missing tables or truncated results. `get_design_summary` reports available status and summary tables and maximum recognized ratio fields. It does not start design or determine adequacy.
+
+CSV exports stream rows to a new file. Text beginning with spreadsheet formula characters receives a leading apostrophe, except finite numeric values. Use paged JSON for exact source strings. Sorting accepts decimal points or commas without grouping separators.
