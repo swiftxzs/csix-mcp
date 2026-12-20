@@ -122,9 +122,16 @@ internal static class BridgeBatches
         return new Row { ["rows"] = tables.ToDictionary(t => t.Key, t => t.Value.Count), ["requests_completed"] = types.Count };
     }
 
+    internal static void CheckBatchDeadline(int batch, TimeSpan elapsed, int timeout)
+    {
+        if (elapsed.TotalSeconds >= timeout) throw new TimeoutException($"Batch {batch} exceeded {timeout}s");
+    }
+
     internal static async Task<object?> Run(CsiBridgeCom source, string name, int timeout)
     {
         if (timeout is < 1 or > 3600) throw new ArgumentException("batch_timeout_sec must be 1..3600");
+        var budget = StaExecutor.Deadline;
+        var overall = Stopwatch.StartNew();
         var input = await source.Sta.RunAsync(() =>
         {
             var path = source.ModelFile()!;
@@ -150,7 +157,9 @@ internal static class BridgeBatches
         var results = new List<Row>();
         void Log(string message)
         {
-            var line = $"{DateTimeOffset.UtcNow:O} {message}";
+            var remaining = budget == null ? "disabled" : $"{budget.Remaining.TotalSeconds:F0}s";
+            var elapsed = budget?.Elapsed ?? overall.Elapsed;
+            var line = $"{DateTimeOffset.UtcNow:O} {message}, total {elapsed.TotalSeconds:F0}s, gateway remaining {remaining}";
             Console.Error.WriteLine(line);
             File.AppendAllText(Path.Combine(root, "progress.log"), line + Environment.NewLine);
         }
@@ -178,6 +187,8 @@ internal static class BridgeBatches
             input.members.Where(m => part.Keep.Contains(m.Parent)).ToArray(), input.cuts);
         try
         {
+            if (budget != null && budget.Remaining.TotalSeconds <= (long)timeout * input.plan.Length)
+                Log($"Warning: {input.plan.Length} batches at up to {timeout}s each plus preparation and verification may exceed the gateway deadline.");
             Log($"Preparing {input.plan.Length} copies in {root}");
             // Snapshot only the model and its own CSI analysis sidecars. A BDB by itself
             // can reopen unlocked with BufferFileIn warnings and no usable case data.
@@ -229,7 +240,7 @@ internal static class BridgeBatches
                     while (!p.HasExited)
                     {
                         token.ThrowIfCancellationRequested();
-                        if (watch.Elapsed.TotalSeconds >= timeout) throw new TimeoutException($"Batch {i + 1} exceeded {timeout}s");
+                        CheckBatchDeadline(i + 1, watch.Elapsed, timeout);
                         if (!p.WaitForExit(1000) && (int)watch.Elapsed.TotalSeconds % 15 == 0)
                             Log($"Batch {i + 1}, elapsed {watch.Elapsed.TotalSeconds:F0}s, CPU {p.TotalProcessorTime.TotalSeconds:F0}s");
                     }

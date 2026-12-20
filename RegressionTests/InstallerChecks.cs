@@ -203,6 +203,45 @@ internal static class InstallerChecks
             Check(JsonNode.Parse(File.ReadAllText(desktop, Encoding.UTF8))!["mcpServers"]!.AsObject().ContainsKey("csix-sap2000"), "Desktop missing csix-sap2000");
             Check((int?)JsonNode.Parse(File.ReadAllText(gemini, Encoding.UTF8))!["mcpServers"]!["csix-sap2000"]!["timeoutSeconds"] == 600, "Gemini missing timeoutSeconds");
 
+            var longArgs = new[] { "-Client", "codex,claude-code,antigravity", "-BridgeLongRun", "-SkipPlugins" };
+            void CheckLong(string gateway, int clientLimit)
+            {
+                var tables = ParseTomlTables(File.ReadAllText(codex));
+                var bridge = tables["mcp_servers.csi-csibridge"];
+                Check((long)bridge["tool_timeout_sec"]! == clientLimit, "Codex deadline");
+                var anti = JsonNode.Parse(File.ReadAllText(gemini))!["mcpServers"]!["csix-csibridge"]!;
+                var code = JsonNode.Parse(File.ReadAllText(claude))!["mcpServers"]!["csi-csibridge"]!;
+                Check((int)anti["timeoutSeconds"]! == clientLimit, "Antigravity deadline");
+                foreach (var args in new[] { (List<string>)bridge["args"]!,
+                    anti["args"]!.AsArray().Select(x => (string)x!).ToList(),
+                    code["args"]!.AsArray().Select(x => (string)x!).ToList() })
+                    Check(args[args.IndexOf("--tool-timeout-sec")+1] == gateway &&
+                        (gateway == "1800" || args.Contains("--no-toast")), "Gateway deadline or custom args");
+            }
+            Install(longArgs);
+            CheckLong("1800", 2100);
+            var afterLong = ParseTomlTables(File.ReadAllText(codex));
+            foreach (var product in new[] { "sap2000", "etabs" })
+            {
+                var key = "mcp_servers.csi-" + product;
+                Check(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(entries[key]),
+                    JsonSerializer.SerializeToNode(afterLong[key])), "Other product changed in long-run mode");
+            }
+            var files = new[] { codex, claude, gemini };
+            foreach (var file in files) File.WriteAllText(file, File.ReadAllText(file)
+                .Replace("2100", "900").Replace("\"1800\"", "\"800\",\"--no-toast\""));
+            Install(longArgs);
+            CheckLong("800", 900);
+            var saved = files.Select(File.ReadAllText).ToArray();
+            Install(longArgs);
+            Check(saved.SequenceEqual(files.Select(File.ReadAllText)), "Custom settings changed on repeat");
+            foreach (var file in files) File.WriteAllText(file, file == codex ? "" : "{}");
+            Install(longArgs);
+            CheckLong("1800", 2100);
+            Install(["-Client", "codex,claude-code,antigravity", "-SkipPlugins"]);
+            Install(longArgs);
+            CheckLong("1800", 2100);
+
             // Invalid second config must not cause partial install
             File.WriteAllText(claude, "{invalid", new UTF8Encoding(false));
             beforeCodex = File.ReadAllBytes(codex);

@@ -63,15 +63,26 @@ public sealed class StaExecutor : IDisposable
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
+    internal sealed record Budget(TimeProvider Clock, long Start, TimeSpan Limit)
+    {
+        internal TimeSpan Elapsed => Clock.GetElapsedTime(Start);
+        internal TimeSpan Remaining => TimeSpan.FromTicks(Math.Max(0, (Limit - Elapsed).Ticks));
+    }
+    private static readonly AsyncLocal<Budget?> ActiveBudget = new();
+    internal static Budget? Deadline => ActiveBudget.Value;
+
     internal static async Task<T> WithDeadlineAsync<T>(Func<Task<T>> action, TimeSpan timeout,
-        Action<Task>? onTimeout = null)
+        Action<Task>? onTimeout = null, TimeProvider? clock = null)
     {
         if (timeout <= TimeSpan.Zero) return await action();
-        var source = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        clock ??= TimeProvider.System;
+        var budget = new Budget(clock, clock.GetTimestamp(), timeout);
+        using var timer = new CancellationTokenSource(timeout, clock);
+        var source = CancellationTokenSource.CreateLinkedTokenSource(Token, timer.Token);
         var token = source.Token;
-        source.CancelAfter(timeout);
         var task = Task.Run(async () =>
         {
+            ActiveBudget.Value = budget;
             Current.Value = token;
             token.ThrowIfCancellationRequested();
             return await action();

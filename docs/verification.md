@@ -22,7 +22,7 @@ dotnet run --project RegressionTests -c Release
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.4.1-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.4.2-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity, the four DLL versions and commit, and installer and plugin registration checks in isolated profiles. The [audit](guide-audit.md) lists the remaining limits.
@@ -45,7 +45,7 @@ On the 24 m staged steel I bridge, all ten analysis cases finished. With two dec
 
 ### Batched superstructure design
 
-Use `run_bridge_design_batches` from a connected **CSiBridge** session with the `full` or `analysis` profile. This execution tool requires risk level 3 or higher. It launches additional CSI processes that need a license and local disk space. Use `--tool-timeout-sec 1800` in the server arguments and allow the client to wait. The per-design deadline defaults to 300 seconds and accepts 1–3600. The gateway deadline covers the entire operation including setup and read-back.
+Use `run_bridge_design_batches` from a connected **CSiBridge** session with the `full` or `analysis` profile. This execution tool requires risk level 3 or higher. It launches additional CSI processes that need a license and local disk space. Use [long-run setup](setup.md#long-running-csibridge-designs) or set `--tool-timeout-sec 1800` and allow the client more time. The per-design deadline defaults to 300 seconds and accepts 1–3600. The gateway deadline covers the entire operation including setup and read-back.
 
 1. Update the bridge, save the BDB, run analysis and save again in place. Keep the matching analysis files beside it. Leave the model unchanged while the tool runs.
 2. Run `validate_bridge_design` and review the target, units and assignments. Use one bridge, exactly three enabled concrete box, tee or precast I requests (flexure, shear and service stress), combination-based demands, and both sides from bridge start to end. For precast, generate the staged cases. The tested code is AASHTO LRFD 2020.
@@ -68,6 +68,20 @@ dotnet run --project RegressionTests -c Release -- --batch-box csibridge
 dotnet run --project RegressionTests -c Release -- --batch-tee csibridge
 dotnet run --project RegressionTests -c Release -- --batch-precast csibridge
 ```
+
+### v2.4.2 live batch validation
+
+On 2026-12-20 the local Release build with the v2.4.2 changes (base d85befc, version still 2.4.1) passed all three commands above on CSiBridge 27.1.0.3731 using out-of-process COM. The MCP harness waited up to 1,820 seconds per response. The gateway allowed 1,800 seconds per tool call and each native design had 300 seconds. Installed client deadlines were outside this test.
+
+| Fixture | Batches | Unique assignments | Successful station rows | Native total (s) | Longest batch (s) | Time to last verification (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Concrete box | 5 | 14 | 120 | 159.2 | 63.0 | 212 |
+| Concrete tee | 5 | 14 | 120 | 181.4 | 53.9 | 237 |
+| Precast I | 6 | 104 | 144 | 279.2 | 53.3 | 339 |
+
+The last column measures time from the batch tool invocation through the last verification log entry. Precast exceeded the former gateway budget by 39 seconds despite every native design finishing within its own deadline. All 16 saved result files matched their summary row counts. All source BDBs remained byte-identical. These checks establish completion and coverage only.
+
+### v2.4.1 baseline
 
 The v2.4.1 live MCP tests on CSiBridge 27.1.0 verified the following results. Native design times exclude preparation and read-back. Timings vary with machine load.
 
@@ -158,7 +172,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.1 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.2 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release

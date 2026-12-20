@@ -111,6 +111,7 @@ try
     Console.WriteLine("Ledger checks passed.");
 
     await EngineeringChecks.Run(temp.FullName);
+    await BudgetChecks.Run();
     await TestDeadlines();
     await TestRequests();
     await TestPipe();

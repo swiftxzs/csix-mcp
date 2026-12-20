@@ -20,6 +20,7 @@ Save your work and close the clients and CSI applications you want to update. Op
 | `-Profile` | Defaults to `minimal`. See the [profile table](#choose-a-profile). |
 | `-ReadOnly` | Remove tools marked as write-capable. Include this switch each time you reinstall if you want to keep that restriction. |
 | `-NoToast` | Hide activity notifications. |
+| `-BridgeLongRun` | Increase CSiBridge deadlines for long batch jobs. See [long-running designs](#long-running-csibridge-designs). |
 | `-SkipPlugins` | Configure the clients without changing CSI plugin registrations. Existing registrations remain in place. |
 | `-WhatIf` | Preview target paths and products without writing any files. |
 
@@ -29,9 +30,31 @@ The installer updates the command and argument list for each selected product. I
 
 **Undo an update.** Before replacing an existing configuration, the installer saves its previous contents beside it with the suffix `.csix.bak`. Keep that file private. To roll back, close the client, review any later edits and restore the relevant entries from the backup. For a fresh installation, remove only the new server entries. Restart the client after any change.
 
+## Long-running CSiBridge designs
+
+For the [batch workflow](verification.md#batched-superstructure-design), use the analysis or full profile. Preview the change first. This example updates client entries only.
+
+```powershell
+.\install.ps1 -Client codex,claude-code -Product csibridge -Profile analysis -BridgeLongRun -SkipPlugins -WhatIf
+.\install.ps1 -Client codex,claude-code -Product csibridge -Profile analysis -BridgeLongRun -SkipPlugins
+```
+
+| Limit | Standard | Long run | What it covers |
+| --- | ---: | ---: | --- |
+| Codex startup | 30 s | 30 s | Server startup only |
+| Client | 600 s | 2,100 s | Codex `tool_timeout_sec` or Antigravity `timeoutSeconds`, including time for the response |
+| Gateway | 300 s | 1,800 s | Each tool call on this server, including preparation, all batches and verification |
+| Native design | 300 s | 300 s | One batch, adjustable with `batch_timeout_sec` from 1 to 3,600 |
+
+For manual setup, set the CSiBridge server argument pair to `"--tool-timeout-sec", "1800"` and allow the client more than 1,800 seconds. The installer cannot determine Claude's client limit. Check it separately. A gateway value of zero disables its deadline. A longer per-batch limit does not extend the gateway deadline.
+
+On upgrade, `-BridgeLongRun` treats 300 and 600 seconds in the respective settings as installer defaults, even if entered manually. It preserves other deadline values and existing CSiBridge arguments, including read-only restrictions. An explicit `-Profile` replaces the previous profile. Use the switch again on reinstall. Ordinary installation rebuilds the argument list. If a custom Codex argument array uses syntax outside the installer?s JSON-compatible TOML format, edit the deadlines manually.
+
+Restart the client and run `configuration_doctor`. Compare the active gateway deadline with the registration for your client. Resolve warnings about shorter client limits. An unknown limit means the doctor could not determine it. During a run, stderr and the job's `progress.log` show batch progress, total elapsed time and remaining gateway time. A warning before preparation compares the sum of batch limits with the available budget. This is a worst-case check, not a runtime estimate.
+
 ## Plugin registration
 
-Run these commands from an extracted release. The doctor reads the current Windows user’s Codex and Claude Code registrations for all three products. It reports the configured profiles, matching versions, visible plugin entries and running gateway PIDs. It cannot confirm project overrides, native menu loading or an existing chat’s connection. A client you do not use can appear as missing.
+Run these commands from an extracted release. The doctor reads the current Windows user’s Codex and Claude Code registrations for all three products and any configured Antigravity entries. It reports the configured profiles, matching versions, visible plugin entries and running gateway PIDs. It cannot confirm project overrides, native menu loading or an existing chat’s connection. A client you do not use can appear as missing.
 
 ```powershell
 .\csix\csix.exe --product sap2000 cli configuration_doctor

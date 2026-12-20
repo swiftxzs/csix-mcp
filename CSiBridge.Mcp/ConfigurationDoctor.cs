@@ -11,7 +11,13 @@ internal static class ConfigurationDoctor
     static string? VersionOf(string? path) => File.Exists(path)
         ? FileVersionInfo.GetVersionInfo(path).ProductVersion?.Split('+')[0] : null;
 
-    internal static object Inspect()
+    internal static string? Warning(int gateway, double? client) =>
+        client is > 0 && (gateway == 0 || client <= gateway)
+            ? "Client may stop the operation before the gateway responds." : null;
+
+    static string Limit(double? seconds) => seconds switch { null => "unknown", 0 => "disabled", _ => "limited" };
+
+    internal static object Inspect(int activeGateway)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -19,13 +25,16 @@ internal static class ConfigurationDoctor
         var plugins = new List<object>();
         var running = new List<object>();
         var errors = new List<string>();
+        var warnings = new List<string>();
         foreach (var app in ProductConfig.All)
         {
-            foreach (var client in new[] { "Codex", "Claude Code" })
+            foreach (var client in new[] { "Codex", "Claude Code", "Antigravity" })
             {
                 try
                 {
-                    var name = "csi-" + app.Key;
+                    bool anti = client == "Antigravity";
+                    var name = (anti ? "csix-" : "csi-") + app.Key;
+                    double? clientLimit = null;
                     string? command;
                     string[] args;
                     bool enabled;
@@ -33,27 +42,42 @@ internal static class ConfigurationDoctor
                     {
                         var config = Toml.ToModel(File.ReadAllText(Path.Combine(home, ".codex", "config.toml")));
                         var servers = (TomlTable)config["mcp_servers"];
-                        var entry = (TomlTable)servers[name];
+                        var legacy = "csix-" + app.Key;
+                        var entry = (TomlTable)servers[servers.ContainsKey(name) ? name : legacy];
+                        if (entry.TryGetValue("tool_timeout_sec", out var limit) && limit is long or double)
+                            clientLimit = Convert.ToDouble(limit);
                         command = (string)entry["command"];
                         args = ((TomlArray)entry["args"]).Cast<string>().ToArray();
                         enabled = !entry.TryGetValue("enabled", out var on) || on is true;
-                        if (servers.ContainsKey("csix-" + app.Key)) errors.Add($"{client} duplicate alias for {app.Key}");
+                        if (servers.ContainsKey(name) && servers.ContainsKey(legacy)) errors.Add($"{client} duplicate alias for {app.Key}");
                     }
                     else
                     {
-                        var servers = JsonNode.Parse(File.ReadAllText(Path.Combine(home, ".claude.json")))!["mcpServers"]!;
-                        var entry = servers[name]!;
+                        var path = anti ? Path.Combine(home, ".gemini", "config", "mcp_config.json") : Path.Combine(home, ".claude.json");
+                        if (anti && !File.Exists(path)) continue;
+                        var servers = JsonNode.Parse(File.ReadAllText(path))!["mcpServers"]!;
+                        var alias = (anti ? "csi-" : "csix-") + app.Key;
+                        var entry = servers[name] ?? servers[alias];
+                        if (anti && entry == null) continue;
+                        if (entry == null) throw new InvalidDataException();
+                        if (anti) clientLimit = (double?)entry["timeoutSeconds"];
                         command = (string?)entry["command"];
                         args = entry["args"]!.AsArray().Select(n => (string)n!).ToArray();
                         enabled = (bool?)entry["disabled"] != true;
-                        if (servers["csix-" + app.Key] != null) errors.Add($"{client} duplicate alias for {app.Key}");
+                        if (servers[name] != null && servers[alias] != null) errors.Add($"{client} duplicate alias for {app.Key}");
                     }
                     string? Option(string key) => Array.LastIndexOf(args, key) is >= 0 and var i ? args.ElementAtOrDefault(i + 1) : null;
                     var profile = Option("--profile") ?? "full";
                     var version = VersionOf(command);
                     bool ok = enabled && version == Program.AppVersion && Option("--product") == app.Key &&
                         string.Equals(Path.GetFileName(command), "csix.exe", StringComparison.OrdinalIgnoreCase);
-                    clients.Add(new { client, product = app.Key, enabled, version, profile, read_only = args.Contains("--read-only"), ok });
+                    var gateway = args.Contains("--tool-timeout-sec") ? int.Parse(Option("--tool-timeout-sec")!) : 300;
+                    if (gateway < 0 || clientLimit < 0 || clientLimit is double value && !double.IsFinite(value))
+                        throw new InvalidDataException();
+                    if (Warning(gateway, clientLimit) is string warning) warnings.Add($"{client} {app.Key}: {warning}");
+                    clients.Add(new { client, product = app.Key, enabled, version, profile,
+                        gateway_timeout_sec = gateway, gateway_limit = Limit(gateway),
+                        client_timeout_sec = clientLimit, client_limit = Limit(clientLimit), read_only = args.Contains("--read-only"), ok });
                     if (!ok) errors.Add($"{client} {app.Key}: check executable, version, enabled state and product");
                 }
                 catch (Exception ex) { errors.Add($"{client} {app.Key}: missing or invalid registration ({ex.GetType().Name})"); }
@@ -82,6 +106,9 @@ internal static class ConfigurationDoctor
         return new
         {
             gateway = Program.AppVersion,
+            active_gateway_timeout_sec = activeGateway,
+            active_gateway_limit = Limit(activeGateway),
+            warnings,
             clients,
             plugins,
             running,

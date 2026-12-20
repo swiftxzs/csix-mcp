@@ -25,11 +25,11 @@ internal static class StructuralTools
         server.AddTool(new McpToolDef
         {
             Name = "configuration_doctor",
-            Description = "Offline checks of Codex and Claude Code user registrations, gateway versions, active processes and CSI plugin visibility. No changes.",
+            Description = "Offline checks of Codex, Claude Code and Antigravity registrations and deadlines, gateway versions, active processes and CSI plugin visibility. No changes.",
             ReadOnly = true,
             Toolset = "meta",
             InputSchema = SchemaBuilder.Object(),
-            Handler = _ => Task.FromResult<object?>(ConfigurationDoctor.Inspect())
+            Handler = _ => Task.FromResult<object?>(ConfigurationDoctor.Inspect(server.Options.ToolTimeoutSeconds))
         });
         Add("query_objects", "Page through joints, frames or areas. Filter by names, section, material, group, story or global joint bounds in current units.",
             a => Query(com, a, false), SchemaBuilder.Object(new()

@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefineConstants>$(DefineConstants);SAP2000</DefineConstants>
-    <Version>2.4.1</Version>
+    <Version>2.4.2</Version>
     <SAP2000_DIR Condition="'$(SAP2000_DIR)' == ''">C:\Program Files\Computers and Structures\SAP2000 27</SAP2000_DIR>
   </PropertyGroup>
   <ItemGroup>

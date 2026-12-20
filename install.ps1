@@ -12,7 +12,9 @@ param(
     [switch]$ReadOnly,
     [switch]$NoToast,
     [Parameter(ParameterSetName = 'Clients')]
-    [switch]$SkipPlugins
+    [switch]$SkipPlugins,
+    [Parameter(ParameterSetName = 'Clients')]
+    [switch]$BridgeLongRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,9 +42,42 @@ foreach ($p in $products) {
     if ($p -ne 'all' -and $p -notin $allProducts) { throw "Unknown product '$p'." }
 }
 if ('all' -in $products) { $products = $allProducts }
+if ($BridgeLongRun -and 'csibridge' -in $products) {
+    Write-Warning 'Long-run mode treats 300s gateway and 600s client values as installer defaults, even if explicitly set. Review custom settings before applying.'
+}
 
-function Get-GatewayArguments([string]$Target) {
-    '--product', $Target, '--profile', $Profile.ToLowerInvariant(), '--tool-timeout-sec', '300'
+$profileSpecified = $PSBoundParameters.ContainsKey('Profile')
+function Get-GatewayArguments([string]$Target, [string[]]$Previous) {
+    $long = $BridgeLongRun -and $Target -eq 'csibridge'
+    $deadline = if ($long) { '1800' } else { '300' }
+    if ($long -and $Previous.Count) {
+        $values = @($Previous)
+        $productIndex = [array]::IndexOf($values,'--product')
+        if ($productIndex -lt 0 -or $productIndex -ne [array]::LastIndexOf($values,'--product') -or $values[$productIndex+1] -ne $Target) {
+            throw 'Cannot safely merge CSiBridge arguments. Check --product before using -BridgeLongRun.'
+        }
+        foreach ($flag in '--profile','--tool-timeout-sec') {
+            $index = [array]::IndexOf($values,$flag)
+            if ($index -ne [array]::LastIndexOf($values,$flag) -or $index -eq ($values.Count-1)) {
+                throw "Ambiguous $flag in existing CSiBridge arguments."
+            }
+            if ($flag -eq '--profile') {
+                if (!$profileSpecified) { continue }
+                $value = $Profile.ToLowerInvariant()
+            } else {
+                $value = $deadline
+                if ($index -ge 0 -and $values[$index+1] -notin '300','1800') {
+                    Write-Warning 'Keeping custom gateway deadline. Check the client limit before running batches.'
+                    continue
+                }
+            }
+            if ($index -lt 0) { $values += @($flag,$value) } else { $values[$index+1] = $value }
+        }
+        if ($ReadOnly -and $values -notcontains '--read-only') { $values += '--read-only' }
+        if ($NoToast -and $values -notcontains '--no-toast') { $values += '--no-toast' }
+        return $values
+    }
+    '--product', $Target, '--profile', $Profile.ToLowerInvariant(), '--tool-timeout-sec', $deadline
     if ($ReadOnly) { '--read-only' }
     if ($NoToast) { '--no-toast' }
 }
@@ -52,6 +87,8 @@ function Update-CodexConfig([string]$Text) {
     # JSON double-quoted paths also escape Windows backslashes correctly in TOML.
     $command = 'command = ' + (ConvertTo-Json -InputObject $exe -Compress)
     foreach ($p in $products) {
+        $long = $BridgeLongRun -and $p -eq 'csibridge'
+        $limit = if ($long) { 2100 } else { 600 }
         $arguments = 'args = ' + (ConvertTo-Json -InputObject @(Get-GatewayArguments $p) -Compress)
         # Stop at the next table, including nested server settings such as .env.
         $pattern = '(?ms)^[ \t]*\[\s*mcp_servers\s*\.\s*["'']?csix?-' + $p +
@@ -61,17 +98,33 @@ function Update-CodexConfig([string]$Text) {
         if (!$sections.Count) {
             if ($Text.Length) { $Text = $Text.TrimEnd() + $nl + $nl }
             $Text += @("[mcp_servers.csi-$p]", $command, $arguments, 'startup_timeout_sec = 30',
-                'tool_timeout_sec = 600', '') -join $nl
+                "tool_timeout_sec = $limit", '') -join $nl
             continue
         }
         $body = $sections[0].Groups['body']
         if ($body.Value -match '(?m)^\s*url\s*=') { throw "Codex entry for $p uses a URL." }
         $updated = $body.Value
+        if ($long) {
+            $setting = [regex]::Match($updated, '(?m)^[ \t]*tool_timeout_sec[ \t]*=[ \t]*([^\s#]+)')
+            if (!$setting.Success -and $updated -match '(?m)^[ \t]*["'']tool_timeout_sec["'']\s*=') {
+                throw 'Use an unquoted tool_timeout_sec key before applying -BridgeLongRun.'
+            }
+            if (!$setting.Success) { $updated = $nl + 'tool_timeout_sec = 2100' + $updated }
+            elseif ($setting.Groups[1].Value -eq '600') {
+                $updated = $updated.Remove($setting.Groups[1].Index,3).Insert($setting.Groups[1].Index,'2100')
+            } elseif ($setting.Groups[1].Value -ne '2100') { Write-Warning 'Keeping custom Codex timeout. Check it against the gateway deadline.' }
+        }
         foreach ($field in 'command','args') {
             $line = if ($field -eq 'command') { $command } else { $arguments }
             $value = if ($field -eq 'command') { '[^\r\n]+' } else { '\[[^\]]*\][ \t]*(?:#[^\r\n]*)?' }
             $match = [regex]::Match($updated, '(?m)^[ \t]*' + $field + '[ \t]*=[ \t]*' + $value + '(?=\r?$)')
             if ($match.Success) {
+                if ($long -and $field -eq 'args') {
+                    # Installer arrays use JSON-compatible TOML. Fail safely on unsupported syntax.
+                    $array = $match.Value.Substring($match.Value.IndexOf('['))
+                    $previous = @((ConvertFrom-Json -InputObject $array.Substring(0,$array.LastIndexOf(']')+1)))
+                    $line = 'args = ' + (ConvertTo-Json -InputObject @(Get-GatewayArguments $p $previous) -Compress)
+                }
                 $updated = $updated.Remove($match.Index, $match.Length).Insert($match.Index, $line)
             } elseif ($updated -match "(?m)^\s*$field\s*=") {
                 throw "Unsupported $field format for $p. Check the existing Codex entry."
@@ -103,9 +156,17 @@ function Update-JsonConfig([string]$Text, [string]$ClientName) {
         $entry = $servers.$name
         if ($entry -isnot [pscustomobject] -or $entry.url) { throw "Expected a local stdio server for $name." }
         $entry | Add-Member -Force -NotePropertyName command -NotePropertyValue $exe
-        $entry | Add-Member -Force -NotePropertyName args -NotePropertyValue @(Get-GatewayArguments $p)
+        $entry | Add-Member -Force -NotePropertyName args -NotePropertyValue @(Get-GatewayArguments $p $entry.args)
         if ($ClientName -eq 'claude-code') { $entry | Add-Member -Force -NotePropertyName type -NotePropertyValue 'stdio' }
-        if ($ClientName -eq 'antigravity') { $entry | Add-Member -Force -NotePropertyName timeoutSeconds -NotePropertyValue 600 }
+        if ($ClientName -eq 'antigravity') {
+            $long = $BridgeLongRun -and $p -eq 'csibridge'
+            if ($null -eq $entry.timeoutSeconds -or ($long -and $entry.timeoutSeconds -eq 600)) {
+                $limit = if ($long) { 2100 } else { 600 }
+                $entry | Add-Member -Force -NotePropertyName timeoutSeconds -NotePropertyValue $limit
+            } elseif ($long -and $entry.timeoutSeconds -ne 2100) { Write-Warning 'Keeping custom Antigravity timeout. Check it against the gateway deadline.' }
+        } elseif ($BridgeLongRun -and $p -eq 'csibridge') {
+            Write-Warning "Client deadline unknown for $ClientName. Allow more time than the gateway deadline."
+        }
     }
     return (ConvertTo-Json -InputObject $cfg -Depth 100 -WarningAction Stop) + [Environment]::NewLine
 }
