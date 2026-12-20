@@ -226,10 +226,12 @@ public sealed class CsiBridgeCom : IDisposable
     {
         _etabsModelPath = null;
         ModelSession = Guid.NewGuid();
+        SavedAnalysis = null;
         AnalyzedRevision = null;
         BumpModelRevision();
     }
 
+    internal BridgeEvidence.Receipt? SavedAnalysis { get; set; }
     internal long? AnalyzedRevision { get; set; }
     private long _successTicks;
     internal DateTimeOffset? LastSuccess => Interlocked.Read(ref _successTicks) is long ticks && ticks > 0

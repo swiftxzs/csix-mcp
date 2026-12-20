@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.4.2-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.4.2/csix-v2.4.2-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download [csix-v2.4.3-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.4.3/csix-v2.4.3-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,7 +128,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.4.2"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Look for `"version": "2.4.3"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
@@ -165,7 +165,13 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
-## What changed in v2.4.2
+## What changed in v2.4.3
+
+**Bridge batch verification.** The gateway now checks SHA-256 fingerprints of the saved model and analysis files, compares reopened inputs and validates numerical result rows before reporting coverage. [Review the live tests and limitations](docs/verification.md#v243-development-validation).
+
+**Upgrading from v2.4.2.** Run `run_analysis` and then `save_model` in place in the same gateway session before starting batches. In each `results.json`, read the table map under `tables`. Schema 2 adds source and assignment details under `evidence`.
+
+### Changes introduced in v2.4.2
 
 **Allow longer CSiBridge design runs.** Add `-BridgeLongRun` to the [installer command](docs/setup.md#long-running-csibridge-designs) for a 1,800-second gateway deadline and a 2,100-second client limit in Codex and Antigravity. Each native design still defaults to 300 seconds. Check `configuration_doctor` for conflicting deadlines and watch the remaining gateway time in `progress.log`.
 
@@ -203,7 +209,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The gateway and all three plugins ship at `2.4.2`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The gateway and all three plugins ship at `2.4.3`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -244,7 +250,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 
 ## CSiBridge design coverage and limitations
 
-For box, tee and precast I bridges, use the **full** or **analysis** profile and set `--tool-timeout-sec 1800` for the whole operation. Allow enough time in the client too. Save the analyzed model first. Each batch produces a separate BDB and result tables. **Coverage verified** means that all requested groups and station sides produced results. It does not certify the structure or create a combined governing envelope.
+For box, tee and precast I bridges, use the **full** or **analysis** profile and set `--tool-timeout-sec 1800` for the whole operation. Allow enough time in the client too. Run `run_analysis` and save in place with `save_model` in this session first. Each batch produces a separate BDB and result tables. **Coverage verified** means that all requested groups and station sides produced results. It does not certify the structure or create a combined governing envelope.
 
 **Check each design request separately.** Composite steel I-girder bridges require `generate_nllc: true` in `generate_default_bridge_loads` so CSiBridge generates staged non-composite (`Mdnc`) dead-load cases. These results cover temporary CSiBridge 27.1.0 models. A time limit leaves the request unverified.
 
@@ -292,7 +298,7 @@ These are the versions used in earlier model tests. Other releases may expose di
 | ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.4.2 ZIP includes all three plugins built at v2.4.2. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
+> The v2.4.3 ZIP includes all three plugins built at v2.4.3. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 

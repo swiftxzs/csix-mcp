@@ -252,7 +252,17 @@ public static class CsiBridgeTools
             {
                 var path = RequireStr(args, "path");
                 com.Checked("File.Save", new Dictionary<string, object?> { ["FileName"] = path });
-                return new Dictionary<string, object?> { ["saved"] = path };
+                var saved = new Dictionary<string, object?> { ["saved"] = path };
+                com.SavedAnalysis = null;
+                if (prod.IsBridge && com.AnalyzedRevision == com.ModelRevision)
+                {
+                    try { com.SavedAnalysis = new(path, BridgeEvidence.Inventory(path)); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CsiError)
+                    {
+                        saved["batch_verification_warning"] = ex.Message;
+                    }
+                }
+                return saved;
             })
         });
 
@@ -420,7 +430,7 @@ public static class CsiBridgeTools
         server.AddTool(new McpToolDef
         {
             Name = "run_bridge_design_batches", Toolset = "bridge",
-            Description = "Run concrete box, tee or precast I design on temporary copies of the last saved single-bridge BDB. Requires confirm_execution and finished analysis. Allow 1800s tool timeout. Separate envelopes, no structural pass verdict.",
+            Description = "Run concrete box, tee or precast I design on temporary copies of the last saved single-bridge BDB. Requires confirm_execution, run_analysis and an in-place save_model in this session. Allow 1800s tool timeout. Separate envelopes, no structural pass verdict.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["name"] = Str("Exact bridge object name"),
@@ -592,6 +602,7 @@ public static class CsiBridgeTools
                 }
 
                 var sw = Stopwatch.StartNew();
+                com.SavedAnalysis = null;
                 com.Checked("Analyze.RunAnalysis");
                 sw.Stop();
                 com.InvalidateMetadataCache();

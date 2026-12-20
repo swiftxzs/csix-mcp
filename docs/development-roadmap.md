@@ -1,14 +1,23 @@
 # csix-mcp development roadmap
 
-Baseline: [v2.4.1 · d85befc](https://github.com/swiftxzs/csix-mcp/tree/d85befc). Priorities and release targets are proposals.
+**Current baseline** - v2.4.3 adds input integrity and numerical coverage checks. The next planned release is v2.4.4. Future versions and tool names are proposals.
 
-**First fix the timeout mismatch.** The precast test spent 391.7 seconds in native design alone. The installer sets a 300-second deadline for the entire gateway operation. A fresh installation can cancel a healthy run before verification begins.
+**Next decision** — Establish which saved inputs and results can be trusted before reusing them in comparisons, caches or reports. Two independent tests are needed. Published reference problems check numerical results against an external baseline. Uninterrupted CSiBridge runs check whether partitioning changes the governing result.
 
-**The main engineering question remains open.** Do the separate batch envelopes reproduce the governing values of a single uninterrupted design? Establish that before presenting a combined report as equivalent.
+| Target | Deliverable | Priority |
+| --- | --- | --- |
+| v2.4.3 | Source integrity and numerical coverage | Current |
+| v2.4.4 | Interruption recovery | Immediate |
+| v2.5.0 | First published reference comparisons and bridge partition tests | High |
+| v2.5.1 and later patches | Traceable governing results, force envelopes and revision comparisons | High |
+| v2.6.0 and later patches | Resumable jobs, staged construction and product-specific diagnostics | High |
+| v2.7.x | Selection, visual inspection, quantities, reporting and validated scope expansion | Medium |
+| v2.8.x | Reviewed workflow suggestions, caching, benchmarks and response size | Medium |
+| v3.0 | Consistent workflows across all three products with explicit capability limits | Long term |
 
 ## What already works
 
-The [live tests](verification.md#batched-superstructure-design) used temporary 24 m bridges in CSiBridge 27.1.0 with AASHTO LRFD 2020. Native times exclude preparation and read-back.
+The v2.4.1 [live tests](verification.md#batched-superstructure-design) used temporary 24 m bridges in CSiBridge 27.1.0 with AASHTO LRFD 2020. Native times exclude preparation and read-back.
 
 | Model | Batches | Unique request and demand-set pairs | Successful station status rows | Native seconds |
 | --- | ---: | ---: | ---: | ---: |
@@ -17,6 +26,20 @@ The [live tests](verification.md#batched-superstructure-design) used temporary 2
 | Precast I-girder | 6 | 104 | 144 | 391.7 |
 
 The existing tool partitions demands, retains nested combination dependencies, logs progress and checks saved results at eight station sides per request. Source BDBs stayed byte-identical. These checks establish result availability. Structural adequacy still requires engineering review.
+
+### Existing tools and remaining gaps
+
+Use the [v2.4.3 inventory](tools.md) and [inspection implementation](../CSiBridge.Mcp/StructuralTools.cs) before adding tool names. The following are registered in the full profile. Coverage varies by object and product.
+
+| Existing tools | Scope and proposed extension |
+| --- | --- |
+| `query_objects`, `get_object_properties` | Joint, frame and area inspection with selected assignments and loads. Story filtering requires ETABS. Add explicit connectivity and document unsupported loads. For `inspect_model_region`, distinguish any joint inside, full containment and geometric intersection. Test a crossing frame with both ends outside. |
+| `audit_structural_model`, `check_connectivity`, `find_duplicate_objects`, `find_unconnected_objects` | Extend frame and area topology checks to partial overlaps and supported links. Test intentional coincident joints and separate substructures before labeling potential errors. |
+| `check_restraints`, `check_load_assignments`, `check_load_combinations` | Add releases and broader load coverage. Retain factor, reference and cycle checks. Restraint flags alone cannot establish stability. |
+| `get_solver_diagnostics`, `get_design_summary` | Distinguish inaccessible tables, no results, incomplete cases and failed checks. Preserve native messages and identify recognized ratio columns. |
+| `configuration_doctor`, `health`, `status` | Extend registration and version diagnostics with actionable plugin connection failures. Keep offline discovery separate from confirmed live attachment. |
+
+Design references supplied for review include [rvt-mcp inspection and export](https://github.com/bimwright/rvt-mcp#tools), [dwg-mcp spatial queries and workflows](https://github.com/bimwright/dwg-mcp#tools) and [csi-mcp validation examples](https://github.com/rclab-auth/csi-mcp/tree/main/validation). Verify each proposed feature against the target CSI interface. Use the original published CSI examples as numerical references.
 
 ## Verification levels
 
@@ -53,9 +76,11 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 
 ### v2.4.3 · Verify source integrity and numerical coverage
 
-- [ ] In [BridgeBatches.cs](../CSiBridge.Mcp/BridgeBatches.cs), fingerprint the saved BDB and inventory its analysis files with sizes and content fingerprints. Record bridge, CSI build, code, units, request types, stations, demand assignments and combination dependencies including factors.
-- [ ] Compare the source inventory before and after copying, verify copied bytes and check reopened inputs against the approved plan before design. Independently check analysis lock, required case completion and available evidence linking the analysis to the model. Leave coverage unverified when freshness cannot be established.
-- [ ] Define required fields and row identities per result family. Detect missing, duplicate or nonfinite results while allowing documented inapplicable fields. Retain status, station and output freshness checks. Include source identity, units and schema version in exports.
+- [x] In [BridgeBatches.cs](../CSiBridge.Mcp/BridgeBatches.cs), fingerprint the saved BDB and inventory its analysis files with sizes and content fingerprints. Record bridge, CSI build, code, units, request types, stations, demand assignments and combination dependencies including factors.
+- [x] Compare the source inventory before and after copying, verify copied bytes and check reopened inputs against the approved plan before design. Independently check analysis lock, required case completion and available evidence linking the analysis to the model. Leave coverage unverified when freshness cannot be established.
+- [x] Define required fields and row identities per result family. Detect missing, duplicate or nonfinite results while allowing documented inapplicable fields. Retain status, station and output freshness checks. Include source identity, units and schema version in exports.
+
+**Development checks** - [Live results and limitations](verification.md#v243-development-validation) cover the three supported fixture families. Source verification requires a same-session analysis and in-place save. Girder coverage compares observed girder sets and cannot identify a girder omitted from every result table. One native tee timeout remains unexplained.
 
 **Release gate** — Test missing and stale sidecars, a changed source during copying, altered factors, mismatched code or units, unchanged output, missing girder rows and invalid numeric fields. Identify the affected input or batch. Reject inconsistent inputs before design and never mark invalid output verified.
 
@@ -69,6 +94,15 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 **Release gate** — Interrupt preparation, native execution and read-back separately. Simulate disk exhaustion, license denial and failed startup. Verify that completed evidence survives, partial jobs never report complete coverage and cleanup preserves the source, unrelated files and other CSI sessions.
 
 ## P1 · Engineering validation and job management
+
+### v2.5.0 · Establish published numerical baselines
+
+- [ ] Inventory official CSI verification problems by product and build. Record example ID, source document, edition, page or table, model provenance, input units, solver settings and expected values. Use local example paths or reproducible model builders when redistribution is unavailable.
+- [ ] Start with a static fixture for each supported product. Check displacements, reactions, member forces and moments at specified locations. Add eigenvalues and natural periods with documented mode matching. For response spectra record damping, scaling, modal combination and directional combination.
+- [ ] Define absolute and relative tolerances per quantity before execution. Normalize units, coordinate systems, station locations and signs. For finite values accept `abs(actual - reference) <= abs_tol + rel_tol * abs(reference)`. Test zero references, rounding boundaries, missing rows, invalid values and deliberate mismatches.
+- [ ] Maintain separate baselines by product, build and example revision. Never replace expected values with measured outputs automatically. Keep synthetic tests separate from published examples.
+
+**Release gate** - Publish a versioned machine-readable comparison table and a human-readable summary. Include expected and actual values, units, differences, tolerances and evidence links per check. Require a passing static example for each product claimed as verified. Report missing evidence or unavailable builds as unverified. Keep discrepancies visible even when batch and uninterrupted runs agree.
 
 ### v2.5.0 · Compare batches with uninterrupted reference designs
 
@@ -96,6 +130,14 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 
 **Release gate** — Test repeated assignments, ties, sign changes, zero resistance, decimal commas, missing rows and mixed units. Trace every reported control back to its native result. Missing required data blocks a complete report.
 
+### v2.5.x · Critical results and revision comparisons
+
+- [ ] Extend `get_results` and `summarize_results` with `get_critical_results` and `get_force_envelope`. Preserve signed extrema, ties, member, station, local axis, case or combination and step. Keep concurrent force components from the same controlling row.
+- [ ] Implement `check_equilibrium` for static cases with complete load and reaction inventories. Transform forces and moments to a common frame and origin. Account for self-weight and distributed loads. Refuse a pass for unsupported cases or missing contributions.
+- [ ] Build `compare_models` and `compare_analysis_results` on the existing snapshot and diff tools. Compare geometry, assignments, loads and results with explicit object matching, units and case mapping. Flag ambiguous or unmatched objects.
+
+**Acceptance** - Verify against known extrema, an intentionally unbalanced fixture and a revision with renamed members, changed loads and a removed case. Reproduce each control from its source row.
+
 ### v2.6.0 · Resume verified work
 
 **Dependencies** — Use the v2.4.3 source checks and v2.4.4 job manifest.
@@ -106,7 +148,31 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 
 **Release gate** — Restart the client midway through a test and resume without repeating verified work. Changed inputs or corrupted results invalidate reuse. Cancelling one job cannot stop another.
 
-## P2 · v2.7.0 and later · Expand supported designs
+### v2.6.x · Product-specific engineering tools
+
+Prioritize bridge diagnostics after job recovery. Schedule SAP2000 and ETABS features independently as fixtures become available. Require an explicit standard and edition for code-dependent checks. Identify assumptions, missing inputs and applicable clauses for engineering review.
+
+| Product | Proposed scope | First acceptance test |
+| --- | --- | --- |
+| CSiBridge | `validate_staged_construction`, `audit_moving_loads`, `audit_prestress` | Detect out-of-order activation, missing dependencies, broken lane, vehicle or class references and unavailable tendon loss parameters. |
+| CSiBridge | `get_bridge_design_status`, `get_bridge_design_diagnostics`, `get_bridge_design_results`, `get_bridge_envelope`, `get_bridge_rating_results` | Map request status and messages to missing demands. Trace flexure, shear, stress, utilization and rating rows to native tables. Gate combined station, span and girder controls on v2.5 comparisons. |
+| SAP2000 | Frame and truss generation, cable and tension-only inspection, steel and concrete design summaries | Preview generation, require confirmed writes and read back geometry, releases and assignments on a disposable fixture. Compare design summaries with native tables. |
+| SAP2000 | Hinge states, buckling modes, pushover curves and time-history envelopes | Match the native case, mode or step, time, control joint, units and sign. Preserve failed convergence status. |
+| ETABS | Story drift, shear, overturning, stiffness, mass and rigidity centers, diaphragm audits and modal mass participation | Reconcile native story tables, elevations, directions, diaphragm IDs and missing floors. |
+| ETABS | Soft-story and torsional irregularity screening, pier and spandrel design summaries | Test boundary values under a named code edition. With no standard selected return raw values only. |
+
+## P2 · Inspection, reporting and performance
+
+### v2.7.x · Visual and spatial inspection
+
+- [ ] Probe CSI API and plugin support by product, build, transport and visible or hidden session before exposing `get_selection`, `select_objects`, `capture_model_view`, `zoom_to_objects` or `restore_view`. Scope capture to the intended model viewport. Save prior view and selection per session and restore temporary changes after errors.
+- [ ] Define point, segment and closest-point semantics for `measure_distance`. Use explicit units and elevation tolerance for `group_by_elevation`. Keep inferred elevation groups distinct from assigned stories.
+- [ ] For `material_takeoff`, report counts, lengths, volumes, density sources and estimated weights with exclusions. Test openings, overlapping elements, offsets and missing densities.
+- [ ] Build `export_engineering_report` from the versioned comparison data. Start with HTML, then add Excel and PDF. Include units, model revision, filters, source references, unsupported checks and incomplete coverage.
+
+**Acceptance** - Test two simultaneous sessions, empty selections, hidden windows, cancellation and unsupported transports. Confirm restoration and absence of cross-session changes. Reconcile quantities with a hand-counted fixture and verify identical controls in each export format.
+
+### v2.7.x · Expand supported designs
 
 Prioritize selected ranges, additional codes and multiple bridges. Defer steel batching until staged dependencies have been validated. SAP2000 and ETABS regression checks apply from v2.4.2 onward.
 
@@ -114,6 +180,19 @@ Prioritize selected ranges, additional codes and multiple bridges. Defer steel b
 | --- | --- | --- |
 | CSiBridge | Extend the single-bridge, three-request, full-length scope to selected ranges, multiple bridges and additional codes one feature at a time. | Reference comparisons for each new configuration. Unsupported combinations fail before launch. |
 | CSiBridge steel | Preserve staged Mdnc and Mdc dependencies when evaluating future batching support. | Staged steel I and U fixtures plus rejection of missing or ambiguous demands. |
+
+### v2.8.x · Workflow suggestions and performance
+
+- [ ] Benchmark bulk table retrieval against repeated COM calls. Add streaming CSV export and measure peak memory. Expose `benchmark_tools` for controlled read-only workloads and record latency percentiles, response bytes, failures and workload size.
+- [ ] Cache results only when the model revision, analysis identity, product build, units and selection can be verified. Invalidate on edits, reanalysis, reopen and target changes. Bypass caching on uncertain external changes.
+- [ ] Extend `get_model_context` for a compact `get_model_profile` with counts, units and analysis state. Test compact responses and lazy discovery against the full and restricted inventories. Keep warnings and permission checks visible.
+- [ ] Build `list_bake_suggestions` and `accept_bake_suggestion` on existing baked tools. Preview repeated sequences, parameters and write effects. Require review before saving. Never persist prior confirmations or execute on acceptance.
+
+**Acceptance** - Compare cold and warm results with uncached controls. Include changed inputs, large exports and a denied write. Publish repeatable benchmark conditions and regression thresholds before applying release gates.
+
+### v3.0 · Cross-product workflows
+
+Demonstrate inspection, analysis, verification and export on a representative model for each product. Document capability differences, supported builds and migration paths. Preserve product-specific engineering semantics and return explicit unsupported outcomes.
 
 ## Cross-product checks for every release
 
@@ -124,6 +203,8 @@ Prioritize selected ranges, additional codes and multiple bridges. Defer steel b
 | All three | Separate package checks, offline MCP handshakes and native plugin acceptance in the release matrix. | Record product build, gateway and DLL versions, transport, test date and result. Mark untested combinations explicitly. |
 
 ## Release checklist
+
+- [ ] Publish numerical verification coverage and benchmark results per release. Link the product and build matrix to reference fixtures, failed comparisons and untested features. Keep numerical evidence separate from package and connectivity checks.
 
 - [ ] Check MCP tool names, arguments and response fields against the previous release. Test older manifests and exports. Document migrations and reject incompatible schemas with an actionable error.
 - [ ] Record preparation, native execution, verification, total time, peak memory and scratch disk use for comparable fixtures. Investigate regressions against the previous measured build.

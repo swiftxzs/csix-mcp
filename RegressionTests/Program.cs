@@ -4,6 +4,12 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 
+if (args is ["--check-bridge-tables", .. var folders])
+{
+    BridgeEvidenceChecks.Replay(folders);
+    return;
+}
+
 if (args is ["--installer", .. var rest])
 {
     InstallerChecks.RunInstallerTests(rest.Length > 0 ? rest[0] : null);
@@ -111,6 +117,7 @@ try
     Console.WriteLine("Ledger checks passed.");
 
     await EngineeringChecks.Run(temp.FullName);
+    BridgeEvidenceChecks.Run(temp.FullName);
     await BudgetChecks.Run();
     await TestDeadlines();
     await TestRequests();

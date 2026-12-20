@@ -223,6 +223,17 @@ internal static class LiveModel
                     var bytes = File.ReadAllBytes(path);
                     var report = await Call("run_bridge_design_batches", new { name });
                     Console.WriteLine(report);
+                    if ((int?)report["schema_version"] != 2) throw new Exception("Missing batch evidence schema");
+                    var savedSummary = JsonNode.Parse(File.ReadAllBytes((string)report["evidence"]!["summary_file"]!))!;
+                    foreach (var item in report["batches"]!.AsArray())
+                    {
+                        var folder = Path.GetDirectoryName((string)item!["model"]!)!;
+                        var export = JsonNode.Parse(File.ReadAllBytes(Path.Combine(folder, "results.json")))!;
+                        if ((int?)export["schema_version"] != 2 || export["tables"]?["status"]?.AsArray().Count != 24 ||
+                            !JsonNode.DeepEquals(export["evidence"]?["source"], savedSummary["evidence"]) ||
+                            export["evidence"]?["source"]?["identity"]?["Units"] == null)
+                            throw new Exception("Invalid exported evidence in " + folder);
+                    }
                     if ((bool?)report["coverage_verified"] != true || (int?)report["station_sides"] != 8 ||
                         (int?)report["unique_assignments"] != (secType == 11 ? 104 : 14) ||
                         report["batches"]!.AsArray().Count != (secType == 11 ? 6 : 5) ||

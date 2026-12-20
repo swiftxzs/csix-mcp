@@ -77,7 +77,12 @@ internal static class BridgeBatches
         var actual = Demands(c);
         Require(actual.Length == demands.Length && actual.ToHashSet().SetEquals(demands) &&
             Cuts(c, name).SetEquals(cuts), "Demand assignments or cuts changed.");
-        var observed = Members(c).GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
+        ValidateMembers(members, Members(c));
+    }
+
+    internal static void ValidateMembers(Member[] members, Member[] actual)
+    {
+        var observed = actual.GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
         Require(observed.Values.Sum() == members.Length && members.GroupBy(x => x).All(g => observed.GetValueOrDefault(g.Key) == g.Count()),
             "Combination members or factors changed.");
     }
@@ -96,7 +101,7 @@ internal static class BridgeBatches
         }
     }
 
-    static Row Results(CsiBridgeCom c, string name, Dictionary<string, string> types, HashSet<Cut> cuts, string folder)
+    static Row Results(CsiBridgeCom c, string name, Dictionary<string, string> types, HashSet<Cut> cuts, string folder, object evidence)
     {
         var info = c.Checked("BridgeDesign.GetRequestsSuper", new object[] { name }).Outputs;
         Require(info["RequestName"] is List<object?> names && names.Count == types.Count && types.Keys.ToHashSet().SetEquals(names.Select(x => x?.ToString() ?? "")) &&
@@ -117,8 +122,9 @@ internal static class BridgeBatches
             ValidateCoverage(rows, [request], cuts, false);
             tables.Add(key, rows);
         }
+        BridgeEvidence.ValidateRows(name, tables);
         using var stream = File.Create(Path.Combine(folder, "results.json"));
-        JsonSerializer.Serialize(stream, tables);
+        JsonSerializer.Serialize(stream, new { schema_version = 2, evidence, tables });
         return new Row { ["rows"] = tables.ToDictionary(t => t.Key, t => t.Value.Count), ["requests_completed"] = types.Count };
     }
 
@@ -149,7 +155,10 @@ internal static class BridgeBatches
             ValidateInputs(source, name, types.Keys.ToArray(), demands, members, cuts);
             Require(types.Keys.ToHashSet().SetEquals(demands.Select(d => d.Request)), "Unexpected demand requests.");
             var plan = Plan(demands, members, family == "PCComp" ? 8 : 1);
-            return (path, types, demands, members, cuts, plan);
+            var receipt = source.SavedAnalysis;
+            Require(receipt != null && CI.Equals(receipt.Path, path) && source.AnalyzedRevision == source.ModelRevision,
+                "Unverified analysis. Run run_analysis and save_model in this session before batching.");
+            return (path, types, demands, members, cuts, plan, identity: BridgeEvidence.Read(source), files: receipt!.Files);
         });
         var root = Directory.CreateTempSubdirectory("csix-design-").FullName;
         var exe = Path.Combine(source.InstallDir, "CSiBridge.exe");
@@ -183,8 +192,20 @@ internal static class BridgeBatches
             c.Checked("File.OpenFile", new object[] { Model(i) });
             Require(CI.Equals(c.ModelFile(), Model(i)), "Wrong scratch model.");
         }
-        void Check(CsiBridgeCom c, Part part) => ValidateInputs(c, name, input.types.Keys.ToArray(), part.Demands,
-            input.members.Where(m => part.Keep.Contains(m.Parent)).ToArray(), input.cuts);
+        void Check(CsiBridgeCom c, Demand[] demands, Member[] members)
+        {
+            var actual = BridgeEvidence.Read(c);
+            BridgeEvidence.CheckIdentity(input.identity, actual);
+            var types = BridgeDemands.Table(c, "Bridge DesReqSuper 01 - General");
+            Require(types.Select(r => Field(r, "DesReqName")).Distinct().Count() == input.types.Count && types.Count == input.types.Count && types.All(r =>
+                input.types.GetValueOrDefault(Field(r, "DesReqName")) == Field(r, "CheckType")), "Request types changed.");
+            ValidateInputs(c, name, input.types.Keys.ToArray(), demands, members, input.cuts);
+        }
+        void CheckPart(CsiBridgeCom c, Part part) => Check(c, part.Demands,
+            input.members.Where(m => part.Keep.Contains(m.Parent)).ToArray());
+        var evidence = new { source_file = input.path, input.identity, input.files, input.types, input.cuts, input.demands, input.members };
+        var prepared = new BridgeEvidence.Stamp[input.plan.Length][];
+        string phase = "source snapshot";
         try
         {
             if (budget != null && budget.Remaining.TotalSeconds <= (long)timeout * input.plan.Length)
@@ -192,17 +213,8 @@ internal static class BridgeBatches
             Log($"Preparing {input.plan.Length} copies in {root}");
             // Snapshot only the model and its own CSI analysis sidecars. A BDB by itself
             // can reopen unlocked with BufferFileIn warnings and no usable case data.
-            string stem = Path.GetFileNameWithoutExtension(input.path);
-            foreach (string file in Directory.EnumerateFiles(Path.GetDirectoryName(input.path)!))
-            {
-                token.ThrowIfCancellationRequested();
-                if (!CI.Equals(Path.GetFileNameWithoutExtension(file), stem)) continue;
-                string ext = Path.GetExtension(file).ToUpperInvariant();
-                if (!System.Text.RegularExpressions.Regex.IsMatch(ext, @"^\.(BDB|MSH|K_[0-9A-Z]+|Y[0-9_$]*)$")) continue;
-                Require(!File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint), "Linked model files are unsupported.");
-                File.Copy(file, Path.Combine(root, "source" + ext));
-            }
-            Require(File.Exists(Path.Combine(root, "source.Y_")), "Missing saved analysis. Run analysis and save first.");
+            string snapshot = Path.Combine(root, "source.BDB");
+            BridgeEvidence.Copy(input.path, snapshot, input.files);
             await Worker(c =>
             {
                 for (int i = 0; i < input.plan.Length; i++)
@@ -210,22 +222,27 @@ internal static class BridgeBatches
                     token.ThrowIfCancellationRequested();
                     var part = input.plan[i];
                     Directory.CreateDirectory(Path.GetDirectoryName(Model(i))!);
-                    foreach (var file in Directory.EnumerateFiles(root, "source.*"))
-                        File.Copy(file, Path.ChangeExtension(Model(i), Path.GetExtension(file)));
+                    phase = $"preparing batch {i + 1}";
+                    BridgeEvidence.Copy(snapshot, Model(i), input.files);
                     Open(c, i);
                     Log($"Preparing batch {i + 1}, {part.Keep.Count} combinations");
                     Require(c.IsModelLocked(), "Copied analysis is not locked. Reanalyze and save before retrying.");
+                    Check(c, input.demands, input.members);
                     foreach (var d in input.demands.Except(part.Demands))
                         c.Checked("BridgeDesign.Request.Superstructure.DeleteDemand", new object[] { d.Request, d.Set });
                     foreach (var combo in Engineering.Names(c, "RespCombo.GetNameList").Except(part.Keep, CI))
                         c.Checked("RespCombo.Delete", new object[] { combo });
                     c.Checked("File.Save", new object[] { "" });
-                    Check(c, part);
+                    CheckPart(c, part);
+                    prepared[i] = BridgeEvidence.Inventory(Model(i));
                 }
             });
             for (int i = 0; i < input.plan.Length; i++)
             {
                 token.ThrowIfCancellationRequested();
+                phase = $"design batch {i + 1}";
+                BridgeEvidence.Verify(input.path, input.files);
+                BridgeEvidence.Verify(Model(i), prepared[i]);
                 var modified = File.GetLastWriteTimeUtc(Model(i));
                 using var p = Process.Start(new ProcessStartInfo(exe)
                 {
@@ -245,13 +262,13 @@ internal static class BridgeBatches
                             Log($"Batch {i + 1}, elapsed {watch.Elapsed.TotalSeconds:F0}s, CPU {p.TotalProcessorTime.TotalSeconds:F0}s");
                     }
                     Require(p.ExitCode == 0, $"Batch {i + 1} exited with {p.ExitCode}");
-                    Require(File.Exists(Model(i)) && File.GetLastWriteTimeUtc(Model(i)) != modified,
-                        $"Batch {i + 1} did not save a new design.");
+                    BridgeEvidence.CheckOutput(Model(i), modified, prepared[i]);
                 }
                 finally { if (!p.HasExited) { p.Kill(true); p.WaitForExit(10000); } }
                 results.Add(new Row
                 {
                     ["batch"] = i + 1,
+                    ["output_sha256"] = BridgeEvidence.Hash(Model(i)),
                     ["seconds"] = watch.Elapsed.TotalSeconds,
                     ["model"] = Model(i),
                     ["combinations"] = input.plan[i].Keep.Count,
@@ -262,15 +279,22 @@ internal static class BridgeBatches
             {
                 for (int i = 0; i < input.plan.Length; i++)
                 {
+                    phase = $"read-back batch {i + 1}";
+                    Require(BridgeEvidence.Hash(Model(i)) == (string?)results[i]["output_sha256"],
+                        "Saved output changed before read-back.");
                     Open(c, i);
-                    Check(c, input.plan[i]);
-                    results[i]["verified"] = Results(c, name, input.types, input.cuts, Path.GetDirectoryName(Model(i))!);
+                    CheckPart(c, input.plan[i]);
+                    results[i]["verified"] = Results(c, name, input.types, input.cuts, Path.GetDirectoryName(Model(i))!,
+                        new { source = evidence, batch = i + 1, assignments = input.plan[i].Demands });
                     Log($"Verified batch {i + 1}");
                 }
             });
             Require(input.plan.SelectMany(p => p.Demands).ToHashSet().SetEquals(input.demands), "Incomplete demand coverage.");
+            phase = "final source verification";
+            BridgeEvidence.Verify(input.path, input.files);
             var summary = new Row
             {
+                ["schema_version"] = 2, ["evidence"] = evidence,
                 ["source_file"] = input.path,
                 ["bridge"] = name,
                 ["output_directory"] = root,
@@ -281,11 +305,13 @@ internal static class BridgeBatches
                 ["scope"] = "Last saved BDB. Separate envelopes only. Completion does not establish structural adequacy or equivalence to one design run."
             };
             File.WriteAllText(Path.Combine(root, "summary.json"), JsonSerializer.Serialize(summary));
+            // Keep the full combination graph on disk so large precast jobs fit the MCP response budget.
+            summary["evidence"] = new { input.identity, input.files, summary_file = Path.Combine(root, "summary.json") };
             return summary;
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
-            throw new CsiError($"Unverified design in {root}: {e.Message}", CsiErrorCode.VERIFICATION_FAILED);
+            throw new CsiError($"Unverified design during {phase}: {e.Message} (job {Path.GetFileName(root)})", CsiErrorCode.VERIFICATION_FAILED);
         }
     }
 }

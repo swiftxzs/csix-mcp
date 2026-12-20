@@ -22,7 +22,7 @@ dotnet run --project RegressionTests -c Release
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.4.2-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.4.3-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity, the four DLL versions and commit, and installer and plugin registration checks in isolated profiles. The [audit](guide-audit.md) lists the remaining limits.
@@ -47,7 +47,7 @@ On the 24 m staged steel I bridge, all ten analysis cases finished. With two dec
 
 Use `run_bridge_design_batches` from a connected **CSiBridge** session with the `full` or `analysis` profile. This execution tool requires risk level 3 or higher. It launches additional CSI processes that need a license and local disk space. Use [long-run setup](setup.md#long-running-csibridge-designs) or set `--tool-timeout-sec 1800` and allow the client more time. The per-design deadline defaults to 300 seconds and accepts 1–3600. The gateway deadline covers the entire operation including setup and read-back.
 
-1. Update the bridge, save the BDB, run analysis and save again in place. Keep the matching analysis files beside it. Leave the model unchanged while the tool runs.
+1. Update the bridge, save the BDB, call `run_analysis` and then `save_model` in place in the same gateway session. Version 2.4.3 requires this sequence even for a reopened solved model. Keep the matching analysis files beside it. Leave the model unchanged while the tool runs.
 2. Run `validate_bridge_design` and review the target, units and assignments. Use one bridge, exactly three enabled concrete box, tee or precast I requests (flexure, shear and service stress), combination-based demands, and both sides from bridge start to end. For precast, generate the staged cases. The tested code is AASHTO LRFD 2020.
 3. After approval, call the tool with the exact bridge object name. The following example uses MCP arguments.
 
@@ -55,9 +55,17 @@ Use `run_bridge_design_batches` from a connected **CSiBridge** session with the 
 {"name":"BOBJ1","confirm_execution":true,"batch_timeout_sec":300}
 ```
 
+The gateway records an in-memory inventory at the analyzed save. It hashes the BDB and recognized MSH, K_ and Y sidecars with SHA-256. A missing or empty BDB or Y_ prevents verification. A `batch_verification_warning` on save means the inventory could not be recorded. Repeat analysis and save after correcting the problem. The receipt is session-local and cannot establish the origin of files substituted before the save. Avoid external edits throughout the job.
+
+Before design, the gateway compares the inventory before and after copying, verifies the copy, checks the analysis lock and required cases, then compares bridge, installed build, design code, units, request types, demand sets, station sides and combination members and factors. It checks prepared files before each launch and requires changed BDB content and timestamp after native design.
+
 The gateway snapshots the saved BDB and analysis sidecars in a new `csix-design-*` temporary folder. Unsaved edits are excluded. It distributes sets across copies, targeting one set per concrete request or up to eight per precast request. Where a request has fewer sets than batches, the first set repeats so the request stays active. A maximum of 64 batches is supported. It removes unrelated combinations only on those copies, checks nested members and factors, then runs CSiBridge `/B P /C` sequentially.
 
 Watch stderr or `progress.log` in the reported folder for the batch number, native PID, elapsed and CPU time. A native deadline stops the launched design process tree. A cancelled COM operation may still finish. Inspect the folder before retrying. Failed or incomplete runs must not be used as verified results.
+
+**Export schema 2** - Read the `tables` field in `results.json` instead of the top-level table map used in v2.4.2. Each batch includes `schema_version` and `evidence` with its assignments and source information. The MCP response references the full on-disk summary via `evidence.summary_file`.
+
+Coverage checks require finite flexure demand extrema and positive and negative resistance, shear Vu, Mu, Nu, Vr and DCRatio, and stress extrema. Decimal commas and scientific notation are accepted. A present shear Step column may be null for a single-valued combination. Stress coverage requires six named points per girder for box and tee, or six each on beam and slab for precast. Other point layouts remain unverified. Girder coverage compares observed names across requests and cuts. A girder absent from every table cannot be detected by this comparison alone. A successful coverage check can include native failure flags.
 
 On success `summary.json` lists each batch, demand assignments, elapsed design time, result counts and model path. Each batch folder includes `design.bdb` and `results.json` with station status, flexure, shear and stress rows. Review the individual envelopes across **all** copies. No results are merged into the original BDB. Equivalence to one uninterrupted design has not been established. The copies contain model data and remain on disk for review. Archive what you need and remove them when finished.
 
@@ -68,6 +76,20 @@ dotnet run --project RegressionTests -c Release -- --batch-box csibridge
 dotnet run --project RegressionTests -c Release -- --batch-tee csibridge
 dotnet run --project RegressionTests -c Release -- --batch-precast csibridge
 ```
+
+### v2.4.3 development validation
+
+On 2026-12-20 the development build based on v2.4.2 ran the same 24 m fixtures on CSiBridge 27.1.0.3731 with AASHTO LRFD 2020 and kN_m_C. The following rows describe successful runs only.
+
+| Fixture | Batches | Successful status rows | Native seconds | Seconds to last verification |
+| --- | ---: | ---: | ---: | ---: |
+| Concrete box | 5 | 120 | 212.7 | 272 |
+| Concrete tee | 5 | 120 | 167.2 | 232 |
+| Precast I | 6 | 144 | 518.9 | 587 |
+
+Each snapshot contained 23 files. Independent read-back confirmed snapshot hashes and sizes, all 16 output BDB hashes, schema versions, source evidence and row counts. The harness checked unchanged source bytes. An earlier box attempt failed during read-back before the null Step correction. One tee attempt stalled in native batch 3 and timed out at 300 seconds. A fresh tee run passed without extending the deadline. The cause of the stall remains unknown.
+
+Run the offline regression suite for injected source changes, missing and stale files, identity and factor mismatches, unchanged outputs and invalid rows. To replay saved numerical tables only, run `dotnet run --project RegressionTests -c Release -- --check-bridge-tables <job-folder>`. Replay accepts the original flat exports and schema 2. It does not verify source provenance or compare numerical values with reference designs.
 
 ### v2.4.2 live batch validation
 
@@ -172,7 +194,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.2 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.3 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release
