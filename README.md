@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.4.4-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.4.4/csix-v2.4.4-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download the Windows x64 ZIP from the [latest published release](https://github.com/swiftxzs/csix-mcp/releases/latest). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,7 +128,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.4.4"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Check that `version` matches the downloaded release and look for `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
@@ -164,6 +164,12 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 > Attach to the open ETABS model. Show its file path and units, then list the available tables that mention stories. Do not edit, save or analyze the model.
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
+
+## Verification in the v2.5.0 source build
+
+The [verification record](docs/verification-data/README.md) covers published CSI examples, numerical tolerances, solver settings and the bridge comparison matrix. Run `export_engineering_report` for the bundled examples. Bridge comparisons remain provisional, including cases with identical displayed values. Combined bridge reports are disabled.
+
+Run `dotnet run --project RegressionTests -c Release -- --verify-matrix docs/verification-data` to check the saved evidence without opening CSI. See the [tool directory](docs/tools.md) for the expanded inventory and the [job recovery guide](docs/verification-data/README.md#migration-from-v244) for background design.
 
 ## What changed in v2.4.4
 
@@ -215,7 +221,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The gateway and all three plugins ship at `2.4.4`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `2.5.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -283,11 +289,11 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 73 |
-| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 59 |
-| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 60 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 99 |
+| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 82 |
+| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 83 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 59 shared tools. CSiBridge adds fourteen bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.5.0 source totals include 75 shared tools. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 

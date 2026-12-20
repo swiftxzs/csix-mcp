@@ -38,6 +38,8 @@ jobs:
         run: |
           dotnet run --project RegressionTests -c Release
           if ($LASTEXITCODE -ne 0) { throw "Regression checks failed" }
+          dotnet run --project RegressionTests -c Release --no-build -- --verify-matrix docs/verification-data
+          if ($LASTEXITCODE -ne 0) { throw "Verification evidence failed" }
           $exe = ".\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe"
           $message = & $exe --profile resutls cli list 2>&1
           if ($LASTEXITCODE -ne 1 -or "$message" -notmatch "Unknown profile") {

@@ -1,6 +1,8 @@
 # CSiBridge 27.1.0.3731 - Example 1-001
 
-Source Frames/Problem 1-001.pdf, revision 0. Half a unit in the last published decimal place. Station in inches.
+Source SAP2000 Frames/Problem 1-001.pdf, revision 0. Half a unit in the last published decimal place. Station in inches.
+
+[Machine-readable evidence](comparison.json) includes solver settings and source hashes. Input units kip_in_F. Results use kip_in_F.
 
 | Page | Case | Object | Station | Field | Unit | Expected | Actual | Absolute error | Limit | Outcome |
 |---|---|---|---|---|---|---|---|---|---|---|

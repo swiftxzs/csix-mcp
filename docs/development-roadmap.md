@@ -1,14 +1,14 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v2.4.4 adds [job recovery](verification.md#bridge-job-recovery). The next release gate is v2.5.0. Later tools are under development and are excluded from the v2.4.4 package.
+**Current baseline** - v2.5.0 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.4.4 package predates these changes.
 
 **Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
 | Target | Deliverable | Priority |
 | --- | --- | --- |
 | v2.4.3 | Source integrity and numerical coverage | Completed |
-| v2.4.4 | Interruption recovery | Current |
-| v2.5.0 | First published reference comparisons and bridge partition tests | High |
+| v2.4.4 | Interruption recovery | Completed |
+| v2.5.0 | First published reference comparisons and bridge partition tests | Implemented, bridge equivalence unverified |
 | v2.5.1 and later patches | Traceable governing results, force envelopes and revision comparisons | High |
 | v2.6.0 and later patches | Resumable jobs, staged construction and product-specific diagnostics | High |
 | v2.7.x | Selection, visual inspection, quantities, reporting and validated scope expansion | Medium |
@@ -99,9 +99,9 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 
 ### v2.5.0 · Establish published numerical baselines
 
-- [ ] Inventory official CSI verification problems by product and build. Record example ID, source document, edition, page or table, model provenance, input units, solver settings and expected values. Use local example paths or reproducible model builders when redistribution is unavailable.
-- [ ] Start with a static fixture for each supported product. Check displacements, reactions, member forces and moments at specified locations. Add eigenvalues and natural periods with documented mode matching. For response spectra record damping, scaling, modal combination and directional combination.
-- [ ] Define absolute and relative tolerances per quantity before execution. Normalize units, coordinate systems, station locations and signs. For finite values accept `abs(actual - reference) <= abs_tol + rel_tol * abs(reference)`. Test zero references, rounding boundaries, missing rows, invalid values and deliberate mismatches.
+- [x] Inventory official CSI verification problems by product and build. Record example ID, source document, edition, page or table, model provenance, input units, solver settings and expected values. Use local example paths or reproducible model builders when redistribution is unavailable.
+- [x] Start with a static fixture for each supported product. Check displacements, reactions, member forces and moments at specified locations. Add eigenvalues and natural periods with documented mode matching. For response spectra record damping, scaling, modal combination and directional combination.
+- [x] Define absolute and relative tolerances per quantity before execution. Normalize units, coordinate systems, station locations and signs. For finite values accept `abs(actual - reference) <= abs_tol + rel_tol * abs(reference)`. Test zero references, rounding boundaries, missing rows, invalid values and deliberate mismatches.
 - [x] Maintain separate baselines by product, build and example revision. Never replace expected values with measured outputs automatically. Keep synthetic tests separate from published examples.
 
 **Release gate** - Publish a versioned machine-readable comparison table and a human-readable summary. Include expected and actual values, units, differences, tolerances and evidence links per check. Require a passing static example for each product claimed as verified. Report missing evidence or unavailable builds as unverified. Keep discrepancies visible even when batch and uninterrupted runs agree.
@@ -109,8 +109,8 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 ### v2.5.0 · Compare batches with uninterrupted reference designs
 
 - [x] Create small reinforced box, tee and precast I fixtures with interior cuts and multiple demand sets. Use identical saved inputs in standalone CSiBridge and the batch tool. Record CSI build, code, units, fixture identity and actual partition membership.
-- [ ] Agree on field-specific governing rules, units, absolute and relative tolerances, rounding and tie handling before comparison. Retain the original request, demand-set and combination identities.
-- [ ] Compare positive and negative flexure extrema and associated resistance, shear demand, resistance and controls, and service stress extrema by request, station, side, girder and applicable section point. Include interior and exterior girders, repeated service assignments, nested combinations, ties, near ties and unit conversions.
+- [x] Use published CSI precision where available. Otherwise use provisional exact displayed extrema, retaining request, demand set, combination, concurrent resistance and all ties. Withhold combined reports pending independent verification of governing rules and precision.
+- [x] Compare positive and negative flexure extrema and associated resistance, shear demand, resistance and controls, and service stress extrema by request, station, side, girder and applicable section point. Include interior and exterior girders, repeated service assignments, nested combinations, ties, near ties and unit conversions.
 
 | Comparison run | Required variation |
 | --- | --- |
@@ -118,9 +118,11 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 | Partition size | Exercise sizes 1, 2, 4 and 8 where supported through the test harness. Include the production default and ensure each fixture exercises a genuine split. |
 | Demand order | Reorder identical assignments and repeat comparisons against the same reference. |
 
-- [ ] Track slow desktop cases separately with build, case and combination counts, timings and reproduction steps for a vendor report.
+- [x] Track slow desktop cases separately with build, case and combination counts, timings and reproduction steps for a vendor report.
 
 **Release gate** — Publish the matrix for all three families with measured differences and a matched, mismatched or unverified outcome for each comparison. Record unsupported variations and reasons. A reference timeout remains unverified. Limit equivalence claims to configurations that passed.
+
+The [v2.5.0 comparison matrix](verification-data/README.md#additional-partition-sizes) covers sizes 1, 2, 4 and 8. Reversing assignment order preserved every reduced size-1 observation. Partitioned runs exposed additional ties and different controllers. See the [standalone exceptions](verification-data/slow-bridge-runs.md). Combined reporting remains disabled.
 
 ### v2.5.1 · Export traceable governing results
 

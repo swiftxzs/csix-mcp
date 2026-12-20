@@ -51,10 +51,29 @@ internal static class ComparisonChecks
         BridgeComparison.Record Control(string combo,double v)=>new(1,"results.json",1,"set",combo,"",v,new(){["ResistNeg"]=0});
         var tied=BridgeComparison.Controls("DemandMin",[Control("a",-2),Control("a",-2),Control("b",-2),Control("c",-1.999)]);
         Check(tied.Length==2 && tied[0].Associated["ResistNeg"]==0,"Duplicate assignment and distinct ties");
+        Check(BridgeComparison.Controls("DemandMax",[Control("a",1),Control("b",Math.BitDecrement(1))]).Length==1,
+            "Adjacent displayed values must not merge");
+        Check(BridgeComparison.Classify([Control("a",1)],[Control("a",1) with { Associated=new(){["ResistNeg"]=2} }])
+            =="provisional_control_difference","Associated resistance changed");
         Check(BridgeComparison.Classify([tied[0]],tied)=="provisional_additional_ties","Additional tie");
         Check(BridgeComparison.Classify([tied[0]],[tied[1]])=="provisional_control_difference","Changed combination");
         Check(BridgeComparison.Classify(tied,[])=="unverified","Missing partitioned control");
         Check(BridgeComparison.Classify(tied,[Control("a",2)])=="provisional_value_difference","Sign reversal");
+        Check(BridgeComparison.Normalize("-1,25e3","Mu","N_m_C")==-1.25m &&
+            BridgeComparison.Normalize("5.2","DCRatio","N_m_C")==5.2m,"Unit normalization");
+        var source=JsonNode.Parse("""{"source_file":"copy1","files":[{"Sha256":"abc"}],"identity":{"Units":"kN_m_C"}}""")!;
+        var copy=source.DeepClone();
+        copy["source_file"]="copy2";
+        Check(BridgeComparison.SameSource(source,copy),"Relocated reference");
+        copy["identity"]!["Units"]="N_m_C";
+        Check(!BridgeComparison.SameSource(source,copy),"Reject mixed units");
+        copy=source.DeepClone();
+        copy["files"]![0]!["Sha256"]="other";
+        Check(!BridgeComparison.SameSource(source,copy),"Reject changed reference");
+        var corrupted=copy.DeepClone();
+        corrupted["files"]![0]!["Sha256"]="abc";
+        corrupted["types"]=new JsonObject { ["r"]="Unexpected" };
+        Check(!BridgeComparison.SameSource(source,corrupted),"Reject changed request type");
         var a=JsonNode.Parse("""
         {"keys":["object","case"],"object_map":{"old":"new"},"case_map":{"dead":"D"},
          "before":{"revision":"1","units":"kN_m_C","axes":"global","rows":[{"object":"old","case":"dead","F":2},{"object":"old","case":"L","F":1}]},

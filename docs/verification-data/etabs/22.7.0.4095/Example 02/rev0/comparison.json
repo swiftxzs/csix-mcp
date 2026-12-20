@@ -9,6 +9,15 @@
   "document_sha256": "6C61D8149FA58E3937E4523452D1E8CC3CCA2EC750DB8F52F137DCDA20DCD0FE",
   "solver": "installed fixture settings",
   "settings": {
+    "input_units": "kN_m_C",
+    "solver_options": {
+      "SolverType": 1,
+      "SolverProcessType": 0,
+      "NumberParallelRuns": 1,
+      "ResponseFileSizeMaxMB": -102399,
+      "NumberAnalysisThreads": -16,
+      "StiffCase": ""
+    },
     "GetDampConstant": {
       "Damp": 0.05
     },
@@ -42,8 +51,14 @@
     },
     "GetModalCase": {
       "ModalCase": "Modal"
-    }
+    },
+    "mode_matching": "Modal case, one-based StepNum, no frequency sorting"
   },
+  "document_product": "ETABS",
+  "document_revision": 0,
+  "result_units": "kip_in_F",
+  "fixture": "Verification/Analysis Examples/Example 02.edb",
+  "axes": "Local frame V2/M3, CSI joint U2",
   "precision": "half last printed unit, no relative allowance",
   "checks": [
     {

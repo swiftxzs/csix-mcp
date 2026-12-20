@@ -1,8 +1,19 @@
-# Development verification evidence
+# v2.5.0 verification evidence
 
 These results apply only to the listed examples and builds. No structural adequacy or bridge partition equivalence is established. The v2.4.4 package predates these changes.
 
+## Results at a glance
+
+- 45 published observations matched. Three eigenvalues derived from printed periods are provisional.
+- Nine completed diagnostic runs compared 5,856 observations, including replays of the same inputs. The primary displayed values agreed. Of those observations, 4,698 also had identical controllers, 1,146 had additional ties and 12 had different controllers.
+- Across 3,000 display-unit checks, 2,110 normalized displayed values differed. See the field-level deltas below.
+- The full box file remained unchanged. The reduced size-4 tee and full precast I references timed out. These attempts contribute no numerical observations. Do not treat any of these comparisons as a combined bridge design report.
+
 ## Published examples
+
+The [installed inventory](inventory.json) lists 282 CSiBridge, 281 SAP2000 and 36 ETABS models, along with 189 installed manual files across the three products. Six example models were executed. The [reference index](reference-index.json) pins the model and document fingerprints, expected values, units, locations, tolerances and page numbers independently of measured values. The two CSiBridge examples use the SAP2000 verification documents supplied with CSiBridge. All six documents identify revision 0.
+
+The baseline uses `kip_in_F`. Static displacements have an absolute tolerance of 0.000005 in. Reaction tolerances are 0.0005 kip or kip-in. ETABS beam tolerances are 0.005 kip or kip-in. Period tolerance is 0.00005 s. The spectrum displacement and moment tolerances are 0.0005 in and 0.5 kip-in respectively. The mode key is the Modal case and one-based step number. Example 02 records the native modal and directional combination codes, damping, function, scale and rotation in [its evidence](etabs/22.7.0.4095/Example%2002/rev0/comparison.json).
 
 | Product | Installed build | Example | Measured outcome |
 | --- | --- | --- | --- |
@@ -24,6 +35,8 @@ foreach ($product in 'csibridge','sap2000','etabs') {
     & ./dist/check/csix.exe --product $product cli export_engineering_report
 }
 ```
+
+To refresh the installed inventory separately, run `./dist/check/RegressionTests.exe --verification-inventory dist/candidate`. Compare both the model and the manual with the pinned hashes before accepting new results. A different build requires its own baseline. Keep missing builds unverified.
 
 The exporter creates HTML, XLSX and PDF files in a unique folder under local application data, using the bundled product evidence only. It does not extract live design results. Use the JSON evidence for numeric processing. The workbook preserves the displayed strings.
 
@@ -70,7 +83,57 @@ All three runs used CSiBridge 27.1.0.3731, AASHTO LRFD 2020 and kN_m_C. Each red
 
 All 1,824 primary displayed values were equal. In 317 field comparisons the split results included the original control and additional equal-value controllers. These observations remain provisional. The comparisons use maximum and minimum flexure demand with associated resistance, maximum and minimum stress, and the largest flagged shear demand/capacity ratio with associated forces and resistance. Neither the governing rules nor unrounded values have been independently verified.
 
-The full box reference exited after 223.8 seconds without updating the design file. The full tee run did not produce a completed reference. Full precast, larger partition sizes, reversed order and alternate unit systems remain unverified. These cases cannot inherit the reduced-fixture outcomes.
+### Reordered demand checks
+
+The original and reversed planner runs used identical saved input hashes and the same uninterrupted reference within each pair. The verifier compares each key, displayed value, diagnostic category, demand set, controlling combination and associated quantities. It ignores the ordering of tied records and partition row numbers. No observation changed across the three pairs.
+
+| Family | Original observations | Reordered observations | Changed observations |
+| --- | --- | --- | ---: |
+| Box | [480 rows](bridge-box.csv) | [480 rows](bridge-box-reverse.csv) | 0 |
+| Tee | [480 rows](bridge-tee.csv) | [480 rows](bridge-tee-reverse.csv) | 0 |
+| Precast I | [864 rows](bridge-precast.csv) | [864 rows](bridge-precast-reverse.csv) | 0 |
+
+### Additional partition sizes
+
+| Fixture and plan | Assignments | Referenced cases | Combinations | Standalone time | Numerical comparison |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [Box size 2](bridge-box-s2.json) | 9 | 8 | 36 | 116.3 s | [480 equal displayed values](bridge-box-s2.csv), including 150 additional ties and 12 different controls |
+| [Tee size 4](bridge-tee-s4.json) | 14 | 7 | 65 | 360.3 s | Unverified, standalone timeout |
+| [Precast I size 4](bridge-precast-s4.json) | 26 | 10 | 17 | 53.1 s | [864 equal displayed values](bridge-precast-s4.csv), including 354 additional ties |
+| [Precast I size 8](bridge-precast-s8.json) | 26 | 10 | 17 | 53.1 s | [864 equal displayed values](bridge-precast-s8.csv), including 8 additional ties |
+
+The two larger precast runs used the same uninterrupted reference and identical saved input. Size 4 produced three partitions and size 8 produced two. Despite equal displayed values, the number of additional tied controls changed from 354 to 8. Both outcomes remain provisional.
+
+In the size-2 box fixture, 12 minimum-flexure comparisons identified a different controlling combination. For example, at station 6 m, before the cut, the left exterior girder had a displayed minimum demand of 2483.3556 kN-m and negative resistance of zero. The reference returned DSet-3 and Str-III6. The two batches returned DSet-1 with Str-I6 and DSet-2 with Str-II6. Numerical identity cannot establish that the same assignment governs. Keep both traces and review the native results. No utilization ratio is inferred from zero resistance.
+
+### Display-unit round trips
+
+For each family the test opens a disposable copy of the verified first batch, switches the force unit from kN to N, reads the same station, face, part and controller, and converts the displayed numbers back to kN and m. It checks the restored display units before disconnecting. The results remain provisional because no field-specific tolerance was published. These are comparisons of displayed values, not fresh analyses.
+
+| Fixture | Values read | Different after conversion | Maximum stress difference (kN/m^2) | Maximum force difference (kN) | Maximum moment difference (kN-m) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Box](units-box.json) | 912 | 560 | 0.00491 | 0.00048 | 0.00005 |
+| [Tee](units-tee.json) | 912 | 584 | 0.00498 | 0.00047 | 0.00005 |
+| [Precast I](units-precast.json) | 1,176 | 966 | 0.005 | 0.00047 | 0.00005 |
+
+All displayed shear ratios stayed identical. The observed differences are consistent with display rounding. They do not establish an allowable tolerance. See the [slow-run record](slow-bridge-runs.md) for unverified configurations and reproduction details.
+
+### Reproduce the comparison matrix
+
+The commands below use an inactive job from `--batch-box csibridge` with all source sidecars retained. Substitute `tee` or `precast` with the corresponding source job. Use a new destination for each run. Jobs are sequential and may take several minutes. The harness keeps native copies outside the repository.
+
+```powershell
+& ./dist/check/RegressionTests.exe --bridge-suite box $jobId dist/candidate/box
+& ./dist/check/RegressionTests.exe --repartition $referenceFolder 1 true dist/candidate/reordered
+& ./dist/check/RegressionTests.exe --bridge-units $smallJobId dist/candidate/units
+& ./dist/check/RegressionTests.exe --verify-matrix docs/verification-data
+```
+
+`--bridge-suite` uses a two-set fixture per family at size 1 and then a larger fixture at size 2 for box, 4 for tee or 8 for precast. It also reuses the larger precast reference at size 4. This covers the production defaults and each supported partition size across the suite. A size means the maximum assignments per request in a partition. Round-robin distribution may yield fewer. Each fixture is compared with its own uninterrupted output. Do not compare different fixtures to infer an effect of size alone. Size 8 cannot split the supplied box or tee examples because their largest requests have five sets.
+
+`--repartition` copies the previously saved source and reverses the planner input without reanalyzing or resaving. Reference and partitioned results must have matching source hashes, build, code, units, demands, combinations and station sides. The planner order test does not change the order of records inside the native BDB. Synthetic tests cover repeated service assignments, nested dependencies, zero resistance, decimal commas and near ties. The live comparisons retain all exact ties after deduplicating the same assignment, combo, step and associated values.
+
+The observation CSV files record the primary displayed values, signed difference (partitioned minus uninterrupted), diagnostic status and controllers. `b0:r5` means row 5 of the uninterrupted table. Positive batch numbers refer to one-based partition numbers. The model uses kN and m. Flexure demand and resistance and Mu are in kN-m, Vu, Nu and Vr in kN, stress in kN/m^2 and DCRatio dimensionless. Zero absolute and relative allowances here describe exact comparison of the displayed numbers. They do not define an engineering tolerance. `unverified` remains the equivalence outcome even when the diagnostic status is `provisional_equal`.
 
 ## Performance and workflows
 

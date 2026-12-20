@@ -1,0 +1,276 @@
+{
+  "schema_version": 1,
+  "job_id": "2f87f17f4bf640d7961e48d9d2fe08fd",
+  "outcome": "unverified",
+  "comparison_basis": "provisional_exact_displayed",
+  "absolute_tolerance": 0,
+  "relative_tolerance": 0,
+  "reference_job_id": "c701173720f14bf5bd0595be2e0fd07e",
+  "partition_size": 1,
+  "order": "reverse",
+  "source": {
+    "Bridge": "BOBJ1",
+    "Build": "27.1.0.3731",
+    "Code": "AASHTO LRFD 2020",
+    "Units": "kN_m_C"
+  },
+  "counts": {
+    "provisional_equal": 856,
+    "provisional_additional_ties": 8
+  },
+  "combined_report": false,
+  "reference_seconds": 36.2451798,
+  "reference_sha256": "6E6F79BE8F2042EBDFE5A03B8B61424885AB833F0911A88E8F97FC4703E85638",
+  "source_files": [
+    {
+      "Extension": ".BDB",
+      "Bytes": 41138,
+      "Sha256": "424474407D587AD1D524CE707439801D2B5E973A79F09A646E23697B2C2512AA"
+    },
+    {
+      "Extension": ".K_0",
+      "Bytes": 21589,
+      "Sha256": "274160C47A7A1D88613C7A878A5C33BBDD41B89E9477A06AA3EAA21ED65A1DFF"
+    },
+    {
+      "Extension": ".K_E",
+      "Bytes": 248,
+      "Sha256": "AAB5034EE935ADFACB78765DDB091F23BF9C74AA8FFA2B4A89ADA9AA67E35727"
+    },
+    {
+      "Extension": ".K_G",
+      "Bytes": 49540,
+      "Sha256": "60C06767F153EC52A86FD3A206C8DB71A64FCEAF9A492D8F393D6E9285E073E0"
+    },
+    {
+      "Extension": ".K_I",
+      "Bytes": 8760,
+      "Sha256": "119FAAF6C23C44BBAE10CD9833F33DDA03B009E4F9B5A961ECBAA1D07CBE7427"
+    },
+    {
+      "Extension": ".K_J",
+      "Bytes": 17520,
+      "Sha256": "093A69B3092E78AA55C9C8711C8D55FCA952178666910BEC1F918C7391FAB22C"
+    },
+    {
+      "Extension": ".K_L",
+      "Bytes": 0,
+      "Sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    },
+    {
+      "Extension": ".K_M",
+      "Bytes": 1248,
+      "Sha256": "7D613FEDA13065CB5019ED7ABA4035E33E7E1084AA5ECAB9430567BDAA84412C"
+    },
+    {
+      "Extension": ".MSH",
+      "Bytes": 85382,
+      "Sha256": "B4B9942016311DA9241AE9A0669AE4A4B79ECE0C0F6E9DE3A69EC2EDF3C1B17F"
+    },
+    {
+      "Extension": ".Y",
+      "Bytes": 154930,
+      "Sha256": "B42EEC6FA3648A66AEF88F072214940D395330B6EFD2D5DCF5099AF889D3DF32"
+    },
+    {
+      "Extension": ".Y$$",
+      "Bytes": 1063,
+      "Sha256": "2B68FE3A10532F9F7E443CD8F7C6CCF4E832B796CC5508E8C9F47497D1485C77"
+    },
+    {
+      "Extension": ".Y00",
+      "Bytes": 1285824,
+      "Sha256": "E6D71FDA4E5433DBDC10043AD4C50DC94782D8C2413812888676C9D161D6B395"
+    },
+    {
+      "Extension": ".Y01",
+      "Bytes": 312768,
+      "Sha256": "D1A752AA54ACC4DE2E8074E2AC4C40E76487CEA9DC617CA16CB08A0F30EFB65F"
+    },
+    {
+      "Extension": ".Y02",
+      "Bytes": 50112,
+      "Sha256": "587D19FF1F7DD01734176DCC11500BBB9FB80DD9707816EF3AA205FDB9B6A93A"
+    },
+    {
+      "Extension": ".Y03",
+      "Bytes": 312768,
+      "Sha256": "D1A752AA54ACC4DE2E8074E2AC4C40E76487CEA9DC617CA16CB08A0F30EFB65F"
+    },
+    {
+      "Extension": ".Y04",
+      "Bytes": 402240,
+      "Sha256": "46463B29F848C3FABFCB72C44614B1F928028382812DC6E31545B4681FB251EE"
+    },
+    {
+      "Extension": ".Y05",
+      "Bytes": 1587752,
+      "Sha256": "5B51914838619A5F99B84B4E7CDFB87E437AB539360189B306613233D077EC42"
+    },
+    {
+      "Extension": ".Y06",
+      "Bytes": 920928,
+      "Sha256": "FD1BB2B0250BC3C11D45C8D798278903B0DABB996821656BE6C5D8D31951C009"
+    },
+    {
+      "Extension": ".Y07",
+      "Bytes": 1860608,
+      "Sha256": "EA1BB803CC0BF2B99E87F6A7F79FC50B5FD37421C280EAA2BBD480E6F2262437"
+    },
+    {
+      "Extension": ".Y08",
+      "Bytes": 265988,
+      "Sha256": "A2704C40FE527E114BE6AB358C2F1EBD09149B59C45BCF9919642FED2EC99C2A"
+    },
+    {
+      "Extension": ".Y09",
+      "Bytes": 208512,
+      "Sha256": "AD26A80C959D10FD8144CD6B22B5C2D2AA7A03E9013DCAC86BEF449BCD5DF989"
+    },
+    {
+      "Extension": ".Y_",
+      "Bytes": 776060,
+      "Sha256": "ED0C55B707243EB83EAE61AC0FF3744322E7452A1F00558F937837EA30B7D226"
+    },
+    {
+      "Extension": ".Y_1",
+      "Bytes": 48,
+      "Sha256": "40245B5753CE9E8DDC9F1B1D4E15A72C18A35A0E819542101531ACF43756854F"
+    }
+  ],
+  "cuts": [
+    {
+      "Station": "0",
+      "Side": "After"
+    },
+    {
+      "Station": "6",
+      "Side": "Before"
+    },
+    {
+      "Station": "6",
+      "Side": "After"
+    },
+    {
+      "Station": "12",
+      "Side": "Before"
+    },
+    {
+      "Station": "12",
+      "Side": "After"
+    },
+    {
+      "Station": "18",
+      "Side": "Before"
+    },
+    {
+      "Station": "18",
+      "Side": "After"
+    },
+    {
+      "Station": "24",
+      "Side": "Before"
+    }
+  ],
+  "batches": [
+    {
+      "batch": 1,
+      "assignments": [
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-2",
+          "Combo": "Str-I2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-2",
+          "Combo": "Str-I2"
+        },
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-2",
+          "Combo": "Ser-I2"
+        }
+      ],
+      "combinations": [
+        "Str-I2",
+        "Ser-I2"
+      ],
+      "sha256": "9E0A00351C345C1353B490ECCD6DAD408941EAFD80C95E1E26D5B6A0BE5A3155"
+    },
+    {
+      "batch": 2,
+      "assignments": [
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-1",
+          "Combo": "Str-I1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-1",
+          "Combo": "Str-I1"
+        },
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-1",
+          "Combo": "Ser-I1"
+        }
+      ],
+      "combinations": [
+        "Str-I1",
+        "Ser-I1"
+      ],
+      "sha256": "04FD5A405605B656A83DC3CA8FDE36F08BE41DF3A67564BFEBEB7A3561F90189"
+    }
+  ],
+  "referenced_cases": 10,
+  "combinations": 4,
+  "assignments": 6,
+  "nested_references": 0,
+  "repeated_assignments": 0,
+  "quantities": [
+    {
+      "field": "StressMax",
+      "max_absolute_delta": 0,
+      "missing": 0,
+      "outcomes": {
+        "provisional_equal": 384
+      }
+    },
+    {
+      "field": "StressMin",
+      "max_absolute_delta": 0,
+      "missing": 0,
+      "outcomes": {
+        "provisional_equal": 384
+      }
+    },
+    {
+      "field": "DemandMax",
+      "max_absolute_delta": 0,
+      "missing": 0,
+      "outcomes": {
+        "provisional_equal": 32
+      }
+    },
+    {
+      "field": "DemandMin",
+      "max_absolute_delta": 0,
+      "missing": 0,
+      "outcomes": {
+        "provisional_equal": 32
+      }
+    },
+    {
+      "field": "DCRatio",
+      "max_absolute_delta": 0,
+      "missing": 0,
+      "outcomes": {
+        "provisional_equal": 24,
+        "provisional_additional_ties": 8
+      }
+    }
+  ],
+  "observations_sha256": "C9D480E5FFB41299D585FD7520B15F20323CC783FAF54EE8E5610E122DB2D625"
+}

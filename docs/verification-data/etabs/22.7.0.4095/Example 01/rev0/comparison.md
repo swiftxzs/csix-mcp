@@ -1,6 +1,8 @@
 # ETABS 22.7.0.4095 - Example 01
 
-Source Example 01.pdf, revision 0. Half a unit in the last published decimal place. Station in inches.
+Source ETABS Example 01.pdf, revision 0. Half a unit in the last published decimal place. Station in inches.
+
+[Machine-readable evidence](comparison.json) includes solver settings and source hashes. Input units kN_m_C. Results use kip_in_F.
 
 | Page | Case | Object | Station | Field | Unit | Expected | Actual | Absolute error | Limit | Outcome |
 |---|---|---|---|---|---|---|---|---|---|---|

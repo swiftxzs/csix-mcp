@@ -4,6 +4,26 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 
+if (args is ["--verification-inventory", var inventoryPath])
+{
+    ReleaseEvidence.Inventory(inventoryPath);
+    return;
+}
+if (args is ["--unverified-reference",var failedReference,var failureReport])
+{
+    ReleaseEvidence.RecordFailure(failedReference,failureReport);
+    return;
+}
+if (args is ["--verify-matrix", var matrixRoot])
+{
+    try { ReleaseEvidence.Validate(matrixRoot); }
+    catch (Exception e)
+    {
+        Console.Error.WriteLine("Evidence check failed. "+e.Message);
+        Environment.ExitCode=1;
+    }
+    return;
+}
 if (args is ["--published" or "--published-extra", var productKey, var destination])
 {
     await PublishedChecks.Run(ProductConfig.Resolve(productKey), destination, args[0] == "--published-extra");
@@ -12,6 +32,21 @@ if (args is ["--published" or "--published-extra", var productKey, var destinati
 if (args is ["--compare-bridge", var completedId, var referenceFolder, var outputFolder])
 {
     BridgeComparison.Run(completedId,referenceFolder,outputFolder);
+    return;
+}
+if (args is ["--bridge-suite",var family,var fixtureId,var outputDir])
+{
+    await BridgeReference.Suite(family,fixtureId,outputDir);
+    return;
+}
+if (args is ["--bridge-units", var unitId, var unitOutput])
+{
+    await BridgeComparison.Units(unitId,unitOutput);
+    return;
+}
+if (args is ["--repartition", var referenceDir, var newSize, var reversed, var diagnosticDir])
+{
+    await BridgeReference.Repartition(referenceDir,int.Parse(newSize),bool.Parse(reversed),diagnosticDir);
     return;
 }
 if (args is ["--small-reference", var original, var size, var reverse])

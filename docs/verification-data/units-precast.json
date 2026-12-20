@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "job_id": "c701173720f14bf5bd0595be2e0fd07e",
+  "batch": 1,
+  "identity": {
+    "Bridge": "BOBJ1",
+    "Build": "27.1.0.3731",
+    "Code": "AASHTO LRFD 2020",
+    "Units": "kN_m_C"
+  },
+  "alternate_units": "N_m_C",
+  "normalized_units": "kN_m_C",
+  "outcome": "unverified",
+  "basis": "provisional displayed values",
+  "combined_report": false,
+  "fields": [
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 08 - PCCompStress",
+      "field": "StressMin",
+      "rows": 384,
+      "display_differences": 366,
+      "max_absolute_delta": 0.005
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 08 - PCCompStress",
+      "field": "StressMax",
+      "rows": 384,
+      "display_differences": 374,
+      "max_absolute_delta": 0.005
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 11 - PCCompFlexure",
+      "field": "DemandMax",
+      "rows": 32,
+      "display_differences": 20,
+      "max_absolute_delta": 0.00004
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 11 - PCCompFlexure",
+      "field": "DemandMin",
+      "rows": 32,
+      "display_differences": 24,
+      "max_absolute_delta": 0.00005
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 11 - PCCompFlexure",
+      "field": "ResistPos",
+      "rows": 32,
+      "display_differences": 28,
+      "max_absolute_delta": 0.00005
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 11 - PCCompFlexure",
+      "field": "ResistNeg",
+      "rows": 32,
+      "display_differences": 0,
+      "max_absolute_delta": 0
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 10 - PCCompShear-Result",
+      "field": "DCRatio",
+      "rows": 56,
+      "display_differences": 0,
+      "max_absolute_delta": 0.000000
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 10 - PCCompShear-Result",
+      "field": "Vu",
+      "rows": 56,
+      "display_differences": 56,
+      "max_absolute_delta": 0.00047
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 10 - PCCompShear-Result",
+      "field": "Mu",
+      "rows": 56,
+      "display_differences": 42,
+      "max_absolute_delta": 0.00005
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 10 - PCCompShear-Result",
+      "field": "Nu",
+      "rows": 56,
+      "display_differences": 0,
+      "max_absolute_delta": 0.0000000000
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 10 - PCCompShear-Result",
+      "field": "Vr",
+      "rows": 56,
+      "display_differences": 56,
+      "max_absolute_delta": 0.0004
+    }
+  ]
+}

@@ -1,6 +1,13 @@
 {
   "schema_version": 1,
   "job_id": "c48a8fccd5c14b66bd936418daac1c8b",
+  "outcome": "unverified",
+  "comparison_basis": "provisional_exact_displayed",
+  "absolute_tolerance": 0,
+  "relative_tolerance": 0,
+  "reference_job_id": "c48a8fccd5c14b66bd936418daac1c8b",
+  "partition_size": 1,
+  "order": "original",
   "source": {
     "Bridge": "BOBJ1",
     "Build": "27.1.0.3731",
@@ -237,6 +244,11 @@
       "sha256": "24DFB855B24F973F64BB7548EA091372FB89823F5DD55326911F524EF6B3DB71"
     }
   ],
+  "referenced_cases": 8,
+  "combinations": 24,
+  "assignments": 6,
+  "nested_references": 20,
+  "repeated_assignments": 0,
   "quantities": [
     {
       "field": "StressMax",
@@ -282,5 +294,6 @@
         "provisional_equal": 32
       }
     }
-  ]
+  ],
+  "observations_sha256": "9A216E7377CD2D93DC0CD2D56FDF4712AFB2B5D5A2B672C047BF4F1710982C4E"
 }

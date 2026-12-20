@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "job_id": "c48a8fccd5c14b66bd936418daac1c8b",
+  "batch": 1,
+  "identity": {
+    "Bridge": "BOBJ1",
+    "Build": "27.1.0.3731",
+    "Code": "AASHTO LRFD 2020",
+    "Units": "kN_m_C"
+  },
+  "alternate_units": "N_m_C",
+  "normalized_units": "kN_m_C",
+  "outcome": "unverified",
+  "basis": "provisional displayed values",
+  "combined_report": false,
+  "fields": [
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 12 - CBox2Stress",
+      "field": "StressMin",
+      "rows": 192,
+      "display_differences": 156,
+      "max_absolute_delta": 0.00491
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 12 - CBox2Stress",
+      "field": "StressMax",
+      "rows": 192,
+      "display_differences": 156,
+      "max_absolute_delta": 0.00486
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 15 - CBox2Flexure",
+      "field": "DemandMax",
+      "rows": 32,
+      "display_differences": 16,
+      "max_absolute_delta": 0.00004
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 15 - CBox2Flexure",
+      "field": "DemandMin",
+      "rows": 32,
+      "display_differences": 24,
+      "max_absolute_delta": 0.00003
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 15 - CBox2Flexure",
+      "field": "ResistPos",
+      "rows": 32,
+      "display_differences": 0,
+      "max_absolute_delta": 0
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 15 - CBox2Flexure",
+      "field": "ResistNeg",
+      "rows": 32,
+      "display_differences": 0,
+      "max_absolute_delta": 0
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 14 - CBox2Shear-Result",
+      "field": "DCRatio",
+      "rows": 80,
+      "display_differences": 0,
+      "max_absolute_delta": 0.000000
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 14 - CBox2Shear-Result",
+      "field": "Vu",
+      "rows": 80,
+      "display_differences": 80,
+      "max_absolute_delta": 0.00048
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 14 - CBox2Shear-Result",
+      "field": "Mu",
+      "rows": 80,
+      "display_differences": 48,
+      "max_absolute_delta": 0.00005
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 14 - CBox2Shear-Result",
+      "field": "Nu",
+      "rows": 80,
+      "display_differences": 0,
+      "max_absolute_delta": 0.0000000000
+    },
+    {
+      "table": "Bridge Super Design AASHTOLRFD20 14 - CBox2Shear-Result",
+      "field": "Vr",
+      "rows": 80,
+      "display_differences": 80,
+      "max_absolute_delta": 0.00022
+    }
+  ]
+}

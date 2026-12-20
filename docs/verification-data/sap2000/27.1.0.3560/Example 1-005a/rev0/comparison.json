@@ -8,7 +8,22 @@
   "model_sha256": "12C491D6EF0FF2232D76A15077F02796494C03ECCB4B553C86C628A0AE0E93C7",
   "document_sha256": "E2C6B083C82AF37D03CBDABA3032070173E545B80FA5159AC9117F81FCDBB8A0",
   "solver": "installed fixture settings",
-  "settings": {},
+  "settings": {
+    "input_units": "kip_in_F",
+    "solver_options": {
+      "SolverType": 1,
+      "SolverProcessType": 0,
+      "NumberParallelRuns": 1,
+      "ResponseFileSizeMaxMB": -102399,
+      "NumberAnalysisThreads": -16,
+      "StiffCase": ""
+    }
+  },
+  "document_product": "SAP2000",
+  "document_revision": 0,
+  "result_units": "kip_in_F",
+  "fixture": "Verification/Analysis Examples/Example 1-005a.sdb",
+  "axes": "CSI joint axes",
   "precision": "half last printed unit, no relative allowance",
   "checks": [
     {

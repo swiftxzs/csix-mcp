@@ -1,0 +1,768 @@
+{
+  "schema_version": 1,
+  "job_id": "4572ba8b716b43d2bdba12afab023820",
+  "source": {
+    "Bridge": "BOBJ1",
+    "Build": "27.1.0.3731",
+    "Code": "AASHTO LRFD 2020",
+    "Units": "kN_m_C"
+  },
+  "source_files": [
+    {
+      "Extension": ".BDB",
+      "Bytes": 42748,
+      "Sha256": "E871C512665EA41983F9FC592C6E8BBDDCF4A03A50734A8DA8E4C0600915086E"
+    },
+    {
+      "Extension": ".K_0",
+      "Bytes": 21589,
+      "Sha256": "274160C47A7A1D88613C7A878A5C33BBDD41B89E9477A06AA3EAA21ED65A1DFF"
+    },
+    {
+      "Extension": ".K_E",
+      "Bytes": 248,
+      "Sha256": "AAB5034EE935ADFACB78765DDB091F23BF9C74AA8FFA2B4A89ADA9AA67E35727"
+    },
+    {
+      "Extension": ".K_G",
+      "Bytes": 49540,
+      "Sha256": "60C06767F153EC52A86FD3A206C8DB71A64FCEAF9A492D8F393D6E9285E073E0"
+    },
+    {
+      "Extension": ".K_I",
+      "Bytes": 8760,
+      "Sha256": "119FAAF6C23C44BBAE10CD9833F33DDA03B009E4F9B5A961ECBAA1D07CBE7427"
+    },
+    {
+      "Extension": ".K_J",
+      "Bytes": 17520,
+      "Sha256": "093A69B3092E78AA55C9C8711C8D55FCA952178666910BEC1F918C7391FAB22C"
+    },
+    {
+      "Extension": ".K_L",
+      "Bytes": 0,
+      "Sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    },
+    {
+      "Extension": ".K_M",
+      "Bytes": 1248,
+      "Sha256": "7D613FEDA13065CB5019ED7ABA4035E33E7E1084AA5ECAB9430567BDAA84412C"
+    },
+    {
+      "Extension": ".MSH",
+      "Bytes": 85382,
+      "Sha256": "B4B9942016311DA9241AE9A0669AE4A4B79ECE0C0F6E9DE3A69EC2EDF3C1B17F"
+    },
+    {
+      "Extension": ".Y",
+      "Bytes": 154930,
+      "Sha256": "B42EEC6FA3648A66AEF88F072214940D395330B6EFD2D5DCF5099AF889D3DF32"
+    },
+    {
+      "Extension": ".Y$$",
+      "Bytes": 1063,
+      "Sha256": "2B68FE3A10532F9F7E443CD8F7C6CCF4E832B796CC5508E8C9F47497D1485C77"
+    },
+    {
+      "Extension": ".Y00",
+      "Bytes": 1285824,
+      "Sha256": "E6D71FDA4E5433DBDC10043AD4C50DC94782D8C2413812888676C9D161D6B395"
+    },
+    {
+      "Extension": ".Y01",
+      "Bytes": 312768,
+      "Sha256": "D1A752AA54ACC4DE2E8074E2AC4C40E76487CEA9DC617CA16CB08A0F30EFB65F"
+    },
+    {
+      "Extension": ".Y02",
+      "Bytes": 50112,
+      "Sha256": "587D19FF1F7DD01734176DCC11500BBB9FB80DD9707816EF3AA205FDB9B6A93A"
+    },
+    {
+      "Extension": ".Y03",
+      "Bytes": 312768,
+      "Sha256": "D1A752AA54ACC4DE2E8074E2AC4C40E76487CEA9DC617CA16CB08A0F30EFB65F"
+    },
+    {
+      "Extension": ".Y04",
+      "Bytes": 402240,
+      "Sha256": "46463B29F848C3FABFCB72C44614B1F928028382812DC6E31545B4681FB251EE"
+    },
+    {
+      "Extension": ".Y05",
+      "Bytes": 1587752,
+      "Sha256": "5B51914838619A5F99B84B4E7CDFB87E437AB539360189B306613233D077EC42"
+    },
+    {
+      "Extension": ".Y06",
+      "Bytes": 920928,
+      "Sha256": "FD1BB2B0250BC3C11D45C8D798278903B0DABB996821656BE6C5D8D31951C009"
+    },
+    {
+      "Extension": ".Y07",
+      "Bytes": 1860608,
+      "Sha256": "EA1BB803CC0BF2B99E87F6A7F79FC50B5FD37421C280EAA2BBD480E6F2262437"
+    },
+    {
+      "Extension": ".Y08",
+      "Bytes": 265988,
+      "Sha256": "A2704C40FE527E114BE6AB358C2F1EBD09149B59C45BCF9919642FED2EC99C2A"
+    },
+    {
+      "Extension": ".Y09",
+      "Bytes": 208512,
+      "Sha256": "AD26A80C959D10FD8144CD6B22B5C2D2AA7A03E9013DCAC86BEF449BCD5DF989"
+    },
+    {
+      "Extension": ".Y_",
+      "Bytes": 776060,
+      "Sha256": "ED0C55B707243EB83EAE61AC0FF3744322E7452A1F00558F937837EA30B7D226"
+    },
+    {
+      "Extension": ".Y_1",
+      "Bytes": 48,
+      "Sha256": "40245B5753CE9E8DDC9F1B1D4E15A72C18A35A0E819542101531ACF43756854F"
+    }
+  ],
+  "outcome": "unverified",
+  "combined_report": false,
+  "partition_size": 8,
+  "reference_seconds": 360.3481218,
+  "timeout_seconds": 360,
+  "failure": "timeout",
+  "assignments": 104,
+  "combinations": 127,
+  "referenced_cases": 11,
+  "batches": [
+    {
+      "batch": 1,
+      "assignments": [
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-1",
+          "Combo": "Ser-I1"
+        },
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-7",
+          "Combo": "Ser-IV1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-1",
+          "Combo": "Str-I1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-7",
+          "Combo": "Str-I7"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-13",
+          "Combo": "Str-II5"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-19",
+          "Combo": "Str-III3"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-25",
+          "Combo": "Str-IV1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-31",
+          "Combo": "Str-IV7"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-37",
+          "Combo": "Str-V5"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-43",
+          "Combo": "Str-V11"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-1",
+          "Combo": "Str-I1"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-7",
+          "Combo": "Str-I7"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-13",
+          "Combo": "Str-II5"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-19",
+          "Combo": "Str-III3"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-25",
+          "Combo": "Str-IV1"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-31",
+          "Combo": "Str-IV7"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-37",
+          "Combo": "Str-V5"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-43",
+          "Combo": "Str-V11"
+        }
+      ],
+      "combinations": [
+        "Ser-I1",
+        "Ser-IV1",
+        "Str-I1",
+        "Str-I7",
+        "Str-II5",
+        "Str-III3",
+        "Str-IV1",
+        "Str-IV7",
+        "Str-V5",
+        "Str-V11"
+      ],
+      "seconds": 88.5140902,
+      "sha256": null
+    },
+    {
+      "batch": 2,
+      "assignments": [
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-2",
+          "Combo": "Ser-I2"
+        },
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-8",
+          "Combo": "Ser-IV2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-2",
+          "Combo": "Str-I2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-8",
+          "Combo": "Str-I8"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-14",
+          "Combo": "Str-II6"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-20",
+          "Combo": "Str-III4"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-26",
+          "Combo": "Str-IV2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-32",
+          "Combo": "Str-IV8"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-38",
+          "Combo": "Str-V6"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-44",
+          "Combo": "Str-V12"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-2",
+          "Combo": "Str-I2"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-8",
+          "Combo": "Str-I8"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-14",
+          "Combo": "Str-II6"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-20",
+          "Combo": "Str-III4"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-26",
+          "Combo": "Str-IV2"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-32",
+          "Combo": "Str-IV8"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-38",
+          "Combo": "Str-V6"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-44",
+          "Combo": "Str-V12"
+        }
+      ],
+      "combinations": [
+        "Ser-I2",
+        "Ser-IV2",
+        "Str-I2",
+        "Str-I8",
+        "Str-II6",
+        "Str-III4",
+        "Str-IV2",
+        "Str-IV8",
+        "Str-V6",
+        "Str-V12"
+      ],
+      "seconds": 78.0889973,
+      "sha256": null
+    },
+    {
+      "batch": 3,
+      "assignments": [
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-3",
+          "Combo": "Ser-II1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-3",
+          "Combo": "Str-I3"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-9",
+          "Combo": "Str-II1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-15",
+          "Combo": "Str-II7"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-21",
+          "Combo": "Str-III5"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-27",
+          "Combo": "Str-IV3"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-33",
+          "Combo": "Str-V1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-39",
+          "Combo": "Str-V7"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-45",
+          "Combo": "Str-V13"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-3",
+          "Combo": "Str-I3"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-9",
+          "Combo": "Str-II1"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-15",
+          "Combo": "Str-II7"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-21",
+          "Combo": "Str-III5"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-27",
+          "Combo": "Str-IV3"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-33",
+          "Combo": "Str-V1"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-39",
+          "Combo": "Str-V7"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-45",
+          "Combo": "Str-V13"
+        }
+      ],
+      "combinations": [
+        "Ser-II1",
+        "Str-I3",
+        "Str-II1",
+        "Str-II7",
+        "Str-III5",
+        "Str-IV3",
+        "Str-V1",
+        "Str-V7",
+        "Str-V13"
+      ],
+      "seconds": 81.5677884,
+      "sha256": null
+    },
+    {
+      "batch": 4,
+      "assignments": [
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-4",
+          "Combo": "Ser-II2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-4",
+          "Combo": "Str-I4"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-10",
+          "Combo": "Str-II2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-16",
+          "Combo": "Str-II8"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-22",
+          "Combo": "Str-III6"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-28",
+          "Combo": "Str-IV4"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-34",
+          "Combo": "Str-V2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-40",
+          "Combo": "Str-V8"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-46",
+          "Combo": "Str-V14"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-4",
+          "Combo": "Str-I4"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-10",
+          "Combo": "Str-II2"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-16",
+          "Combo": "Str-II8"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-22",
+          "Combo": "Str-III6"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-28",
+          "Combo": "Str-IV4"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-34",
+          "Combo": "Str-V2"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-40",
+          "Combo": "Str-V8"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-46",
+          "Combo": "Str-V14"
+        }
+      ],
+      "combinations": [
+        "Ser-II2",
+        "Str-I4",
+        "Str-II2",
+        "Str-II8",
+        "Str-III6",
+        "Str-IV4",
+        "Str-V2",
+        "Str-V8",
+        "Str-V14"
+      ],
+      "seconds": 42.3750037,
+      "sha256": null
+    },
+    {
+      "batch": 5,
+      "assignments": [
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-5",
+          "Combo": "Ser-III1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-5",
+          "Combo": "Str-I5"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-11",
+          "Combo": "Str-II3"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-17",
+          "Combo": "Str-III1"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-23",
+          "Combo": "Str-III7"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-29",
+          "Combo": "Str-IV5"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-35",
+          "Combo": "Str-V3"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-41",
+          "Combo": "Str-V9"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-47",
+          "Combo": "Str-V15"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-5",
+          "Combo": "Str-I5"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-11",
+          "Combo": "Str-II3"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-17",
+          "Combo": "Str-III1"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-23",
+          "Combo": "Str-III7"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-29",
+          "Combo": "Str-IV5"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-35",
+          "Combo": "Str-V3"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-41",
+          "Combo": "Str-V9"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-47",
+          "Combo": "Str-V15"
+        }
+      ],
+      "combinations": [
+        "Ser-III1",
+        "Str-I5",
+        "Str-II3",
+        "Str-III1",
+        "Str-III7",
+        "Str-IV5",
+        "Str-V3",
+        "Str-V9",
+        "Str-V15"
+      ],
+      "seconds": 45.4362183,
+      "sha256": null
+    },
+    {
+      "batch": 6,
+      "assignments": [
+        {
+          "Request": "Service-PCComp Stress",
+          "Set": "DSet-6",
+          "Combo": "Ser-III2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-6",
+          "Combo": "Str-I6"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-12",
+          "Combo": "Str-II4"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-18",
+          "Combo": "Str-III2"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-24",
+          "Combo": "Str-III8"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-30",
+          "Combo": "Str-IV6"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-36",
+          "Combo": "Str-V4"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-42",
+          "Combo": "Str-V10"
+        },
+        {
+          "Request": "Strength-PCComp Flexure",
+          "Set": "DSet-48",
+          "Combo": "Str-V16"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-6",
+          "Combo": "Str-I6"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-12",
+          "Combo": "Str-II4"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-18",
+          "Combo": "Str-III2"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-24",
+          "Combo": "Str-III8"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-30",
+          "Combo": "Str-IV6"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-36",
+          "Combo": "Str-V4"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-42",
+          "Combo": "Str-V10"
+        },
+        {
+          "Request": "Strength-PCComp Shear",
+          "Set": "DSet-48",
+          "Combo": "Str-V16"
+        }
+      ],
+      "combinations": [
+        "Ser-III2",
+        "Str-I6",
+        "Str-II4",
+        "Str-III2",
+        "Str-III8",
+        "Str-IV6",
+        "Str-V4",
+        "Str-V10",
+        "Str-V16"
+      ],
+      "seconds": 48.3220027,
+      "sha256": null
+    }
+  ]
+}

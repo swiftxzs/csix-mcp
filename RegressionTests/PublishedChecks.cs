@@ -15,6 +15,8 @@ internal static class PublishedChecks
         double absolute = .5 * Math.Pow(10, -digits);
         double? actual = measured is double x && double.IsFinite(x) ? x : null;
         double? error = actual.HasValue ? Math.Abs(expected - actual.Value) : null;
+        if (error.HasValue && !double.IsFinite(error.Value) || !double.IsFinite(absolute+relative*Math.Abs(expected)))
+            throw new ArgumentException("Overflow in comparison");
         return new(load, obj, station, field, units, expected, actual, error, absolute, relative,
             error == null ? "unverified" : error <= absolute + relative * Math.Abs(expected) ? "matched" : "mismatched", page);
     }
@@ -43,6 +45,8 @@ internal static class PublishedChecks
                 c.Connect("start", visible: false);
                 c.Checked("File.OpenFile", new object[] { path });
                 if (!StringComparer.OrdinalIgnoreCase.Equals(c.ModelFile(), path)) throw new Exception("Unexpected fixture");
+                settings["input_units"]=c.GetPresentUnitsName()??throw new InvalidDataException("Unknown input units");
+                settings["solver_options"]=c.Checked("Analyze.GetSolverOption_3").Outputs;
                 c.Checked("SetPresentUnits", new object[] { CsiBridgeCom.Units["kip_in_F"] });
                 c.Checked("Analyze.RunAnalysis");
                 List<string> cases = supplemental ? (product.IsEtabs ? ["Modal", "SPEC2"] : ["1"]) : product.IsEtabs ? ["I", "II"] : ["1","2","3","4","5","6","7"];
@@ -75,6 +79,7 @@ internal static class PublishedChecks
                 {
                     foreach (var getter in new[] { "GetDampConstant","GetModalComb","GetDirComb","GetLoads","GetModalCase" })
                         settings[getter] = c.Checked("LoadCases.ResponseSpectrum." + getter, new object[] { "SPEC2" }).Outputs;
+                    settings["mode_matching"]="Modal case, one-based StepNum, no frequency sorting";
                     double[] periods = [.4414,.1575,.1090];
                     var modes = Rows("ModalPeriod");
                     for (int i = 0; i < periods.Length; i++)
@@ -134,10 +139,14 @@ internal static class PublishedChecks
             throw new Exception("Installed source changed");
         var report = new { schema_version = 1, product = product.Key, build, example, manual, revision = 0,
             model_sha256 = modelHash, document_sha256 = docHash, solver = "installed fixture settings", settings,
+            document_product=product.IsEtabs?"ETABS":"SAP2000",document_revision=0,result_units="kip_in_F",
+            fixture="Verification/Analysis Examples/"+Path.GetFileName(source),
+            axes=product.IsEtabs ? "Local frame V2/M3, CSI joint U2" : "CSI joint axes",
             precision = "half last printed unit, no relative allowance", checks };
         BridgeJob.Atomic(Path.Combine(dir, "comparison.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         var lines = new List<string> { $"# {product.DisplayName} {build} - {example}", "",
-            $"Source {manual}, revision 0. Half a unit in the last published decimal place. Station in inches.", "",
+            $"Source {report.document_product} {manual}, revision 0. Half a unit in the last published decimal place. Station in inches.", "",
+            $"[Machine-readable evidence](comparison.json) includes solver settings and source hashes. Input units {settings["input_units"]}. Results use kip_in_F.", "",
             "| Page | Case | Object | Station | Field | Unit | Expected | Actual | Absolute error | Limit | Outcome |",
             "|---|---|---|---|---|---|---|---|---|---|---|" };
         lines.AddRange(checks.Select(x => FormattableString.Invariant($"| {x.Page} | {x.Case} | {x.Object} | {x.Station} | {x.Field} | {x.Units} | {x.Expected} | {x.Actual:G12} | {x.Error:G6} | {x.AbsoluteTolerance} | {x.Outcome} |")));

@@ -17,6 +17,16 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+## v2.5.0 verification
+
+The [release evidence](verification-data/README.md) includes the installed example inventory, solver configuration, published targets and diagnostic bridge comparisons. Run the offline check from the repository root after building.
+
+```powershell
+dotnet run --project RegressionTests -c Release -- --verify-matrix docs/verification-data
+```
+
+The check verifies the fixed targets and source hashes independently of measured outputs. It also reconciles per-row bridge observations with their field totals. A successful check means the evidence is internally consistent. It cannot establish bridge equivalence.
+
 ## Release verification
 
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.

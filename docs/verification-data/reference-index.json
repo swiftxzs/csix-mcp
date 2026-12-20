@@ -1,0 +1,599 @@
+{
+  "schema_version": 1,
+  "fixtures": [
+    {
+      "product": "csibridge",
+      "build": "27.1.0.3731",
+      "example": "Example 1-001",
+      "manual": "Frames/Problem 1-001.pdf",
+      "revision": 0,
+      "document_sha256": "BE6F9F1B3B995ECA8674866584D343E8FA98E7F43EF8233DAC4588C102633E61",
+      "model_sha256": "693E067E6A46AB152CA1C82D7806144424324C9ECD917C912270982E49B62AE9",
+      "reference": [
+        {
+          "Case": "1",
+          "Object": "3",
+          "Station": null,
+          "Field": "U3",
+          "Units": "in",
+          "Expected": -0.02639,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "2",
+          "Object": "3",
+          "Station": null,
+          "Field": "U3",
+          "Units": "in",
+          "Expected": 0.06296,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "3",
+          "Object": "3",
+          "Station": null,
+          "Field": "U3",
+          "Units": "in",
+          "Expected": 0.06296,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "4",
+          "Object": "3",
+          "Station": null,
+          "Field": "U3",
+          "Units": "in",
+          "Expected": -0.2963,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "5",
+          "Object": "2",
+          "Station": null,
+          "Field": "U1",
+          "Units": "in",
+          "Expected": 0.3125,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "6",
+          "Object": "2",
+          "Station": null,
+          "Field": "U1",
+          "Units": "in",
+          "Expected": 0.11556,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "7",
+          "Object": "2",
+          "Station": null,
+          "Field": "U1",
+          "Units": "in",
+          "Expected": 0.00651,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        }
+      ]
+    },
+    {
+      "product": "csibridge",
+      "build": "27.1.0.3731",
+      "example": "Example 1-005a",
+      "manual": "Frames/Problem 1-005.pdf",
+      "revision": 0,
+      "document_sha256": "E2C6B083C82AF37D03CBDABA3032070173E545B80FA5159AC9117F81FCDBB8A0",
+      "model_sha256": "B6F5ECF0645C586EBBA211ECFDF88006AA13037A8EE441CDFE2604635D786C52",
+      "reference": [
+        {
+          "Case": "1",
+          "Object": "1",
+          "Station": null,
+          "Field": "F3",
+          "Units": "kip",
+          "Expected": 6.293,
+          "Page": 3,
+          "AbsoluteTolerance": 0.0005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "1",
+          "Object": "1",
+          "Station": null,
+          "Field": "M2",
+          "Units": "kip-in",
+          "Expected": -906.25,
+          "Page": 3,
+          "AbsoluteTolerance": 0.0005,
+          "RelativeTolerance": 0
+        }
+      ]
+    },
+    {
+      "product": "etabs",
+      "build": "22.7.0.4095",
+      "example": "Example 01",
+      "manual": "Example 01.pdf",
+      "revision": 0,
+      "document_sha256": "2BE818B269B300464B4BF655A71FC7D8A747FF765763CC165F357559A1DAEDD9",
+      "model_sha256": "7F0F3AF5CA0A1BEEDD1A3AD21F550E691848F8F90A7A8B434A3140878683281D",
+      "reference": [
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 0,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": 0,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 54,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": 1687.5,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 108,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": 3375,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 162,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": -337.5,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 216,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": -4050,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 0,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": -31.25,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 54,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": -31.25,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 108,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": 68.75,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 162,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": 68.75,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "I",
+          "Object": "4",
+          "Station": 216,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": 68.75,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 0,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": 0,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 54,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": 2430,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 108,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": 2430,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 162,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": 0,
+          "Page": 2,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 216,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": -4860,
+          "Page": 3,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 0,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": -67.5,
+          "Page": 3,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 54,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": -22.5,
+          "Page": 3,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 108,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": 22.5,
+          "Page": 3,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 162,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": 67.5,
+          "Page": 3,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "II",
+          "Object": "4",
+          "Station": 216,
+          "Field": "V2",
+          "Units": "kip",
+          "Expected": 112.5,
+          "Page": 3,
+          "AbsoluteTolerance": 0.005,
+          "RelativeTolerance": 0
+        }
+      ]
+    },
+    {
+      "product": "etabs",
+      "build": "22.7.0.4095",
+      "example": "Example 02",
+      "manual": "Example 02.pdf",
+      "revision": 0,
+      "document_sha256": "6C61D8149FA58E3937E4523452D1E8CC3CCA2EC750DB8F52F137DCDA20DCD0FE",
+      "model_sha256": "5B960D018FA6B6541B3CFDCB01B8CFE82FBD2BC327DDBA18FDCA311CAA115CB4",
+      "reference": [
+        {
+          "Case": "Modal",
+          "Object": "mode 1",
+          "Station": null,
+          "Field": "Period",
+          "Units": "s",
+          "Expected": 0.4414,
+          "Page": 2,
+          "AbsoluteTolerance": 5e-05,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "Modal",
+          "Object": "mode 1",
+          "Station": null,
+          "Field": "Derived eigenvalue",
+          "Units": "1/s^2",
+          "Expected": 202.62595701672043,
+          "Page": 2,
+          "AbsoluteTolerance": 0.04591309270188049,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "Modal",
+          "Object": "mode 2",
+          "Station": null,
+          "Field": "Period",
+          "Units": "s",
+          "Expected": 0.1575,
+          "Page": 2,
+          "AbsoluteTolerance": 5e-05,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "Modal",
+          "Object": "mode 2",
+          "Station": null,
+          "Field": "Derived eigenvalue",
+          "Units": "1/s^2",
+          "Expected": 1591.4706013346408,
+          "Page": 2,
+          "AbsoluteTolerance": 1.0109388986572867,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "Modal",
+          "Object": "mode 3",
+          "Station": null,
+          "Field": "Period",
+          "Units": "s",
+          "Expected": 0.109,
+          "Page": 2,
+          "AbsoluteTolerance": 5e-05,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "Modal",
+          "Object": "mode 3",
+          "Station": null,
+          "Field": "Derived eigenvalue",
+          "Units": "1/s^2",
+          "Expected": 3322.819426341001,
+          "Page": 2,
+          "AbsoluteTolerance": 3.050557035926886,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "SPEC2",
+          "Object": "1",
+          "Station": 0,
+          "Field": "M3",
+          "Units": "kip-in",
+          "Expected": 11730,
+          "Page": 3,
+          "AbsoluteTolerance": 0.5,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "SPEC2",
+          "Object": "3",
+          "Station": null,
+          "Field": "U2",
+          "Units": "in",
+          "Expected": 0.955,
+          "Page": 3,
+          "AbsoluteTolerance": 0.0005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "SPEC2",
+          "Object": "5",
+          "Station": null,
+          "Field": "U2",
+          "Units": "in",
+          "Expected": 1.716,
+          "Page": 3,
+          "AbsoluteTolerance": 0.0005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "SPEC2",
+          "Object": "7",
+          "Station": null,
+          "Field": "U2",
+          "Units": "in",
+          "Expected": 2.139,
+          "Page": 3,
+          "AbsoluteTolerance": 0.0005,
+          "RelativeTolerance": 0
+        }
+      ]
+    },
+    {
+      "product": "sap2000",
+      "build": "27.1.0.3560",
+      "example": "Example 1-001",
+      "manual": "Frames/Problem 1-001.pdf",
+      "revision": 0,
+      "document_sha256": "BE6F9F1B3B995ECA8674866584D343E8FA98E7F43EF8233DAC4588C102633E61",
+      "model_sha256": "2D8F1513BEADCB135F4B8A2F191A7AD9F422316E09E95F7FA46EE37C10F27CA1",
+      "reference": [
+        {
+          "Case": "1",
+          "Object": "3",
+          "Station": null,
+          "Field": "U3",
+          "Units": "in",
+          "Expected": -0.02639,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "2",
+          "Object": "3",
+          "Station": null,
+          "Field": "U3",
+          "Units": "in",
+          "Expected": 0.06296,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "3",
+          "Object": "3",
+          "Station": null,
+          "Field": "U3",
+          "Units": "in",
+          "Expected": 0.06296,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "4",
+          "Object": "3",
+          "Station": null,
+          "Field": "U3",
+          "Units": "in",
+          "Expected": -0.2963,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "5",
+          "Object": "2",
+          "Station": null,
+          "Field": "U1",
+          "Units": "in",
+          "Expected": 0.3125,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "6",
+          "Object": "2",
+          "Station": null,
+          "Field": "U1",
+          "Units": "in",
+          "Expected": 0.11556,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "7",
+          "Object": "2",
+          "Station": null,
+          "Field": "U1",
+          "Units": "in",
+          "Expected": 0.00651,
+          "Page": 3,
+          "AbsoluteTolerance": 5e-06,
+          "RelativeTolerance": 0
+        }
+      ]
+    },
+    {
+      "product": "sap2000",
+      "build": "27.1.0.3560",
+      "example": "Example 1-005a",
+      "manual": "Frames/Problem 1-005.pdf",
+      "revision": 0,
+      "document_sha256": "E2C6B083C82AF37D03CBDABA3032070173E545B80FA5159AC9117F81FCDBB8A0",
+      "model_sha256": "12C491D6EF0FF2232D76A15077F02796494C03ECCB4B553C86C628A0AE0E93C7",
+      "reference": [
+        {
+          "Case": "1",
+          "Object": "1",
+          "Station": null,
+          "Field": "F3",
+          "Units": "kip",
+          "Expected": 6.293,
+          "Page": 3,
+          "AbsoluteTolerance": 0.0005,
+          "RelativeTolerance": 0
+        },
+        {
+          "Case": "1",
+          "Object": "1",
+          "Station": null,
+          "Field": "M2",
+          "Units": "kip-in",
+          "Expected": -906.25,
+          "Page": 3,
+          "AbsoluteTolerance": 0.0005,
+          "RelativeTolerance": 0
+        }
+      ]
+    }
+  ]
+}
