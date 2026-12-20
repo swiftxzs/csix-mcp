@@ -33,7 +33,7 @@ internal sealed class BridgeJob : IDisposable
         if (!ok) throw new CsiError(message, CsiErrorCode.RECOVERY_FAILED);
     }
 
-    static void Plain(string path) => Check(!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint), "Linked job paths are unsupported.");
+    internal static void Plain(string path) => Check(!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint), "Linked job paths are unsupported.");
     static string Folder(string home, string id)
     {
         if (!Guid.TryParseExact(id, "N", out var guid) || id != guid.ToString("N")) throw new ArgumentException("Invalid job_id");

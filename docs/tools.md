@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The v2.5.0 `full` profile includes 75 shared tools. CSiBridge has 99 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
+The development `full` profile includes 75 shared tools. CSiBridge has 100 tools, SAP2000 has 82 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -11,6 +11,22 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 | Product | Save | Additional formats for opening |
 | --- | --- | --- |
 
+
+## Export bridge diagnostics from a retained job
+
+The v2.5.1 development tool `export_bridge_design_diagnostics` is available for CSiBridge in the full, analysis and results profiles. It reads local job evidence without connecting to CSI. Use `list_bridge_design_jobs` in the full or analysis profile to find an ID. For MCP, supply the single argument `job_id`. For PowerShell 7.3 or later, run the following from the build directory.
+
+```powershell
+./csix.exe --product csibridge --profile analysis cli list_bridge_design_jobs
+$payload = @{ job_id = $jobId } | ConvertTo-Json -Compress
+./csix.exe --product csibridge --profile results cli export_bridge_design_diagnostics $payload
+```
+
+Replace `$jobId` with the ID of an inactive job. Each invocation creates a new directory under that job and returns the JSON and CSV paths. The tool leaves model files untouched. A failed or cancelled job can contribute its verified prefix, with missing assignments listed in JSON. Active and uncertain jobs, empty prefixes, missing result fingerprints, changed tables and incompatible units are rejected. Older jobs without result hashes need a new run.
+
+**Read the evidence per batch.** Schema 1 keeps the native flexure extrema and associated resistance, service stress extrema and highest flagged shear D/C ratio with concurrent Vu, Mu, Nu and Vr. The tool never divides by resistance. Ties use exact displayed values. Identical repeated service controls share a JSON record with all source pointers. CSV emits one row per source. Text beginning with a spreadsheet formula marker is prefixed with an apostrophe in CSV. Use JSON for the original identifiers.
+
+`Location.Table` and `Sources[].Row` identify the native table and one-based row in the retained `results.json`. File and model paths are relative to the job directory. Model hashes describe the original output and do not imply the BDB still exists after scratch cleanup. Units come from the saved CSI display system. Coverage refers to batch completion only. Every control is provisional and `combined_report` stays false.
 
 ## Product-specific tools
 | --- | --- | --- | --- |
@@ -23,6 +39,7 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 | CSiBridge | `bridge` | `bridge_summary` | RO |
 | CSiBridge | `bridge` | `cancel_bridge_design_job` | RW |
 | CSiBridge | `bridge` | `get_bridge_context` | RO |
+| CSiBridge | `bridge` | [`export_bridge_design_diagnostics`](#export-bridge-diagnostics-from-a-retained-job) | RO |
 | CSiBridge | `bridge` | `get_bridge_design_diagnostics` | RO |
 | CSiBridge | `bridge` | `get_bridge_design_status` | RO |
 | CSiBridge | `bridge` | `resume_bridge_design_job` | RW |

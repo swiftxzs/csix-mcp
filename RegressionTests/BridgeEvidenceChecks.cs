@@ -56,6 +56,7 @@ internal static class BridgeEvidenceChecks
             rows[0]["DemandMin"] = bad;
             Reject(Validate, "DemandMin");
         }
+        DiagnosticChecks.Run(dir);
         Console.WriteLine("Bridge evidence checks passed.");
     }
 

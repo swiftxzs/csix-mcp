@@ -165,6 +165,10 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v2.5.1 development
+
+The [bridge diagnostic exporter](docs/tools.md#export-bridge-diagnostics-from-a-retained-job) adds one CSiBridge tool to the 99 in v2.5.0. It writes separate, provisional batch controls with source references. Combined reporting remains disabled.
+
 ## Verification in the v2.5.0 source build
 
 The [verification record](docs/verification-data/README.md) covers published CSI examples, numerical tolerances, solver settings and the bridge comparison matrix. Run `export_engineering_report` for the bundled examples. Bridge comparisons remain provisional, including cases with identical displayed values. Combined bridge reports are disabled.

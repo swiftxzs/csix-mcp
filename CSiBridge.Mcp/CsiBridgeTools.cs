@@ -438,6 +438,13 @@ public static class CsiBridgeTools
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => Task.FromResult<object?>(BridgeJob.List())
         });
+        server.AddTool(new McpToolDef
+        {
+            Name = "export_bridge_design_diagnostics", Toolset = "bridge", ReadOnly = true,
+            Description = "Export provisional per-batch controls from an inactive local job to new JSON and CSV files. No CSI connection, combined envelope or design verdict.",
+            InputSchema = SchemaBuilder.Object(new() { ["job_id"] = Str("Job ID from list_bridge_design_jobs") }, ["job_id"]),
+            Handler = a => Task.FromResult<object?>(BridgeDiagnostics.Export(RequireStr(a, "job_id")))
+        });
         foreach (string action in new[] { "get_bridge_design_job", "cleanup_bridge_design_job" })
         {
             bool cleanup = action == "cleanup_bridge_design_job";

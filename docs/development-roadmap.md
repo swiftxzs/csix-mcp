@@ -128,9 +128,10 @@ The [v2.5.0 comparison matrix](verification-data/README.md#additional-partition-
 
 **Dependency** — Enable combined reporting only for result families and configurations that passed the v2.5.0 comparisons.
 
-- [ ] Apply the validated governing rules. Keep associated demand and resistance from the controlling row and report tied controls. Deduplicate repeated service assignments without losing distinct combinations.
-- [ ] Trace every control to its request, demand set, combination, station, side, girder, applicable section point, units, batch, file, table and source row. Include verification status.
-- [ ] Export versioned JSON and spreadsheet-safe CSV. Keep native BDBs separate. For incomplete comparisons, provide clearly labeled diagnostic results and withhold the combined report.
+- [x] Preserve concurrent demand and resistance, exact displayed ties and distinct combinations in [per-batch diagnostics](tools.md#export-bridge-diagnostics-from-a-retained-job). Deduplicate repeated service assignments while retaining all source references.
+- [ ] Independently validate cross-batch governing rules and precision before enabling any combined report.
+- [x] Trace every control to its request, demand set, combination, station, side, girder, applicable section point, units, batch, file, table and source row. Include verification status.
+- [x] Export versioned JSON and spreadsheet-safe CSV. Keep native BDBs separate. For incomplete comparisons, provide clearly labeled diagnostic results and withhold the combined report.
 
 **Release gate** — Test repeated assignments, ties, sign changes, zero resistance, decimal commas, missing rows and mixed units. Trace every reported control back to its native result. Missing required data blocks a complete report.
 

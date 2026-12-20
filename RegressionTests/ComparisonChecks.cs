@@ -48,10 +48,10 @@ internal static class ComparisonChecks
         Row R(double p,double m)=>new() { ["P"]=p, ["M3"]=m, ["Obj"]="F1" };
         var signed=ResultControls.Envelope([R(-3,7),R(-3,8),R(2,9)],["P"],true,0);
         Check(signed[0].SourceRows.SequenceEqual([1,2]) && (double)signed[0].Rows[1]["M3"]! == 8 && signed[1].Value==2,"Concurrent force ties");
-        BridgeComparison.Record Control(string combo,double v)=>new(1,"results.json",1,"set",combo,"",v,new(){["ResistNeg"]=0});
-        var tied=BridgeComparison.Controls("DemandMin",[Control("a",-2),Control("a",-2),Control("b",-2),Control("c",-1.999)]);
+        BridgeControls.Record Control(string combo,double v)=>new(1,"results.json",1,"set",combo,"",v,new(){["ResistNeg"]=0});
+        var tied=BridgeControls.Controls("DemandMin",[Control("a",-2),Control("a",-2),Control("b",-2),Control("c",-1.999)]);
         Check(tied.Length==2 && tied[0].Associated["ResistNeg"]==0,"Duplicate assignment and distinct ties");
-        Check(BridgeComparison.Controls("DemandMax",[Control("a",1),Control("b",Math.BitDecrement(1))]).Length==1,
+        Check(BridgeControls.Controls("DemandMax",[Control("a",1),Control("b",Math.BitDecrement(1))]).Length==1,
             "Adjacent displayed values must not merge");
         Check(BridgeComparison.Classify([Control("a",1)],[Control("a",1) with { Associated=new(){["ResistNeg"]=2} }])
             =="provisional_control_difference","Associated resistance changed");
