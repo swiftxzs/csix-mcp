@@ -10,13 +10,19 @@ if (args is ["--installer", .. var rest])
     return;
 }
 
+if (args is ["--registration", var installer])
+{
+    InstallerChecks.RunPluginRegistrationTests(Path.GetFullPath(installer));
+    return;
+}
+
 if (args is ["--plugin-build"])
 {
     InstallerChecks.RunPluginBuildAndRegistrationTests();
     return;
 }
 
-if (args is ["--live" or "--advanced" or "--bridge" or "--design" or "--design-full" or "--design-slab" or "--design-steel" or "--plugin", var productName])
+if (args is [var suite, var productName] && (suite is "--live" or "--advanced" || LiveModel.IsBridgeSuite(suite)))
 {
     await LiveModel.Run(ProductConfig.Resolve(productName), args[0]);
     Console.WriteLine($"{args[0]} {productName} passed.");

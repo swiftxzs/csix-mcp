@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.3.3-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.3.3/csix-v2.3.3-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download [csix-v2.3.4-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.3.4/csix-v2.3.4-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,7 +128,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.3.3"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Look for `"version": "2.3.4"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
@@ -165,13 +165,17 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
-## What changed in v2.3.3
+## What changed in v2.3.4
 
-**Composite steel I-girder superstructure design (`Mdnc` fix).** Calling `generate_default_bridge_loads` with `generate_nllc: true` generates the staged non-composite dead-load cases (`Girders and Diaphragms`, `Deck Plus`, `Deck Cured NonComp`) required by composite steel/precast bridge design. In live CSiBridge 27.1.0 testing (`--design-steel csibridge`), both `Strength` and `Service` requests completed with status 4 and populated all 11 AASHTO LRFD 2020 steel composite result tables in ~38 s.
+**Check a bridge before starting design.** Two read-only tools trace a bridge’s design requests to the load cases they depend on. On a composite steel bridge, they can catch a missing `Mdnc` combination before you spend time on design. `Mdnc` represents dead load applied before the deck and girders act together.
 
-**Plugin & gateway version sync.** All three plugins (`CSiBridge.Plugin`, `SAP2000.Plugin`, `ETABS.Plugin`) and `csix.exe` ship together at `2.3.3`.
+> **Try asking** “Find my bridge object, audit its demands and tell me which requests are missing load combinations. Don’t change the model or run analysis.”
 
-**Previously in v2.3.2.** ETABS 22 plugin registration & cold-reopen unit initialization, installer rollback, model path/extension validation, and detailed reaction comparison diagnostics.
+1. Find the bridge name with `bridge_summary`. For a **new** staged steel model, set `generate_nllc: true` when generating default loads. The gateway warns about possible missing staging and leaves your chosen setting in place.
+2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
+3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
+
+**Release checks.** The gateway and all three plugins ship at `2.3.4`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **ETABS 22 plugin registration.** Earlier installers used the same plugin record for all three apps. ETABS could drop its menu item after restart. Close the CSI apps and rerun setup to write the correct record for each product.
 
@@ -202,6 +206,7 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 | --- | --- | --- |
 | Inspect | Check the active model, its units and available load cases. | `status` · `list_load_cases` |
 | Model | Create a blank model or edit an unlocked model through CSI tables. | `new_blank_model` · `edit_table` |
+| Bridge design | Trace demand sets and verify analysis prerequisites. | `audit_bridge_demands` · `validate_bridge_design` |
 | Analyze | Run selected cases and check which ones finished. | `preflight_check` · `run_analysis` |
 | Review | Summarize results, filter table rows or export a CSV. | `summarize_results` · `get_table` |
 | Track changes | Save a checkpoint and compare model states before and after an edit. | `save_checkpoint` · `diff_model_state` |
@@ -211,14 +216,16 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 
 ## CSiBridge design limitations
 
-**Check each design request separately.** Composite steel I-girder bridges require `generate_nllc: true` in `generate_default_bridge_loads` so CSiBridge generates staged non-composite (`Mdnc`) dead-load cases. These results describe temporary models tested on CSiBridge 27.1.0 for v2.3.3.
+**Check each design request separately.** Composite steel I-girder bridges require `generate_nllc: true` in `generate_default_bridge_loads` so CSiBridge generates staged non-composite (`Mdnc`) dead-load cases. These results cover temporary CSiBridge 27.1.0 models. A time limit leaves the request unverified.
 
 | Model | What completed | What remains unverified |
 | --- | --- | --- |
-| 24 m steel I-girder (`generate_nllc: true`) | Analysis (10 cases) + **Strength and Service design returned status 4** with all 11 AASHTO LRFD 2020 result tables (~38 s) | Establishes execution and output retrieval; structural adequacy still requires engineering review. |
-| 12 m concrete flat slab | Flexure, shear and service-stress requests returned status 4 with result tables | Establishes execution and output retrieval; structural adequacy still requires engineering review. |
-| 24 m concrete box girder | Moving-load analysis and service-stress results | Full AASHTO LRFD 2020 strength flexure/shear exceeded the 30-minute test limit (native CSI flexure iteration time). |
-| 24 m concrete tee beam | Analysis | Native CSiBridge AASHTO LRFD 2020 concrete tee-beam flexure processing exceeded the test timeout (confirmed actively computing, not blocked on a dialog). |
+| 24 m steel I-girder (`generate_nllc: true`) | Analysis (10 cases) + **Strength and Service design returned status 4** with all 11 AASHTO LRFD 2020 result tables | Establishes execution and output retrieval; structural adequacy still requires engineering review. |
+| 24 m steel U-girder | Strength and Service returned status 4 with all nine expected tables | Other sections, codes and custom staging need separate checks. |
+| 24 m precast I-girder | Staged analysis, numbered demand sets and moving-load cuts | Native design exceeded 125 seconds. |
+| 12 m concrete flat slab (earlier fixture) | Flexure, shear and service-stress requests returned status 4 with result tables | Establishes execution and output retrieval; structural adequacy still requires engineering review. |
+| 24 m concrete box girder | Moving-load analysis and earlier service-stress results | Separate strength flexure and shear runs each exceeded 100 seconds. The earlier combined run exceeded 30 minutes. |
+| 24 m concrete tee beam | Analysis | Native AASHTO LRFD 2020 design exceeded 105 seconds. |
 
 The [regression checks](docs/verification.md#live-solver-regression-tests) require status 4 for every expected request and nonempty result tables. Inspect individual messages in **Bridge Super Design – Design Result Status** before relying on the outputs.
 
@@ -234,7 +241,7 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 55 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 57 |
 | SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 47 |
 | ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 48 |
 
@@ -255,7 +262,7 @@ These are the versions used in earlier model tests. Other releases may expose di
 | ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.3.3 ZIP includes all three plugins built at v2.3.3. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
+> The v2.3.4 ZIP includes all three plugins built at v2.3.4. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 

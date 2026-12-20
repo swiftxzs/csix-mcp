@@ -1,4 +1,4 @@
-# Engineering workflows in v2.3.3
+# Engineering workflows in v2.3.4
 
 [README](../README.md) · [Tool directory](tools.md) · [Guide audit](guide-audit.md)
 
@@ -80,3 +80,11 @@ After approved `run_analysis` execution, check `verify_analysis` with the intend
 ```
 
 Use absolute tolerances from your project. Verification checks case completion, base reaction availability, dimensions and finite values. It changes the output selection. For multi-step or dynamic cases, review individual rows and governing steps before comparing forces. Inspect the CSI analysis log and design output separately. Gateway revisions track changes observed in this process. External edits may be invisible. A null analysis revision means the gateway cannot establish freshness.
+
+## Bridge design readiness
+
+Use `audit_bridge_demands` or `validate_bridge_design` in the CSiBridge modeling, analysis, results or full profile. Pass `{"name":"BOBJ1"}` with the actual bridge object name. Both tools read CSI tables for the selected spans, superstructure requests and demand sets. Review `composite_candidates`, `requests`, `demand_sets`, `combination_cases` and `issues` together.
+
+The audit checks assigned cases, combination members and factors. It flags zero or unreadable factors, circular references and nesting beyond 64 levels. The steel I and U composite checks expect Mdnc and Mdc assignments and a staged case under Mdnc. Precast I requests use numbered sets. The validator also checks pending updates, model lock, known revision changes, enabled requests and completion of referenced cases. Put it before dependent writes in a workflow. Only the validator stops execution on `can_proceed: false`.
+
+These checks rely on CSiBridge 27.1 table names and field values. Inspect the original tables if a different version, language or custom request uses other conventions. A valid reference does not establish that factors, stage order, load combinations or capacity meet a design code. Review CSI design status messages separately.

@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The v2.3.3 `full` profile includes 47 shared tools. CSiBridge adds eight bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. A read-only result query can still change the current output selection.
+The v2.3.4 `full` profile includes 47 shared tools. CSiBridge adds ten bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. A read-only result query can still change the current output selection.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -18,7 +18,9 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 
 | Product | Toolset | Tool | Access |
 | --- | --- | --- | --- |
+| CSiBridge | `bridge` | `audit_bridge_demands` | RO |
 | CSiBridge | `bridge` | `bridge_summary` | RO |
+| CSiBridge | `bridge` | `validate_bridge_design` | RO |
 | CSiBridge | `bridge` | `get_bridge_context` | RO |
 | CSiBridge | `core` | `bridge_design_codes` | RW |
 | CSiBridge | `core` | `generate_default_bridge_loads` | RW |

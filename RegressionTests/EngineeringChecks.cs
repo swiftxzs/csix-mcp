@@ -128,6 +128,20 @@ internal static class EngineeringChecks
 
     public static async Task Run(string root)
     {
+        Check(BridgeDemands.NeedsSteelSets("StICompStrength") && BridgeDemands.NeedsSteelSets("StUCompService") &&
+            !BridgeDemands.NeedsSteelSets("PCCompFlexure"), "Steel demand sets must not be required for precast requests");
+        var members = new[] { ("A", "B", "Combo", "1"), ("B", "A", "Combo", "1"),
+            ("C", "D", "Combo", "1"), ("D", "Dead", "Staged Const", "1,25"), ("E", "Dead", "Static", "0") }
+            .ToLookup(x => x.Item1, x => new Dictionary<string, object?>
+                { ["CaseName"] = x.Item2, ["CaseType"] = x.Item3, ["ScaleFactor"] = x.Item4 });
+        var issues = new HashSet<string>();
+        Check(BridgeDemands.Expand("C", members, issues).Count == 1 && issues.Count == 0, "Nested staged combination");
+        foreach (var bad in new[] { "A", "E", "missing" })
+        {
+            issues.Clear();
+            Check(BridgeDemands.Expand(bad, members, issues).Count == 0 && issues.Count > 0, "Invalid combination " + bad);
+        }
+        Check(ToolBaker.IsGate("validate_bridge_design"), "Bridge validation must block dependent writes");
         foreach (var product in ProductConfig.All)
         {
             var fake = new Model();

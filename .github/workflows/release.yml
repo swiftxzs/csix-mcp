@@ -7,26 +7,71 @@ permissions:
   id-token: write
   attestations: write
 jobs:
+  package:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.archive.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Download and verify release
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unexpected release tag' }
+          $zip = "csix-$env:TAG-win-x64.zip"
+          gh release download $env:TAG --pattern $zip --pattern "$zip.sha256"
+          if ($LASTEXITCODE) { throw 'Download failed' }
+          $hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
+          if ((Get-Content "$zip.sha256" -Raw).Trim() -cne "$hash  $zip") { throw 'Checksum mismatch' }
+          "digest=$hash" >> $env:GITHUB_OUTPUT
+          Expand-Archive $zip package
+          foreach ($name in 'csix','CSiBridge.Plugin','SAP2000.Plugin','ETABS.Plugin') {
+            $version = (Get-Item "package/$name/$name.dll").VersionInfo.ProductVersion
+            if ($version -cne "$($env:TAG.Substring(1))+$env:GITHUB_SHA") { throw "$name version mismatch $version" }
+          }
+      - name: Test packaged installer in isolated profiles
+        run: |
+          foreach ($shell in 'pwsh.exe','powershell.exe') {
+            $env:TEST_POWERSHELL = $shell
+            dotnet run --project RegressionTests -c Release -- --installer package/install.ps1
+            if ($LASTEXITCODE) { throw "Installer failed in $shell" }
+          }
+          dotnet run --project RegressionTests -c Release --no-build -- --registration package/install.ps1
+          if ($LASTEXITCODE) { throw 'Registration checks failed' }
   verify:
+    needs: package
     runs-on: ubuntu-latest
     steps:
       - name: Check published Windows archive and checksum
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
+          DIGEST: ${{ needs.package.outputs.digest }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           archive="csix-$TAG-win-x64.zip"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --pattern "$archive.sha256"
           test "$(tr -d '\r' < "$archive.sha256")" = "$(sha256sum "$archive")"
+          echo "$DIGEST  $archive" | sha256sum -c -
           unzip -tq "$archive"
           unzip -Z1 "$archive" | sort > files.txt
           for dll in csix/csix CSiBridge.Plugin/CSiBridge.Plugin SAP2000.Plugin/SAP2000.Plugin ETABS.Plugin/ETABS.Plugin; do
             grep -Fx "$dll.dll" files.txt
           done
           test "$(grep -ic '\.dll$' files.txt)" = 4
-          jq -n --arg tag "$TAG" --arg commit "$GITHUB_SHA" '{tag:$tag,commit:$commit,checks:["sha256","zip-integrity","four-project-dlls"]}' > checks.json
+          jq -n --arg tag "$TAG" --arg commit "$GITHUB_SHA" '{tag:$tag,commit:$commit,checks:["sha256","zip-integrity","four-project-dlls","versions-and-commit","packaged-installer","plugin-registration"]}' > checks.json
       - name: Sign the release verification statement with GitHub OIDC
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:

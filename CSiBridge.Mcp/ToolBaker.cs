@@ -148,7 +148,7 @@ public sealed class ToolBaker
         return result;
     }
 
-    internal static bool IsGate(string name) => name is "preflight_check" or "verify_analysis" or
+    internal static bool IsGate(string name) => name is "validate_bridge_design" or "preflight_check" or "verify_analysis" or
         "connect" or "disconnect" or "switch_target" or "snapshot_model_state" or "diff_model_state";
 
     internal static async Task<Dictionary<string, object?>> ExecutePlan(
@@ -168,7 +168,7 @@ public sealed class ToolBaker
             {
                 var output = await server.InvokeToolInternalAsync(step.tool, step.args);
                 item["result"] = output;
-                if (step.tool == "preflight_check" &&
+                if (step.tool is "preflight_check" or "validate_bridge_design" &&
                     (output is not Dictionary<string, object?> check || check.GetValueOrDefault("can_proceed") is not true))
                     throw new CsiError("Preflight blocked the workflow. Review the warnings.", CsiErrorCode.VERIFICATION_FAILED);
                 item["ok"] = true;

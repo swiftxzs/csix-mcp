@@ -5,9 +5,13 @@ using System.Diagnostics;
 
 internal static class LiveModel
 {
+    internal static bool IsBridgeSuite(string suite) => suite is "--bridge" or "--plugin" or "--design" or
+        "--design-full" or "--design-slab" or "--design-steel" or "--design-u" or "--design-precast" or
+        "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel";
+
     public static async Task Run(ProductConfig product, string suite)
     {
-        if (!product.IsBridge && suite is "--bridge" or "--design" or "--design-full" or "--design-slab" or "--design-steel" or "--plugin")
+        if (!product.IsBridge && IsBridgeSuite(suite))
             throw new ArgumentException("This test requires CSiBridge");
         using var com = new CsiBridgeCom(product);
         if (!com.IsAvailable) throw new Exception(com.InitError);
@@ -98,33 +102,45 @@ internal static class LiveModel
             else await Call("new_blank_model");
             var blank = await Call("status");
             if ((string?)blank["present_units"] != "kN_m_C") throw new Exception("Wrong model units");
-            if (suite is "--bridge" or "--design" or "--design-full" or "--design-slab" or "--design-steel")
+            if (IsBridgeSuite(suite) && suite != "--plugin")
             {
-                int secType = suite switch { "--design-slab" => 8, "--design-steel" => 9, _ => 2 };
+                bool segmented = suite is not ("--bridge" or "--design" or "--audit-steel");
+                int secType = suite switch { "--design-slab" => 8, "--design-steel" or "--audit-steel" => 9, "--design-u" => 14, "--design-precast" => 11, "--design-tee" => 7, _ => 2 };
                 double spanLen = suite == "--design-slab" ? 12d : 24d;
                 await Call("new_bridge_model", new { span_lengths = new[] { spanLen }, section_type = secType });
                 var summary = await Call("bridge_summary");
                 var name = (string)summary["bridge_objects"]![0]!["name"]!;
                 // Use two segments on the box/steel and one on the short slab to bound the design run.
-                if (suite is "--design-full" or "--design-slab" or "--design-steel")
+                if (segmented)
                     await Call("update_bridge_object", new { name, same_parameters = false, max_deck_segment_length = 12d });
                 else
                     await Call("update_bridge_object", new { name, same_parameters = false });
                 // Composite steel I-girders require nonlinear staged-construction load cases (generate_nllc=true)
                 // to populate non-composite Mdnc demands before Strength/Service superstructure design.
-                await Call("generate_default_bridge_loads", new { name, generate_nllc = suite == "--design-steel" });
+                var generated = await Call("generate_default_bridge_loads", new { name,
+                    generate_nllc = suite != "--audit-steel" && secType is 9 or 11 or 14 });
+                if (suite == "--audit-steel")
+                {
+                    Console.WriteLine(generated);
+                    var blocked = await Call("audit_bridge_demands", new { name });
+                    Console.WriteLine(blocked);
+                    if (!generated.ToJsonString().Contains("generate_nllc") || (bool?)blocked["can_proceed"] != false ||
+                        !blocked["issues"]!.ToJsonString().Contains("Mdnc"))
+                        throw new Exception("Expected missing Mdnc warning and failed demand audit");
+                    return;
+                }
                 var codes = await Call("bridge_design_codes");
-                if (suite == "--design")
+                if (suite is "--design" or "--design-flexure" or "--design-shear")
                 {
                     await Call("save_model", new { path });
-                    // Limit the short test to service stresses in the newly created fixture.
+                    var keep = suite switch { "--design-flexure" => "Flexure", "--design-shear" => "Shear", _ => "Service" };
                     foreach (var request in codes["design_requests"]!.AsArray())
                     {
                         var label = (string)request!;
-                        if (!label.StartsWith("Strength", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (label.Contains(keep, StringComparison.OrdinalIgnoreCase)) continue;
                         var removed = await Call("call_api", new { path = "BridgeDesign.Request.Delete",
                             args = new[] { label }, confirm_destructive = true });
-                        if (!(bool)removed["ok"]!) throw new Exception("Could not isolate the service request");
+                        if (!(bool)removed["ok"]!) throw new Exception("Could not isolate " + keep + " request");
                     }
                 }
                 await Call("save_model", new { path });
@@ -132,12 +148,21 @@ internal static class LiveModel
                 var before = await Api("BridgeDesign.GetRequestsSuper", name);
                 Console.WriteLine(before);
                 if ((int)before["NumberRequests"]! < 1) throw new Exception("No superstructure request");
-                if (suite is "--design-full" or "--design-slab" or "--design-steel" &&
+                if (segmented &&
                     !before["RequestName"]!.AsArray().Any(x => ((string)x!).StartsWith("Strength", StringComparison.OrdinalIgnoreCase)))
                     throw new Exception("Missing strength request");
+                if (suite is "--design-steel" or "--design-u" && !before["RequestName"]!.AsArray().Any(x => ((string)x!).StartsWith("Service")))
+                    throw new Exception("Missing service request");
                 var analysis = await Call("run_analysis");
                 if ((string?)analysis["cases"]?["MOVE1"] != "finished" || (int)analysis["failed"]! != 0)
                     throw new Exception("Bridge analysis failed");
+                var audit = await Call("audit_bridge_demands", new { name });
+                var ready = await Call("validate_bridge_design", new { name });
+                Console.WriteLine(ready);
+                if (secType is 9 or 11 or 14 && ready["composite_candidates"]!.AsArray().Count == 0)
+                    throw new Exception("Missing section for staged fixture");
+                if ((bool?)audit["can_proceed"] != true || (bool?)ready["can_proceed"] != true)
+                    throw new Exception("Bridge demand verification failed");
                 var cuts = await Call("get_bridge_super_cut_results", new { bridge_name = name, kind = "locations" });
                 Console.WriteLine($"Bridge cuts: {cuts["cut_count"]}");
                 if ((int)cuts["cut_count"]! == 0) throw new Exception("Missing bridge cuts");
@@ -147,6 +172,10 @@ internal static class LiveModel
                 if ((int)forces["count"]! < 2 || !forces["rows"]!.AsArray().Any(row =>
                     (string?)row!["LoadCase"] == "MOVE1" && Math.Abs((double)row["M3"]!) > 0))
                     throw new Exception("Missing moving load envelope");
+                if (suite == "--design-steel" && Environment.GetEnvironmentVariable("CSIX_EXPECTED_M3") is string reference &&
+                    !forces["rows"]!.AsArray().Any(row => Math.Abs((double)row!["M3"]! -
+                        double.Parse(reference, System.Globalization.CultureInfo.InvariantCulture)) < 0.1))
+                    throw new Exception("MOVE1 M3 regression");
                 if (suite == "--bridge") return;
                 await Call("save_model", new { path });
                 await Call("disconnect", new { close_app = true });
@@ -156,14 +185,7 @@ internal static class LiveModel
                     ArgumentList = { path, "/B", "P", "/C" }
                 })!;
                 Console.WriteLine($"Design process {design.Id}");
-                try { await design.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(suite == "--design-full" ? 30 : 5)); }
-                catch (TimeoutException)
-                {
-                    // This specific process was launched above on our disposable model.
-                    if (!design.HasExited) design.Kill();
-                    await design.WaitForExitAsync();
-                    throw;
-                }
+                await WaitForDesign(design, before["RequestName"]!.ToJsonString(), suite == "--design-full" ? 1800 : 300);
                 Console.WriteLine($"Design process exited {design.ExitCode}");
                 if (design.ExitCode != 0) throw new Exception("CSiBridge design failed");
                 await Call("connect", new { mode = "start", visible = false,
@@ -181,11 +203,31 @@ internal static class LiveModel
                     throw new Exception($"Incomplete bridge design. Requests {names.ToJsonString()}, statuses {statuses.ToJsonString()}");
                 var tables = await Call("list_tables", new { contains = "Bridge Super Design" });
                 var keys = tables["tables"]!.AsArray().Select(row => (string)row!["TableKey"]!).ToArray();
+                if (suite is "--design-steel" or "--design-u")
+                {
+                    string[] families = ["Design Result Status", "SteelICompStrgth-Prop", "SteelICompStrgth-FlxPs",
+                        "SteelICompStrgth-FlxNg", "SteelICompStrgth-Shear", "SteelICompStrgth-FractrPos",
+                        "SteelICompStrgth-FractrNeg", "SteelICompStrgth-ShrCnectr", "SteelICompServ-Prop",
+                        "SteelICompServ-FlxPs", "SteelICompServ-FlxNg"];
+                    if (suite == "--design-u")
+                        families = families.Where(f => !f.Contains("Fractr")).Select(f => f.Replace("SteelI", "SteelU")).ToArray();
+                    foreach (var family in families)
+                        if (!keys.Any(k => k.EndsWith(family, StringComparison.Ordinal)))
+                            throw new Exception("Missing " + family);
+                }
                 foreach (var key in keys)
                 {
                     var table = await Call("get_table", new { table_key = key, max_rows = 2,
                         csv_path = Path.Combine(temp.FullName, $"table-{id}.csv") });
                     Console.WriteLine($"{key}: {table["count"]} rows, first row {table["rows"]?[0]}");
+                    if (suite == "--design-steel" && key.EndsWith("SteelICompStrgth-FlxPs") &&
+                        Environment.GetEnvironmentVariable("CSIX_EXPECTED_MRPOS") is string expected)
+                    {
+                        var culture = System.Globalization.CultureInfo.InvariantCulture;
+                        double actual = double.Parse(((string)table["rows"]![0]!["MrPos"]!).Replace(',', '.'), culture);
+                        if (!(Math.Abs(actual - double.Parse(expected, culture)) <= 0.05))
+                            throw new Exception($"MrPos regression: {actual} vs {expected}");
+                    }
                     if ((int)table["count"]! == 0) throw new Exception("Empty design output: " + key);
                 }
                 if (keys.Length < 2) throw new Exception("Missing bridge design result tables");
@@ -272,7 +314,11 @@ internal static class LiveModel
                             program_path = Path.Combine(com.InstallDir, product.ProcessName + ".exe") });
                         if ((bool?)fresh["started_here"] != true) throw new Exception("Expected a fresh ETABS process");
                     }
+                    var sidecar = new FileInfo(Path.ChangeExtension(path, ".Y_"));
+                    if (product.IsEtabs) Console.WriteLine($"Before reopen Y_ bytes: {(sidecar.Exists ? sidecar.Length : null)}");
                     var reopened = await Call("open_model", new { path });
+                    sidecar.Refresh();
+                    if (product.IsEtabs) Console.WriteLine($"After reopen Y_ bytes: {(sidecar.Exists ? sidecar.Length : null)}");
                     Console.WriteLine($"Reopened in {reopened["present_units"]} (database {reopened["database_units"]})");
                     var coord = await Api("PointObj.GetCoordCartesian", top);
                     Console.WriteLine(coord);
@@ -341,6 +387,46 @@ internal static class LiveModel
                 await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
             }
             temp.Delete(recursive: true);
+        }
+    }
+
+    static async Task WaitForDesign(Process process, string requests, int seconds)
+    {
+        using var cancel = new CancellationTokenSource();
+        ConsoleCancelEventHandler stop = (_, e) => { e.Cancel = true; cancel.Cancel(); };
+        Console.CancelKeyPress += stop;
+        try
+        {
+            string? value = Environment.GetEnvironmentVariable("CSIX_DESIGN_TIMEOUT_SEC");
+            if (value != null && (!int.TryParse(value, out seconds) || seconds is < 1 or > 86400))
+                throw new ArgumentException("CSIX_DESIGN_TIMEOUT_SEC must be 1..86400");
+            var clock = Stopwatch.StartNew();
+            var done = process.WaitForExitAsync();
+            while (!done.IsCompleted)
+            {
+                var left = TimeSpan.FromSeconds(seconds) - clock.Elapsed;
+                if (left <= TimeSpan.Zero)
+                    throw new TimeoutException($"Design PID {process.Id} exceeded {seconds}s for {requests}. Inspect CSI logs and check for modal prompts.");
+                await Task.WhenAny(done, Task.Delay(left.TotalSeconds > 15 ? TimeSpan.FromSeconds(15) : left, cancel.Token));
+                cancel.Token.ThrowIfCancellationRequested();
+                process.Refresh();
+                try
+                {
+                    if (!process.HasExited)
+                        Console.WriteLine($"Design PID {process.Id} {requests} elapsed={clock.Elapsed} CPU={process.TotalProcessorTime} window={process.MainWindowTitle}");
+                }
+                catch (InvalidOperationException) when (process.HasExited) { }
+            }
+            await done;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= stop;
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
         }
     }
 }

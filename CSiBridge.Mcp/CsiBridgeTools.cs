@@ -196,7 +196,7 @@ public static class CsiBridgeTools
                 ["radius"] = Num("Horizontal curve radius (0 for straight)", 0.0),
                 ["superelevation"] = Num("Superelevation (%)", 0.0),
                 ["span_lengths"] = ArrayOf("number", "Array of span lengths in present units (e.g. [30, 42, 30])"),
-                ["section_type"] = Int("Deck section type 2..16 (2=Concrete Box Vertical, 3=Sloped, 7=Tee, 8=Flat Slab, 9=Steel I, 11=Precast I, 13=Box Advanced)", 2)
+                ["section_type"] = Int("Deck section type 2..16 (2=Concrete Box Vertical, 3=Sloped, 7=Tee, 8=Flat Slab, 9=Steel I, 11=Precast I, 13=Box Advanced, 14=Steel U)", 2)
             }),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
@@ -399,10 +399,23 @@ public static class CsiBridgeTools
             })
         });
 
+        foreach (var tool in new[] { "audit_bridge_demands", "validate_bridge_design" })
+        {
+            server.AddTool(new McpToolDef
+            {
+                Name = tool, Toolset = "bridge", ReadOnly = true, Idempotent = true,
+                Description = tool == "audit_bridge_demands"
+                    ? "Inspect one bridge's superstructure requests, demand sets, staged Mdnc and combination dependencies."
+                    : "Check superstructure demands, pending bridge updates, enabled requests and finished analysis cases before design.",
+                InputSchema = SchemaBuilder.Object(new() { ["name"] = Str("Bridge object name") }, ["name"]),
+                Handler = args => com.Sta.RunAsync<object?>(() => BridgeDemands.Inspect(com, RequireStr(args, "name"), tool == "validate_bridge_design"))
+            });
+        }
+
         server.AddTool(new McpToolDef
         {
             Name = "generate_default_bridge_loads",
-            Description = "Generate default bridge load cases and design/rating/tendon requests for a bridge object via BridgeModeler_1.DefaultBridgeLoadCasesAndRequests.",
+            Description = "Generate default bridge cases and requests. Set generate_nllc=true for staged composite steel. Check output warnings and audit_bridge_demands before analysis.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["name"] = Str("Bridge object name"),
@@ -415,6 +428,7 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 com.RequireModelUnlocked("generating bridge load cases and requests");
+                var warning = GetBool(args, "generate_nllc", false) ? null : BridgeDemands.Warning(com, RequireStr(args, "name"));
                 var result = com.Checked("BridgeModeler_1.DefaultBridgeLoadCasesAndRequests", new Dictionary<string, object?>
                 {
                     ["Name"] = RequireStr(args, "name"),
@@ -425,6 +439,7 @@ public static class CsiBridgeTools
                     ["GenerateTendonDesignReg"] = GetBool(args, "generate_tendon_design_req", false)
                 });
                 com.InvalidateMetadataCache();
+                if (warning != null) result.Outputs["warnings"] = new[] { warning };
                 return result;
             })
         });

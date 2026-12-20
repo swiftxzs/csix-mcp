@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected version x.y.z' }
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -44,6 +45,11 @@ Copy-Item (Join-Path $root 'CSiBridge.Mcp\bin\Release\net10.0-windows\*') $mcpSt
 Copy-Item (Join-Path $root 'CSiBridge.Mcp\SKILL.md') $mcpStage
 Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'install.ps1') $stage
 Copy-Item (Join-Path $root 'docs') (Join-Path $stage 'docs') -Recurse
+
+foreach ($name in 'csix','CSiBridge.Plugin','SAP2000.Plugin','ETABS.Plugin') {
+    $built = (Get-Item -LiteralPath (Join-Path $stage "$name/$name.dll")).VersionInfo.ProductVersion
+    if (($built -split '\+')[0] -ne $Version) { throw "$name version $built does not match $Version" }
+}
 
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)

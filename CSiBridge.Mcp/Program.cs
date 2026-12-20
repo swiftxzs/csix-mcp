@@ -25,7 +25,7 @@ internal static class Program
         {
             "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
             "open_model", "new_blank_model", "new_bridge_model", "save_model", "set_units", "set_model_locked",
-            "bridge_summary", "update_bridge_object", "generate_default_bridge_loads",
+            "bridge_summary", "update_bridge_object", "generate_default_bridge_loads", "audit_bridge_demands", "validate_bridge_design",
             "save_checkpoint", "manage_checkpoints", "survey_change_impact", "audit_model",
             "list_tables", "table_fields", "get_table", "edit_table", "get_model_context", "search_api", "api_doc"
         },
@@ -33,14 +33,14 @@ internal static class Program
         {
             "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
             "get_model_context", "verify_analysis", "list_load_patterns", "list_load_cases", "run_analysis", "run_design", "bridge_design_codes",
-            "get_results", "summarize_results", "stories", "modal_summary", "get_bridge_super_cut_results", "get_bridge_substructure_results",
+            "get_results", "summarize_results", "stories", "modal_summary", "audit_bridge_demands", "validate_bridge_design", "get_bridge_super_cut_results", "get_bridge_substructure_results",
             "list_tables", "get_table", "audit_model", "report_task_result"
         },
         ["results"] = new(StringComparer.OrdinalIgnoreCase)
         {
             "health", "connect", "disconnect", "status", "get_bridge_context", "bridge_summary", "audit_model",
             "get_model_context", "verify_analysis", "list_load_patterns", "list_load_cases", "list_tables", "table_fields", "get_table",
-            "get_results", "summarize_results", "stories", "modal_summary", "get_bridge_super_cut_results", "get_bridge_substructure_results",
+            "get_results", "summarize_results", "stories", "modal_summary", "audit_bridge_demands", "validate_bridge_design", "get_bridge_super_cut_results", "get_bridge_substructure_results",
             "report_task_result", "get_report_history", "list_manuals"
         }
     };

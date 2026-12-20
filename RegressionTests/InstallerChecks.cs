@@ -3,7 +3,8 @@ using System.Security;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
+using Tomlyn;
+using Tomlyn.Model;
 using System.Xml.Linq;
 
 internal static class InstallerChecks
@@ -72,84 +73,20 @@ internal static class InstallerChecks
             throw new Exception($"dotnet {string.Join(' ', args)} failed ({proc.ExitCode}):\n{outText.Result}\n{errText.Result}");
     }
 
-    /// <summary>
-    /// Minimal TOML parser covering tables ([a.b]), quoted/bare keys, strings, booleans, and single/multi-line string arrays.
-    /// </summary>
     private static Dictionary<string, Dictionary<string, object?>> ParseTomlTables(string text)
     {
-        var tables = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
-        var current = new Dictionary<string, object?>(StringComparer.Ordinal);
-        tables[""] = current;
-
-        var lines = text.Replace("\r\n", "\n").Split('\n');
-        for (int i = 0; i < lines.Length; i++)
+        var result = new Dictionary<string, Dictionary<string, object?>>();
+        void Visit(TomlTable table, string path)
         {
-            var raw = StripComment(lines[i]).Trim();
-            if (raw.Length == 0) continue;
-
-            if (raw.StartsWith('[') && raw.EndsWith(']'))
+            var fields = result[path] = new();
+            foreach (var (key, value) in table)
             {
-                var header = raw[1..^1].Trim();
-                if (!tables.TryGetValue(header, out current))
-                {
-                    current = new Dictionary<string, object?>(StringComparer.Ordinal);
-                    tables[header] = current;
-                }
-                continue;
-            }
-
-            int eq = raw.IndexOf('=');
-            if (eq < 0) continue;
-            var key = raw[..eq].Trim();
-            var valStr = raw[(eq + 1)..].Trim();
-
-            if (valStr.StartsWith('['))
-            {
-                var sb = new StringBuilder(valStr);
-                while (!valStr.EndsWith(']') && i + 1 < lines.Length)
-                {
-                    valStr = StripComment(lines[++i]).Trim();
-                    sb.Append(' ').Append(valStr);
-                }
-                var arrBody = sb.ToString().Trim();
-                if (arrBody.StartsWith('[') && arrBody.EndsWith(']'))
-                    arrBody = arrBody[1..^1];
-                var items = new List<string>();
-                foreach (Match m in Regex.Matches(arrBody, @"""((?:\\.|[^""])*)""|'([^']*)'"))
-                    items.Add(m.Groups[1].Success ? Regex.Unescape(m.Groups[1].Value) : m.Groups[2].Value);
-                current[key] = items;
-            }
-            else if (valStr is "true" or "false")
-            {
-                current[key] = valStr == "true";
-            }
-            else if (valStr.StartsWith('"') && valStr.EndsWith('"'))
-            {
-                current[key] = Regex.Unescape(valStr[1..^1]);
-            }
-            else if (valStr.StartsWith('\'') && valStr.EndsWith('\''))
-            {
-                current[key] = valStr[1..^1];
-            }
-            else
-            {
-                current[key] = valStr;
+                if (value is TomlTable child) Visit(child, path.Length == 0 ? key : $"{path}.{key}");
+                else fields[key] = value is TomlArray array ? array.Cast<string>().ToList() : value;
             }
         }
-        return tables;
-    }
-
-    private static string StripComment(string line)
-    {
-        bool inDouble = false, inSingle = false;
-        for (int i = 0; i < line.Length; i++)
-        {
-            char c = line[i];
-            if (c == '"' && !inSingle && (i == 0 || line[i - 1] != '\\')) inDouble = !inDouble;
-            else if (c == '\'' && !inDouble) inSingle = !inSingle;
-            else if (c == '#' && !inDouble && !inSingle) return line[..i];
-        }
-        return line;
+        Visit(Toml.ToModel(text), "");
+        return result;
     }
 
     private static bool SeqEq(List<string>? a, string[] b) =>
@@ -190,6 +127,8 @@ internal static class InstallerChecks
             var claudeRoot = JsonNode.Parse(File.ReadAllText(claude, Encoding.UTF8))!.AsObject();
             var servers = claudeRoot["mcpServers"]!.AsObject();
 
+            Check(servers.Count == products.Length && codexTables.Keys.Count(k => k.StartsWith("mcp_servers.")) == products.Length,
+                "Unexpected server entries");
             foreach (var p in products)
             {
                 var key = "csi-" + p;
@@ -231,7 +170,7 @@ internal static class InstallerChecks
 
             Install([.. options, "-ReadOnly", "-NoToast"]);
             var updated = ParseTomlTables(File.ReadAllText(codex, Encoding.UTF8));
-            Check((string?)updated["projects.'C:\\My Models'"]["trust_level"] == "trusted", "Projects table lost");
+            Check((string?)updated["projects.C:\\My Models"]["trust_level"] == "trusted", "Projects table lost");
             Check(SeqEq(updated["mcp_servers.other"]["args"] as List<string>, ["keep"]), "Other server modified");
             Check((string?)updated["mcp_servers.csi-sap2000.env"]["EXAMPLE"] == "one", "Sap env lost");
             Check((bool?)updated["mcp_servers.csi-sap2000"]["enabled"] == false, "Sap enabled flag lost");
@@ -245,6 +184,7 @@ internal static class InstallerChecks
             Check(!data["mcpServers"]!.AsObject().ContainsKey("csi-etabs"), "Duplicate csi-etabs created");
             Check(File.ReadAllText(codex + ".csix.bak", Encoding.UTF8) == original, "Codex backup mismatch");
 
+            Check(JsonNode.DeepEquals(JsonNode.Parse(File.ReadAllText(claude + ".csix.bak")), JsonNode.Parse(oldJson)), "Claude backup mismatch");
             var beforeCodex = File.ReadAllBytes(codex);
             var beforeClaude = File.ReadAllBytes(claude);
             Install([.. options, "-ReadOnly", "-NoToast"]);
@@ -252,6 +192,8 @@ internal static class InstallerChecks
 
             Install(["-Client", "codex,claude-code", "-Product", "etabs,csibridge"]);
             var entries = ParseTomlTables(File.ReadAllText(codex, Encoding.UTF8));
+            foreach (var name in new[] { "mcp_servers.csi-sap2000", "mcp_servers.csi-sap2000.env" })
+                Check(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(updated[name]), JsonSerializer.SerializeToNode(entries[name])), "Unselected server changed");
             Check(((List<string>)entries["mcp_servers.csi-etabs"]["args"]!)[3] == "minimal", "Expected minimal profile");
 
             Install(["-Client", "claude,antigravity", "-Product", "sap2000"]);
@@ -375,28 +317,14 @@ internal static class InstallerChecks
         Check(data.AsSpan(data.Length - suffix.Length).SequenceEqual(suffix), "Trailing XML corrupted");
 
         var outer = XElement.Parse(Encoding.UTF8.GetString(data, 3, data.Length - 3));
+        Check(outer.Element("PlugIn")!.Value.Contains("\n  <string>"), "CSI requires indented plugin entries");
         var inner = XElement.Parse(outer.Element("PlugIn")!.Value);
         return inner.Elements("string").Select(el => XElement.Parse(el.Value.TrimStart('\uFEFF'))).ToList();
     }
 
-    private static void RunPluginRegistrationTests(string installer)
+    public static void RunPluginRegistrationTests(string installer)
     {
         var shells = new List<string>();
-        foreach (var candidate in new[] { "pwsh.exe", "powershell.exe" })
-        {
-            try
-            {
-                var (rc, _) = RunPs(candidate, "-Command", [], new Dictionary<string, string>(), 5);
-                shells.Add(candidate);
-            }
-            catch
-            {
-                // Skip pwsh.exe if not installed on local workstation; powershell.exe always runs
-                if (candidate == "powershell.exe") shells.Add(candidate);
-            }
-        }
-        // Check if pwsh.exe is on PATH cleanly
-        shells.Clear();
         if (FindOnPath("pwsh.exe")) shells.Add("pwsh.exe");
         shells.Add("powershell.exe");
 
@@ -479,7 +407,7 @@ internal static class InstallerChecks
                     var items = ReadPluginRecords(p);
                     if (app != "ETABS")
                     {
-                        Check(items[0].Element("m_name")?.Value == "Other.Plugin", $"Third-party plugin lost in {app}");
+                        Check(XNode.DeepEquals(items[0], XElement.Parse(third)), $"Third-party plugin lost in {app}");
                         items.RemoveAt(0);
                     }
                     Check(items.Count == 1, $"Expected 1 csix plugin entry in {app}");
@@ -490,6 +418,24 @@ internal static class InstallerChecks
                     Check(entry.Element("m_found")?.Value == "true", "Wrong m_found");
                     Check(entry.Element("m_Hide")?.Value == "false", "Wrong m_Hide");
                     Check(Path.GetFullPath(entry.Element("m_Path")!.Value) == Path.GetFullPath(Path.Combine(installerDir, $"{app}.Plugin", $"{app}.Plugin.dll")), "Wrong m_Path");
+                }
+
+                foreach (var (app, path) in files)
+                {
+                    var entry = ReadPluginRecords(path).Last();
+                    entry.SetElementValue("m_found", "false");
+                    entry.SetElementValue("m_Hide", "true");
+                    entry.SetElementValue("ClassVersion", "2");
+                    if (app == "SAP2000") entry.SetElementValue("m_Path", "old.dll");
+                    File.WriteAllBytes(path, MakeSettingsFixture(entry.ToString(SaveOptions.DisableFormatting)));
+                }
+                Run([]);
+                foreach (var (app, path) in files)
+                {
+                    var entry = ReadPluginRecords(path).Single();
+                    Check(entry.Element("m_found")?.Value == "true" && entry.Element("m_Hide")?.Value == "true" &&
+                        entry.Element("ClassVersion")?.Value == (app == "ETABS" ? "1" : "2") &&
+                        Path.GetFullPath(entry.Element("m_Path")!.Value) == Path.Combine(installerDir, $"{app}.Plugin", $"{app}.Plugin.dll"), $"Repair failed for {app}");
                 }
 
                 // Force rollback across clients and plugins by blocking ETABS backup path with a directory
