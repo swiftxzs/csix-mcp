@@ -1,3 +1,4 @@
+using CSiBridge.Mcp;
 using System.Diagnostics;
 using System.Security;
 using System.Text;
@@ -446,6 +447,27 @@ internal static class InstallerChecks
                 Check(File.ReadAllBytes(config).SequenceEqual(userSettings), "Plugin-only repair touched Codex");
                 foreach (var file in files.Values)
                     Check(ReadPluginRecords(file).Single().Element("m_Hide")?.Value == "false", "Plugin remained hidden");
+                foreach (var product in ProductConfig.All)
+                {
+                    var file = files[product.DisplayName];
+                    var originalEntry = ReadPluginRecords(file).Single();
+                    var guard = RegistrationGuard.Capture(product,file,()=>false)
+                        ?? throw new Exception("Registration snapshot missing");
+                    Check(RegistrationGuard.Capture(product,file,()=>true) == null,"Captured an active application");
+                    var missing = new XElement(originalEntry);
+                    missing.SetElementValue("m_found","false");
+                    missing.Element("m_Info")?.RemoveNodes();
+                    File.WriteAllBytes(file,MakeSettingsFixture(missing.ToString(SaveOptions.DisableFormatting)));
+                    Check(guard.Restore()=="restored" && XNode.DeepEquals(ReadPluginRecords(file).Single(),originalEntry),
+                        "Did not recover missing discovery info");
+                    File.WriteAllBytes(file,MakeSettingsFixture());
+                    Check(guard.Restore()=="restored" && XNode.DeepEquals(ReadPluginRecords(file).Single(),originalEntry),
+                        "Did not recover removed registration");
+                    var changed = MakeSettingsFixture(third);
+                    File.WriteAllBytes(file,changed);
+                    Check(guard.Restore().StartsWith("skipped") && File.ReadAllBytes(file).SequenceEqual(changed),
+                        "Overwrote changed third-party plugin");
+                }
                 File.Delete(config);
                 foreach (var (app, p) in files) File.WriteAllBytes(p, original[app]);
                 var blocked = files["ETABS"] + ".csix.bak";

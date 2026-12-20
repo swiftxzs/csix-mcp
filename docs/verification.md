@@ -22,7 +22,7 @@ dotnet run --project RegressionTests -c Release
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.4.0-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.4.1-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity, the four DLL versions and commit, and installer and plugin registration checks in isolated profiles. The [audit](guide-audit.md) lists the remaining limits.
@@ -43,7 +43,59 @@ On the 24 m staged steel I bridge, all ten analysis cases finished. With two dec
 
 **Reopening an ETABS model.** In a new ETABS 22 process, a 25 kN load on the reopened test model produced -1905 kN·m instead of -75 kN·m even though the display units were correct. The gateway now initializes a blank model in the selected units before a confirmed open in a gateway-started, unsaved ETABS session. Attached sessions are excluded. The repeat test verified the 3 m height before changing the load and obtained -75 kN·m. Check a known dimension and reference reaction on your own models.
 
-**Known warning.** Tracing located the CSI `test.Y_` warning during model reopen. Saving solved results before reopening eliminated it in the SAP2000 and CSiBridge fixtures. ETABS logged it on reopen in earlier tests. In the v2.4.0 cold reopen check the file was absent immediately before and after opening. Its subsequent geometry, case status and force and moment checks passed. The underlying CSI file behavior remains unresolved.
+### Batched superstructure design
+
+Use `run_bridge_design_batches` from a connected **CSiBridge** session with the `full` or `analysis` profile. This execution tool requires risk level 3 or higher. It launches additional CSI processes that need a license and local disk space. Use `--tool-timeout-sec 1800` in the server arguments and allow the client to wait. The per-design deadline defaults to 300 seconds and accepts 1–3600. The gateway deadline covers the entire operation including setup and read-back.
+
+1. Update the bridge, save the BDB, run analysis and save again in place. Keep the matching analysis files beside it. Leave the model unchanged while the tool runs.
+2. Run `validate_bridge_design` and review the target, units and assignments. Use one bridge, exactly three enabled concrete box, tee or precast I requests (flexure, shear and service stress), combination-based demands, and both sides from bridge start to end. For precast, generate the staged cases. The tested code is AASHTO LRFD 2020.
+3. After approval, call the tool with the exact bridge object name. The following example uses MCP arguments.
+
+```json
+{"name":"BOBJ1","confirm_execution":true,"batch_timeout_sec":300}
+```
+
+The gateway snapshots the saved BDB and analysis sidecars in a new `csix-design-*` temporary folder. Unsaved edits are excluded. It distributes sets across copies, targeting one set per concrete request or up to eight per precast request. Where a request has fewer sets than batches, the first set repeats so the request stays active. A maximum of 64 batches is supported. It removes unrelated combinations only on those copies, checks nested members and factors, then runs CSiBridge `/B P /C` sequentially.
+
+Watch stderr or `progress.log` in the reported folder for the batch number, native PID, elapsed and CPU time. A native deadline stops the launched design process tree. A cancelled COM operation may still finish. Inspect the folder before retrying. Failed or incomplete runs must not be used as verified results.
+
+On success `summary.json` lists each batch, demand assignments, elapsed design time, result counts and model path. Each batch folder includes `design.bdb` and `results.json` with station status, flexure, shear and stress rows. Review the individual envelopes across **all** copies. No results are merged into the original BDB. Equivalence to one uninterrupted design has not been established. The copies contain model data and remain on disk for review. Archive what you need and remove them when finished.
+
+Run the end-to-end tests with a local installation and license from the repository root. Each creates a fresh 24 m bridge and checks the saved source bytes after design.
+
+```powershell
+dotnet run --project RegressionTests -c Release -- --batch-box csibridge
+dotnet run --project RegressionTests -c Release -- --batch-tee csibridge
+dotnet run --project RegressionTests -c Release -- --batch-precast csibridge
+```
+
+The v2.4.1 live MCP tests on CSiBridge 27.1.0 verified the following results. Native design times exclude preparation and read-back. Timings vary with machine load.
+
+| 24 m fixture | Batches | Unique request and set pairs | Successful station status rows | Seconds per batch | Total native seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Concrete box | 5 | 14 | 120 | 32.1–106.0 | 253.3 |
+| Concrete tee | 5 | 14 | 120 | 20.7–81.6 | 196.1 |
+| Precast I | 6 | 104 | 144 | 40.1–95.6 | 391.7 |
+
+All 48 requests across the copies returned status 4. Each request produced results at eight station sides, with status 0 at each. The original files were byte-identical after the tool returned. This is why the 300-second default gateway deadline can be too short even when every native batch finishes within its own limit.
+
+The original unpartitioned desktop tests spent extended time in flexure demand preparation. The native process continued using CPU while its window stopped responding. The workaround reduces the combination list for each run. It does not change the vendor processor or demonstrate that an unsplit design will finish.
+
+### Follow-up retests after v2.4.0
+
+**ETABS 22.7 cold reopen.** In the temporary model, passing the current EDB path to `File.Save` after solving removed the `.Y_` file, cleared the lock and reset the finished case. The next open printed a `BufferFileIn` warning. The source fix uses ETABS’s empty filename argument only for an existing active EDB. This also covers saves before automatic checkpoints. New files and Save As keep explicit destinations. The test now requires a nonempty sidecar, a locked model after cold reopen and saved FX and MY values of −10 and −30 before running the solver again. Reanalysis is still necessary if earlier saves already removed results. Never fabricate or copy a sidecar from another model.
+
+**Hidden CSI sessions.** The source gateway snapshots an existing csix registration before a hidden start when the product is closed. On an explicit `disconnect(close_app=true)` it waits for shutdown and restores only a removed registration or a reset discovery flag and cleared info, provided the DLL still exists and unrelated plugin entries have not changed. Check `plugin_registration` in the disconnect response. Visible, attached, concurrent or externally closed sessions may require [manual repair](setup.md#plugin-registration). Settings recovery does not test native menu loading.
+
+**Concrete bridge timeouts.** Use the following opt-in tests for a quick check of result availability. Each builds a disposable 24 m fixture, keeps only `DSet-1` for each of the three requests and limits stations to 11.9–12.1 m. The harness reads back the scope, checks completion and looks for flexure, shear and stress output at station 12 m. Full design commands retain their original scope.
+
+```powershell
+dotnet run --project RegressionTests -c Release -- --sample-box csibridge
+dotnet run --project RegressionTests -c Release -- --sample-tee csibridge
+dotnet run --project RegressionTests -c Release -- --sample-precast csibridge
+```
+
+A successful sample confirms execution and retrieval only. In these default fixtures the first box and tee shear rows had demand/capacity ratios above 5 and the first flexure rows reported zero positive resistance. Review reinforcement and the complete design separately. Excluded cuts can appear as status 53. A box shear retest with all five demand sets at the same station exceeded 145 seconds.
 
 See [in-process plugins](#in-process-plugins) for the native menu test scope.
 
@@ -89,7 +141,7 @@ The bridge suite builds a 24 m concrete box girder, generates default requests, 
 
 To repeat the numerical regression on the same CSiBridge 27.1.0 fixture, set `$env:CSIX_EXPECTED_M3 = '5446.3059'` and `$env:CSIX_EXPECTED_MRPOS = '14241.81'` before `--design-steel`. The checks use the MOVE1 cut envelope (absolute tolerance 0.1) and the first positive flexure table row (0.05) in the fixture’s kN and m units. These are prior solver outputs for comparison, not independent capacity calculations.
 
-The 24 m composite steel I-girder (`--design-steel csibridge`, with `generate_nllc: true`) completed both `Strength` and `Service` requests with status 4 and populated all 11 AASHTO LRFD 2020 steel composite result tables. The steel U fixture returned nine tables and both requests completed. In earlier runs the 12 m flat slab completed all three requests (flexure, shear and service stress) and returned six design status rows, two flexure rows, four shear result rows and sixteen stress rows. The earlier service-stress box-girder fixture returned 16 status rows and 384 stress rows. Window-title tracing on the concrete tee-beam and full concrete-box strength fixtures confirmed CSiBridge's native AASHTO LRFD 2020 flexure processor was actively computing rather than blocked on a modal dialog. See the [bridge design limitations](../README.md#csibridge-design-limitations) for the scope of each check. The harness requires status 4 for every request and nonempty result tables.
+The 24 m composite steel I-girder (`--design-steel csibridge`, with `generate_nllc: true`) completed both `Strength` and `Service` requests with status 4 and populated all 11 AASHTO LRFD 2020 steel composite result tables. The steel U fixture returned nine tables and both requests completed. In earlier runs the 12 m flat slab completed all three requests (flexure, shear and service stress) and returned six design status rows, two flexure rows, four shear result rows and sixteen stress rows. The earlier service-stress box-girder fixture returned 16 status rows and 384 stress rows. Window-title tracing on the concrete tee-beam and full concrete-box strength fixtures confirmed CSiBridge's native AASHTO LRFD 2020 flexure processor was actively computing rather than blocked on a modal dialog. See the [bridge design limitations](../README.md#csibridge-design-coverage-and-limitations) for the scope of each check. The harness requires status 4 for every request and nonempty result tables.
 
 The plugin integration test calls the real plugin entry point in a separate .NET 8 Windows Forms host. It passes a live CSiBridge model to the plugin and runs the static test over its named pipe. Test menu registration and native loading separately using the steps below.
 
@@ -106,7 +158,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.0 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.1 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release

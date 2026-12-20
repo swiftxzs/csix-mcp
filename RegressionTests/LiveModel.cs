@@ -5,22 +5,22 @@ using System.Diagnostics;
 
 internal static class LiveModel
 {
-    internal static bool IsBridgeSuite(string suite) => suite is "--bridge" or "--plugin" or "--design" or
+    internal static bool IsBridgeSuite(string suite) => suite is "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
         "--design-full" or "--design-slab" or "--design-steel" or "--design-u" or "--design-precast" or
-        "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel";
+        "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel" or "--sample-box" or "--sample-tee" or "--sample-precast";
 
     public static async Task Run(ProductConfig product, string suite)
     {
         if (!product.IsBridge && IsBridgeSuite(suite))
             throw new ArgumentException("This test requires CSiBridge");
-        using var registration = new RegistrationGuard(product);
+        bool batches = suite.StartsWith("--batch-");
         using var com = new CsiBridgeCom(product);
         if (!com.IsAvailable) throw new Exception(com.InitError);
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "csix.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true,
-            ArgumentList = { "--product", product.Key, "--no-toast", "--tool-timeout-sec", "120" }
+            ArgumentList = { "--product", product.Key, "--no-toast", "--tool-timeout-sec", batches ? "1800" : "120" }
         };
         var hostPath = Path.GetFullPath("PluginTests/bin/Release/net8.0-windows/PluginTests.exe");
         if (suite == "--plugin" && !File.Exists(hostPath))
@@ -40,7 +40,7 @@ internal static class LiveModel
         {
             Console.WriteLine($"Starting {name}");
             var arguments = JsonSerializer.SerializeToNode(input ?? new {})!.AsObject();
-            if (name == "run_analysis") arguments["confirm_execution"] = true;
+            if (name is "run_analysis" or "run_bridge_design_batches") arguments["confirm_execution"] = true;
             if (name is "new_blank_model" or "new_bridge_model" or "open_model" ||
                 name == "disconnect" && (bool?)arguments["close_app"] == true)
             {
@@ -54,7 +54,7 @@ internal static class LiveModel
             var line = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = ++id, method = "tools/call",
                 @params = new { name, arguments } });
             await server.StandardInput.WriteLineAsync(line);
-            var reply = await server.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(140))
+            var reply = await server.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(batches ? 1820 : 140))
                 ?? throw new Exception("Gateway exited");
             var response = JsonNode.Parse(reply) ?? throw new Exception("Empty gateway response");
             if ((int)response["id"]! != id) throw new Exception("Wrong response ID");
@@ -105,8 +105,9 @@ internal static class LiveModel
             if ((string?)blank["present_units"] != "kN_m_C") throw new Exception("Wrong model units");
             if (IsBridgeSuite(suite) && suite != "--plugin")
             {
+                bool sample = suite is "--sample-box" or "--sample-tee" or "--sample-precast";
                 bool segmented = suite is not ("--bridge" or "--design" or "--audit-steel");
-                int secType = suite switch { "--design-slab" => 8, "--design-steel" or "--audit-steel" => 9, "--design-u" => 14, "--design-precast" => 11, "--design-tee" => 7, _ => 2 };
+                int secType = suite switch { "--design-slab" => 8, "--design-steel" or "--audit-steel" => 9, "--design-u" => 14, "--design-precast" or "--sample-precast" or "--batch-precast" => 11, "--design-tee" or "--sample-tee" or "--batch-tee" => 7, _ => 2 };
                 double spanLen = suite == "--design-slab" ? 12d : 24d;
                 await Call("new_bridge_model", new { span_lengths = new[] { spanLen }, section_type = secType });
                 var summary = await Call("bridge_summary");
@@ -146,6 +147,39 @@ internal static class LiveModel
                 }
                 await Call("save_model", new { path });
                 if (codes["design_requests"]!.AsArray().Count == 0) throw new Exception("No design requests");
+                if (sample)
+                {
+                    // Scope only freshly generated test models, never the regular design suites.
+                    Console.WriteLine("PARTIAL design sample: DSet-1, midspan only (11.9..12.1 m).");
+                    var generatedRequests = await Api("BridgeDesign.GetRequestsSuper", name);
+                    var labels = generatedRequests["RequestName"]!.AsArray().Select(x => (string)x!).ToArray();
+                    if (labels.Length != 3 || !new[] {"Flexure","Shear","Stress"}.All(k => labels.Any(n => n.Contains(k))))
+                        throw new Exception("Unexpected concrete fixture requests");
+                    const string method = "BridgeDesign.Request.Superstructure.";
+                    foreach (var label in labels)
+                    {
+                        var sets = await Api(method + "GetDemandNameList", label);
+                        var demands = sets["DemandName"]!.AsArray().Select(x => (string)x!).ToArray();
+                        if (demands.Length != (int)sets["NumberDemandNames"]! || !demands.Contains("DSet-1"))
+                            throw new Exception("Unexpected demand sets");
+                        foreach (var other in demands.Where(d => d != "DSet-1"))
+                        {
+                            var result = await Call("call_api", new { path = method + "DeleteDemand",
+                                args = new[] { label, other }, confirm_destructive = true });
+                            if ((bool?)result["ok"] != true) throw new Exception(result.ToJsonString());
+                        }
+                        await Api(method + "SetStationRanges", label, 1, new[] { 1 }, new[] { true }, new[] { true },
+                            new[] { 11.9 }, new[] { 12.1 });
+                        var range = await Api(method + "GetStationRanges", label);
+                        var remaining = await Api(method + "GetDemandNameList", label);
+                        if ((int)remaining["NumberDemandNames"]! != 1 || (string?)remaining["DemandName"]?[0] != "DSet-1" ||
+                            (int)range["NumberStationRanges"]! != 1 || (bool?)range["UseStationStart"]?[0] != true ||
+                            (bool?)range["UseStationEnd"]?[0] != true || (double?)range["StationStart"]?[0] != 11.9 ||
+                            (double?)range["StationEnd"]?[0] != 12.1)
+                            throw new Exception("Sample scope read-back failed");
+                    }
+                    await Call("save_model", new { path });
+                }
                 var before = await Api("BridgeDesign.GetRequestsSuper", name);
                 Console.WriteLine(before);
                 if ((int)before["NumberRequests"]! < 1) throw new Exception("No superstructure request");
@@ -184,6 +218,18 @@ internal static class LiveModel
                     throw new Exception("MOVE1 M3 regression");
                 if (suite == "--bridge") return;
                 await Call("save_model", new { path });
+                if (batches)
+                {
+                    var bytes = File.ReadAllBytes(path);
+                    var report = await Call("run_bridge_design_batches", new { name });
+                    Console.WriteLine(report);
+                    if ((bool?)report["coverage_verified"] != true || (int?)report["station_sides"] != 8 ||
+                        (int?)report["unique_assignments"] != (secType == 11 ? 104 : 14) ||
+                        report["batches"]!.AsArray().Count != (secType == 11 ? 6 : 5) ||
+                        !bytes.SequenceEqual(File.ReadAllBytes(path)))
+                        throw new Exception("Incomplete batch coverage or changed source file");
+                    return;
+                }
                 await Call("disconnect", new { close_app = true });
                 using var design = Process.Start(new ProcessStartInfo(Path.Combine(com.InstallDir, "CSiBridge.exe"))
                 {
@@ -232,11 +278,21 @@ internal static class LiveModel
                         if (!keys.Any(k => k.EndsWith(family, StringComparison.Ordinal)))
                             throw new Exception("Missing " + family);
                 }
+                var sampledRequests = new HashSet<string>();
                 foreach (var key in keys)
                 {
                     var table = await Call("get_table", new { table_key = key, max_rows = 2,
                         csv_path = Path.Combine(temp.FullName, $"table-{id}.csv") });
                     Console.WriteLine($"{key}: {table["count"]} rows, first row {table["rows"]?[0]}");
+                    if (sample && !key.EndsWith("Design Result Status", StringComparison.Ordinal))
+                    {
+                        foreach (var result in table["rows"]!.AsArray())
+                        {
+                            if (!CsiBridgeTools.TryNumber(result!["Station"]!.ToString(), out var station) ||
+                                Math.Abs(station - 12) > 1e-6) throw new Exception("Unexpected sample station");
+                            sampledRequests.Add((string)result["DesReqName"]!);
+                        }
+                    }
                     if (suite == "--design-steel" && key.EndsWith("SteelICompStrgth-FlxPs") &&
                         Environment.GetEnvironmentVariable("CSIX_EXPECTED_MRPOS") is string expected)
                     {
@@ -247,6 +303,8 @@ internal static class LiveModel
                     }
                     if ((int)table["count"]! == 0) throw new Exception("Empty design output: " + key);
                 }
+                if (sample && !sampledRequests.SetEquals(names.Select(x => (string)x!)))
+                    throw new Exception("Missing midspan output for at least one sampled request");
                 if (keys.Length < 2) throw new Exception("Missing bridge design result tables");
                 return;
             }
@@ -340,7 +398,7 @@ internal static class LiveModel
             {
                 if (force != 10)
                 {
-                    // Reopen a solved model so CSI has created its analysis sidecars.
+                    // Reopen the solved model without discarding analysis files.
                     await Call("save_model", new { path });
                     if (product.IsEtabs && suite == "--live")
                     {
@@ -351,10 +409,21 @@ internal static class LiveModel
                         if ((bool?)fresh["started_here"] != true) throw new Exception("Expected a fresh ETABS process");
                     }
                     var sidecar = new FileInfo(Path.ChangeExtension(path, ".Y_"));
-                    if (product.IsEtabs) Console.WriteLine($"Before reopen Y_ bytes: {(sidecar.Exists ? sidecar.Length : null)}");
+                    if (product.IsEtabs && (!sidecar.Exists || sidecar.Length == 0))
+                        throw new Exception("ETABS lost the solved .Y_ file before reopen");
                     var reopened = await Call("open_model", new { path });
                     sidecar.Refresh();
-                    if (product.IsEtabs) Console.WriteLine($"After reopen Y_ bytes: {(sidecar.Exists ? sidecar.Length : null)}");
+                    if (product.IsEtabs)
+                    {
+                        if (!sidecar.Exists || (bool?)reopened["model_locked"] != true)
+                            throw new Exception("ETABS did not preserve solved model state");
+                        await Call("verify_analysis", new { cases, units = "kN_m_C", references = new[]
+                        {
+                            new { @case = load, column = "FX", expected = -10d, tolerance = 1e-5 },
+                            new { @case = load, column = "MY", expected = -30d, tolerance = 1e-5 }
+                        }});
+                        Console.WriteLine($"Verified saved ETABS reactions before reanalysis, Y_ bytes: {sidecar.Length}");
+                    }
                     Console.WriteLine($"Reopened in {reopened["present_units"]} (database {reopened["database_units"]})");
                     var coord = await Api("PointObj.GetCoordCartesian", top);
                     Console.WriteLine(coord);

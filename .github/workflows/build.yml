@@ -47,7 +47,7 @@ jobs:
 
       - name: Headless MCP Selftest (no CSI install required)
         run: |
-          $counts = @{ csibridge = 69; sap2000 = 59; etabs = 60 }
+          $counts = @{ csibridge = 70; sap2000 = 59; etabs = 60 }
           foreach ($product in $counts.Keys) {
             $exe = ".\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe"
             foreach ($profile in 'minimal','results','advanced','analysis','modeling') {
@@ -59,6 +59,9 @@ jobs:
                 foreach ($tool in 'audit_bridge_demands','validate_bridge_design') {
                   if (($product -eq 'csibridge') -ne [bool]($list -match "^$tool .*\] RO ")) { throw "$product $profile $tool mismatch" }
                 }
+              }
+              if (($product -eq 'csibridge' -and $profile -eq 'analysis') -ne [bool]($list -match '^run_bridge_design_batches .*\] RW ')) {
+                throw "Unexpected batch design access for $product $profile"
               }
               if ($profile -in 'minimal','results' -and ($list -match '\] RW ')) { throw "Writable inspection profile" }
               if (($profile -eq 'advanced') -ne [bool]($list -match '^call_api ')) { throw "Reflection profile mismatch" }

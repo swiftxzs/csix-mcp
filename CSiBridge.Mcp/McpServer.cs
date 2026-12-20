@@ -105,7 +105,7 @@ public sealed class McpServer
         if (!tool.ReadOnly || tool.Name is "connect" or "disconnect")
         {
             props["operation_id"] = SchemaBuilder.Str("Unique per mutation within this gateway session");
-            if (tool.Name is "call_api" or "run_analysis" or "run_design")
+            if (tool.Name is "call_api" or "run_analysis" or "run_design" or "run_bridge_design_batches")
                 props["confirm_execution"] = SchemaBuilder.Bool("Confirm execution after review");
             if (tool.Name is "disconnect" or "manage_checkpoints" or "open_model" or "new_blank_model" or "new_bridge_model")
                 props["confirm_model"] = SchemaBuilder.Str("Active full path or UNSAVED for an empty model");

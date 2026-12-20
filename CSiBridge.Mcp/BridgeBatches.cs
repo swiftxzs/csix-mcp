@@ -1,0 +1,280 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Row = System.Collections.Generic.Dictionary<string, object?>;
+
+namespace CSiBridge.Mcp;
+
+// Only disposable copies are edited. Each result envelope belongs to one partition.
+internal static class BridgeBatches
+{
+    internal record Demand(string Request, string Set, string Combo);
+    internal record Member(string Parent, string Child, string Type, string Factor, string ComboType);
+    internal record Part(Demand[] Demands, HashSet<string> Keep);
+    internal record Cut(string Station, string Side);
+    static readonly StringComparer CI = StringComparer.OrdinalIgnoreCase;
+    static string Field(Row row, string key) => row.GetValueOrDefault(key)?.ToString()?.Trim() ?? "";
+    static void Require(bool ok, string message)
+    {
+        if (!ok) throw new CsiError(message, CsiErrorCode.VERIFICATION_FAILED);
+    }
+
+    internal static Part[] Plan(Demand[] demands, Member[] members, int size)
+    {
+        Require(size is >= 1 and <= 8 && demands.Length > 0 &&
+            demands.All(d => d.Request != "" && d.Set != "" && d.Combo != "") &&
+            demands.DistinctBy(d => (d.Request.ToUpperInvariant(), d.Set.ToUpperInvariant())).Count() == demands.Length,
+            "Expected unique, combination-based demand sets.");
+        var groups = demands.GroupBy(d => d.Request, CI).Select(g => g.ToArray()).ToArray();
+        int count = (groups.Max(g => g.Length) - 1) / size + 1;
+        Require(count <= 64, "More than 64 design partitions requested.");
+        var lookup = members.ToLookup(m => m.Parent, CI);
+        return Enumerable.Range(0, count).Select(i =>
+        {
+            // Every request must remain runnable, even when it has fewer sets.
+            var subset = groups.SelectMany(g => g.Where((_, j) => j % count == i).DefaultIfEmpty(g[0])).ToArray();
+            var keep = new HashSet<string>(CI);
+            var stack = new HashSet<string>(CI);
+            void Visit(string key)
+            {
+                if (keep.Contains(key)) return;
+                Require(stack.Count < 64 && stack.Add(key) && lookup.Contains(key), $"Missing or cyclic combination {key}");
+                foreach (var member in lookup[key])
+                {
+                    Require(member.Child != "" && member.Factor != "", $"Invalid member in {key}");
+                    if (lookup.Contains(member.Child) || member.Type.Contains("Combo", StringComparison.OrdinalIgnoreCase)
+                        || CI.Equals(member.Type, "Combination")) Visit(member.Child);
+                }
+                stack.Remove(key);
+                keep.Add(key);
+            }
+            foreach (var d in subset) Visit(d.Combo);
+            return new Part(subset, keep);
+        }).ToArray();
+    }
+
+    static Demand[] Demands(CsiBridgeCom c) => BridgeDemands.Table(c, "Bridge DesReqSuper 03 - Demand Sets")
+        .Select(r => new Demand(Field(r, "DesReqName"), Field(r, "DmndSet"), Field(r, "Combo"))).ToArray();
+    static Member[] Members(CsiBridgeCom c) => BridgeDemands.Table(c, "Combination Definitions")
+        .Select(r => new Member(Field(r, "ComboName"), Field(r, "CaseName"), Field(r, "CaseType"),
+            Field(r, "ScaleFactor"), Field(r, "ComboType"))).ToArray();
+    static HashSet<Cut> Cuts(CsiBridgeCom c, string name)
+    {
+        var rows = BridgeDemands.Table(c, "Bridge Section Cuts 01 - General").Where(r => Field(r, "BridgeObj") == name).ToArray();
+        var cuts = rows.Select(r => new Cut(Field(r, "Distance"), Field(r, "LocType"))).ToHashSet();
+        Require(cuts.Count > 0 && cuts.Count == rows.Length && cuts.All(x => x.Station != "" && x.Side is "Before" or "After"),
+            "Expected unique bridge station sides.");
+        return cuts;
+    }
+
+    static void ValidateInputs(CsiBridgeCom c, string name, string[] requests, Demand[] demands, Member[] members, HashSet<Cut> cuts)
+    {
+        var ready = BridgeDemands.Inspect(c, name, true);
+        Require(ready["can_proceed"] is true, "Resolve bridge demand issues first: " + JsonSerializer.Serialize(ready["issues"]));
+        var ranges = BridgeDemands.Table(c, "Bridge DesReqSuper 02 - Station Ranges");
+        Require(ranges.Count == 3 && requests.All(n => ranges.Any(r => Field(r, "DesReqName") == n &&
+            Field(r, "Location") == "Both" && Field(r, "StartType") == "Bridge Start" && Field(r, "EndType") == "Bridge End")),
+            "Only full-length requests with both station sides are supported.");
+        var actual = Demands(c);
+        Require(actual.Length == demands.Length && actual.ToHashSet().SetEquals(demands) &&
+            Cuts(c, name).SetEquals(cuts), "Demand assignments or cuts changed.");
+        var observed = Members(c).GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
+        Require(observed.Values.Sum() == members.Length && members.GroupBy(x => x).All(g => observed.GetValueOrDefault(g.Key) == g.Count()),
+            "Combination members or factors changed.");
+    }
+
+    internal static void ValidateCoverage(IEnumerable<Row> rows, string[] requests, HashSet<Cut> cuts, bool status)
+    {
+        var byRequest = rows.ToLookup(r => Field(r, "DesReqName"));
+        Require(byRequest.Count == requests.Length, "Unexpected design result request count.");
+        foreach (var request in requests)
+        {
+            var set = byRequest[request].ToArray();
+            Require(!status || set.Length == cuts.Count && set.All(r => Field(r, "Status") == "0"),
+                $"Missing, duplicate or unsuccessful design status for {request}.");
+            Require(cuts.SetEquals(set.Select(r => new Cut(Field(r, "Station"), Field(r, "Location")))),
+                $"Incomplete station coverage for {request}.");
+        }
+    }
+
+    static Row Results(CsiBridgeCom c, string name, Dictionary<string, string> types, HashSet<Cut> cuts, string folder)
+    {
+        var info = c.Checked("BridgeDesign.GetRequestsSuper", new object[] { name }).Outputs;
+        Require(info["RequestName"] is List<object?> names && names.Count == types.Count && types.Keys.ToHashSet().SetEquals(names.Select(x => x?.ToString() ?? "")) &&
+            info["RequestStatus"] is List<object?> statuses && statuses.Count == types.Count && statuses.All(x => Convert.ToInt32(x) == 4),
+            "Not all requests completed.");
+        var status = BridgeDemands.Table(c, "Bridge Super Design - Design Result Status");
+        ValidateCoverage(status, types.Keys.ToArray(), cuts, true);
+        var inventory = c.Checked("DatabaseTables.GetAvailableTables").Outputs;
+        var keys = CsiBridgeCom.RowsFromColumns(inventory, CsiBridgeCom.CountKey(inventory)).Select(r => Field(r, "TableKey"))
+            .Where(k => k.StartsWith("Bridge Super Design ", StringComparison.Ordinal)).ToArray();
+        var tables = new Dictionary<string, List<Row>> { ["status"] = status };
+        foreach (var (request, type) in types)
+        {
+            var suffix = type.Replace("CTBeam", "ConcTBeam").Replace("Shear", "Shear-Result");
+            var key = keys.SingleOrDefault(k => k.EndsWith(" - " + suffix, StringComparison.Ordinal))
+                ?? throw new CsiError("Missing or unsupported design table " + suffix);
+            var rows = BridgeDemands.Table(c, key);
+            ValidateCoverage(rows, [request], cuts, false);
+            tables.Add(key, rows);
+        }
+        using var stream = File.Create(Path.Combine(folder, "results.json"));
+        JsonSerializer.Serialize(stream, tables);
+        return new Row { ["rows"] = tables.ToDictionary(t => t.Key, t => t.Value.Count), ["requests_completed"] = types.Count };
+    }
+
+    internal static async Task<object?> Run(CsiBridgeCom source, string name, int timeout)
+    {
+        if (timeout is < 1 or > 3600) throw new ArgumentException("batch_timeout_sec must be 1..3600");
+        var input = await source.Sta.RunAsync(() =>
+        {
+            var path = source.ModelFile()!;
+            Require(Path.GetExtension(path).Equals(".bdb", StringComparison.OrdinalIgnoreCase) &&
+                Engineering.Names(source, "BridgeModeler_1.BridgeObject.GetNameList").SequenceEqual([name]),
+                "Save a single-bridge BDB and specify its exact bridge object name.");
+            var types = BridgeDemands.Table(source, "Bridge DesReqSuper 01 - General")
+                .ToDictionary(r => Field(r, "DesReqName"), r => Field(r, "CheckType"));
+            var family = new[] { "CBox2", "CTBeam", "PCComp" }.SingleOrDefault(f =>
+                types.Values.ToHashSet().SetEquals(new[] { f + "Flexure", f + "Shear", f + "Stress" }));
+            Require(types.Count == 3 && family != null, "Expected concrete box, tee or precast I flexure, shear and stress requests.");
+            var demands = Demands(source);
+            var members = Members(source);
+            var cuts = Cuts(source, name);
+            ValidateInputs(source, name, types.Keys.ToArray(), demands, members, cuts);
+            Require(types.Keys.ToHashSet().SetEquals(demands.Select(d => d.Request)), "Unexpected demand requests.");
+            var plan = Plan(demands, members, family == "PCComp" ? 8 : 1);
+            return (path, types, demands, members, cuts, plan);
+        });
+        var root = Directory.CreateTempSubdirectory("csix-design-").FullName;
+        var exe = Path.Combine(source.InstallDir, "CSiBridge.exe");
+        var token = StaExecutor.Token;
+        var results = new List<Row>();
+        void Log(string message)
+        {
+            var line = $"{DateTimeOffset.UtcNow:O} {message}";
+            Console.Error.WriteLine(line);
+            File.AppendAllText(Path.Combine(root, "progress.log"), line + Environment.NewLine);
+        }
+        async Task Worker(Action<CsiBridgeCom> work)
+        {
+            using var c = new CsiBridgeCom(source.ProductCfg);
+            await c.Sta.RunAsync(() =>
+            {
+                try
+                {
+                    c.Connect("start", programPath: exe, visible: false);
+                    work(c);
+                }
+                finally { if (c.IsConnected) StaExecutor.Cleanup(() => c.Disconnect(true)); }
+                return true;
+            });
+        }
+        string Model(int i) => Path.Combine(root, $"batch-{i + 1}", "design.bdb");
+        void Open(CsiBridgeCom c, int i)
+        {
+            c.Checked("File.OpenFile", new object[] { Model(i) });
+            Require(CI.Equals(c.ModelFile(), Model(i)), "Wrong scratch model.");
+        }
+        void Check(CsiBridgeCom c, Part part) => ValidateInputs(c, name, input.types.Keys.ToArray(), part.Demands,
+            input.members.Where(m => part.Keep.Contains(m.Parent)).ToArray(), input.cuts);
+        try
+        {
+            Log($"Preparing {input.plan.Length} copies in {root}");
+            // Snapshot only the model and its own CSI analysis sidecars. A BDB by itself
+            // can reopen unlocked with BufferFileIn warnings and no usable case data.
+            string stem = Path.GetFileNameWithoutExtension(input.path);
+            foreach (string file in Directory.EnumerateFiles(Path.GetDirectoryName(input.path)!))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!CI.Equals(Path.GetFileNameWithoutExtension(file), stem)) continue;
+                string ext = Path.GetExtension(file).ToUpperInvariant();
+                if (!System.Text.RegularExpressions.Regex.IsMatch(ext, @"^\.(BDB|MSH|K_[0-9A-Z]+|Y[0-9_$]*)$")) continue;
+                Require(!File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint), "Linked model files are unsupported.");
+                File.Copy(file, Path.Combine(root, "source" + ext));
+            }
+            Require(File.Exists(Path.Combine(root, "source.Y_")), "Missing saved analysis. Run analysis and save first.");
+            await Worker(c =>
+            {
+                for (int i = 0; i < input.plan.Length; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var part = input.plan[i];
+                    Directory.CreateDirectory(Path.GetDirectoryName(Model(i))!);
+                    foreach (var file in Directory.EnumerateFiles(root, "source.*"))
+                        File.Copy(file, Path.ChangeExtension(Model(i), Path.GetExtension(file)));
+                    Open(c, i);
+                    Log($"Preparing batch {i + 1}, {part.Keep.Count} combinations");
+                    Require(c.IsModelLocked(), "Copied analysis is not locked. Reanalyze and save before retrying.");
+                    foreach (var d in input.demands.Except(part.Demands))
+                        c.Checked("BridgeDesign.Request.Superstructure.DeleteDemand", new object[] { d.Request, d.Set });
+                    foreach (var combo in Engineering.Names(c, "RespCombo.GetNameList").Except(part.Keep, CI))
+                        c.Checked("RespCombo.Delete", new object[] { combo });
+                    c.Checked("File.Save", new object[] { "" });
+                    Check(c, part);
+                }
+            });
+            for (int i = 0; i < input.plan.Length; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var modified = File.GetLastWriteTimeUtc(Model(i));
+                using var p = Process.Start(new ProcessStartInfo(exe)
+                {
+                    UseShellExecute = false,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    ArgumentList = { Model(i), "/B", "P", "/C" }
+                }) ?? throw new CsiError("Could not launch design.");
+                var watch = Stopwatch.StartNew();
+                try
+                {
+                    Log($"Design {i + 1}/{input.plan.Length}, PID {p.Id}");
+                    while (!p.HasExited)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (watch.Elapsed.TotalSeconds >= timeout) throw new TimeoutException($"Batch {i + 1} exceeded {timeout}s");
+                        if (!p.WaitForExit(1000) && (int)watch.Elapsed.TotalSeconds % 15 == 0)
+                            Log($"Batch {i + 1}, elapsed {watch.Elapsed.TotalSeconds:F0}s, CPU {p.TotalProcessorTime.TotalSeconds:F0}s");
+                    }
+                    Require(p.ExitCode == 0, $"Batch {i + 1} exited with {p.ExitCode}");
+                    Require(File.Exists(Model(i)) && File.GetLastWriteTimeUtc(Model(i)) != modified,
+                        $"Batch {i + 1} did not save a new design.");
+                }
+                finally { if (!p.HasExited) { p.Kill(true); p.WaitForExit(10000); } }
+                results.Add(new Row
+                {
+                    ["batch"] = i + 1,
+                    ["seconds"] = watch.Elapsed.TotalSeconds,
+                    ["model"] = Model(i),
+                    ["combinations"] = input.plan[i].Keep.Count,
+                    ["assignments"] = input.plan[i].Demands
+                });
+            }
+            await Worker(c =>
+            {
+                for (int i = 0; i < input.plan.Length; i++)
+                {
+                    Open(c, i);
+                    Check(c, input.plan[i]);
+                    results[i]["verified"] = Results(c, name, input.types, input.cuts, Path.GetDirectoryName(Model(i))!);
+                    Log($"Verified batch {i + 1}");
+                }
+            });
+            Require(input.plan.SelectMany(p => p.Demands).ToHashSet().SetEquals(input.demands), "Incomplete demand coverage.");
+            var summary = new Row
+            {
+                ["source_file"] = input.path,
+                ["bridge"] = name,
+                ["output_directory"] = root,
+                ["batches"] = results,
+                ["unique_assignments"] = input.demands.Length,
+                ["station_sides"] = input.cuts.Count,
+                ["coverage_verified"] = true,
+                ["scope"] = "Last saved BDB. Separate envelopes only. Completion does not establish structural adequacy or equivalence to one design run."
+            };
+            File.WriteAllText(Path.Combine(root, "summary.json"), JsonSerializer.Serialize(summary));
+            return summary;
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            throw new CsiError($"Unverified design in {root}: {e.Message}", CsiErrorCode.VERIFICATION_FAILED);
+        }
+    }
+}

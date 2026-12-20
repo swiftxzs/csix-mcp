@@ -86,6 +86,7 @@ public sealed class CsiBridgeCom : IDisposable
     private object? _program;
     private object? _model;
     private bool _startedHere;
+    private RegistrationGuard? _registration;
     private int? _pid;
     private PluginInstanceInfo? _activePlugin;
     private NamedPipeClientStream? _pipeClient;
@@ -767,7 +768,15 @@ public sealed class CsiBridgeCom : IDisposable
 
     public InvokeResult Checked(string path, object? args = null)
     {
-        var result = Invoke(path, args);
+        // CSiBridge 27 and ETABS 22 treat an explicit filename as Save As even for the active EDB.
+        // That clears the lock, finished cases and .Y_ sidecar. Keep new files and
+        // intentional Save As operations on the normal explicit path.
+        bool inPlace = (ProductCfg.IsEtabs || ProductCfg.IsBridge) && path == "File.Save" &&
+            args is Dictionary<string, object?> save && save.GetValueOrDefault("FileName") is string destination &&
+            Path.IsPathFullyQualified(destination) && destination.EndsWith(FileExt, StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(destination) &&
+            string.Equals(destination, ModelFile(), StringComparison.OrdinalIgnoreCase);
+        var result = Invoke(path, inPlace ? new object?[] { "" } : args);
         if (result.Ret is int code && code != 0)
             throw new CsiError($"{result.Function} returned {code} (nonzero means failure)");
         if (ProductCfg.IsEtabs && path is "File.OpenFile" or "File.Save" &&
@@ -857,6 +866,7 @@ public sealed class CsiBridgeCom : IDisposable
         if (!Units.TryGetValue(units, out var unitCode))
             throw new CsiError($"Unknown units {units}");
 
+        var registration = visible ? null : RegistrationGuard.Capture(ProductCfg);
         var h = GetHelper();
         object? obj;
         if (!string.IsNullOrWhiteSpace(programPath))
@@ -896,6 +906,7 @@ public sealed class CsiBridgeCom : IDisposable
         var sapModelProp = OapiType.GetProperty("SapModel")!;
         _program = obj;
         _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
+        _registration = registration;
         _startedHere = true;
         _pid = null;
         // ETABS exposes a parameterless ApplicationStart. Apply the requested
@@ -914,7 +925,8 @@ public sealed class CsiBridgeCom : IDisposable
         {
             if (!_startedHere)
                 throw new CsiError("This instance was attached, not started here : close it from the GUI");
-            OapiType?.GetMethod("ApplicationExit")?.Invoke(_program, [false]);
+            var result = OapiType!.GetMethod("ApplicationExit")!.Invoke(_program, [false]);
+            if (result is int code && code != 0) throw new CsiError($"ApplicationExit returned {code}");
             closed = true;
         }
         else if (_activePlugin is not null && closeApp)
@@ -929,9 +941,12 @@ public sealed class CsiBridgeCom : IDisposable
         _startedHere = false;
         _pid = null;
         ResetModelSession();
+        var registration = _registration;
+        _registration = null;
 
         return new Dictionary<string, object?>
         {
+            ["plugin_registration"] = closed ? registration?.Restore() : null,
             ["disconnected"] = true,
             ["application_closed"] = closed
         };

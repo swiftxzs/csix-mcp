@@ -7,6 +7,37 @@ using System.Text.Json.Nodes;
 
 internal static class EngineeringChecks
 {
+    static void BatchChecks()
+    {
+        static void Reject(Action action)
+        {
+            try { action(); }
+            catch (CsiError) { return; }
+            throw new Exception("Expected unsafe batch to be rejected");
+        }
+        BridgeBatches.Member[] graph = [new("Group","Child","Combo","1","Envelope"),
+            new("Child","DEAD","Static","1,25","Linear"),new("Unused","Wind","Static","1","Linear")];
+        BridgeBatches.Demand[] sets = [new("Flex","A","Group"),new("Flex","B","Child"),new("Stress","A","Child")];
+        var plan = BridgeBatches.Plan(sets, graph, 1);
+        Check(plan.Length == 2 && plan[0].Keep.SetEquals(["Group","Child"]) &&
+            plan[1].Keep.SetEquals(["Child"]) && plan.All(p => p.Demands.Length == 2) &&
+            plan.SelectMany(p => p.Demands).ToHashSet().SetEquals(sets), "Batch dependencies and service coverage");
+        var many = Enumerable.Range(1,48).Select(i => new BridgeBatches.Demand("Flex", i.ToString(), "Group")).ToArray();
+        Check(BridgeBatches.Plan(many, graph, 8) is { Length: 6 } parts &&
+            parts.All(p => p.Demands.Length == 8), "Precast partition size");
+        Reject(() => BridgeBatches.Plan(sets, [graph[0]], 1));
+        Reject(() => BridgeBatches.Plan(sets, [graph[0],new("Child","Group","Combo","1","Envelope")], 1));
+        Reject(() => BridgeBatches.Plan([..sets,sets[0]], graph, 1));
+        Reject(() => BridgeBatches.Plan(sets, graph, 0));
+        HashSet<BridgeBatches.Cut> cuts = [new("12","Before"),new("12","After")];
+        Dictionary<string,object?> Row(string side, string code = "0") => new()
+            { ["Station"]="12",["Location"]=side,["Status"]=code,["DesReqName"]="Flex" };
+        BridgeBatches.ValidateCoverage([Row("Before"), Row("After")], ["Flex"], cuts, true);
+        Reject(() => BridgeBatches.ValidateCoverage([Row("Before"),Row("Before")], ["Flex"], cuts, true));
+        Reject(() => BridgeBatches.ValidateCoverage([Row("Before"),Row("After","53")], ["Flex"], cuts, true));
+        Reject(() => BridgeBatches.ValidateCoverage([Row("Before")], ["Flex"], cuts, false));
+    }
+
     // No vendor helper, process, model file or license. Exercise the same reflection and STA path.
     private interface IAnalysis
     {
@@ -41,8 +72,16 @@ internal static class EngineeringChecks
         IInventory Lane { get; }
     }
 
-    private sealed class Model : IAnalysis, ISelection, IResults, IInventory
+    private interface IFile
     {
+        int Save(string FileName = "");
+    }
+
+    private sealed class Model : IFile, IAnalysis, ISelection, IResults, IInventory
+    {
+        public IFile File => this;
+        public string? Saved;
+        public int Save(string FileName = "") { Saved = FileName; return 0; }
         public IAnalysis Analyze => this;
         public IResults Results => this;
         public ISelection Setup => this;
@@ -148,6 +187,7 @@ internal static class EngineeringChecks
             new(){["A"]=[true,true,true,false,false,false]},0.001,10))!;
         Check((int)topology["duplicate_count"]! == 1 && (int)topology["component_count"]! == 2 &&
             (int)topology["coincident_count"]! == 1 && (int)topology["isolated_count"]! == 1, "Topology fixtures");
+        BatchChecks();
         Check(BridgeDemands.NeedsSteelSets("StICompStrength") && BridgeDemands.NeedsSteelSets("StUCompService") &&
             !BridgeDemands.NeedsSteelSets("PCCompFlexure"), "Steel demand sets must not be required for precast requests");
         var members = new[] { ("A", "B", "Combo", "1"), ("B", "A", "Combo", "1"),
@@ -184,6 +224,14 @@ internal static class EngineeringChecks
                 Capabilities.Lookup(product.Namespace, "cFrameObj", "GetUnreviewed") == Access.Managed &&
                 Capabilities.Lookup(product.Namespace, "cAnalyze", "RunAnalysis") == Access.Execute &&
                 Capabilities.Lookup(product.Namespace, "cFrameObj", "Delete") == Access.Destructive, "Registry");
+            var active = Path.GetFullPath(Path.Combine(root,"save-test"+product.FileExt));
+            File.WriteAllText(active, "fixture");
+            fake.Filename = active;
+            await com.Sta.RunAsync(() => com.Checked("File.Save",new Dictionary<string,object?> { ["FileName"]=active }));
+            Check(fake.Saved==(product.IsEtabs || product.IsBridge ? "" : active), "Wrong same-file save mode");
+            var saveAsTarget = active + product.FileExt;
+            await com.Sta.RunAsync(() => com.Checked("File.Save",new Dictionary<string,object?> { ["FileName"]=saveAsTarget }));
+            Check(fake.Saved==saveAsTarget, "Save As target was lost");
             fake.Filename = product.IsEtabs ? null : "(Untitled)";
             Check((string?)JsonNode.Parse(await Call("status", "{}", true))!["model_file"] == "", "Untitled label treated as a path");
             await Call("snapshot_model_state", "{}", true);
@@ -228,6 +276,14 @@ internal static class EngineeringChecks
             foreach (var ext in product.AllExtensions.Split(',', StringSplitOptions.TrimEntries).Skip(1))
                 await PlanFile("open_model", planned + ext, true);
             await Call("run_analysis", "{}", false);
+            if (product.IsBridge)
+            {
+                var denied = await Call("run_bridge_design_batches", """{"name":"BOBJ1"}""", false);
+                Check(denied.Contains("confirm_execution"), "Design must require explicit execution confirmation");
+                var preview = JsonNode.Parse(await Call("batch_execute",
+                    """{"plan_only":true,"steps":[{"tool":"run_bridge_design_batches","args":{"name":"BOBJ1"}}]}""", true))!;
+                Check((int)preview["plan"]![0]!["risk"]! == 3, "Wrong batch design risk");
+            }
             await Call("set_model_locked", """{"locked":false}""", false);
             await Call("open_model", """{"path":"x","confirm_destructive":true}""", false);
             await Call("set_units", """{"units":"kip_ft_F","expected_units":"kip_ft_F"}""", false);

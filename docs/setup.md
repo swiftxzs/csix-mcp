@@ -40,7 +40,7 @@ Run these commands from an extracted release. The doctor reads the current Windo
 .\install.ps1 -PluginsOnly -Product all
 ```
 
-Add `-UnhidePlugins` to explicitly restore visibility. Plugin-only mode leaves MCP client settings untouched. Run the doctor again after the next application shutdown. In live tests, hidden ETABS 22 sessions could discard the entry and SAP2000 27 could reset the discovery flag. The test harness attempts to restore previously valid registrations when the application exits and unrelated plugin records are unchanged. The installer does not keep a background process running to rewrite preferences.
+Add `-UnhidePlugins` to explicitly restore visibility. Plugin-only mode leaves MCP client settings untouched. Run the doctor again after the next application shutdown. In live tests, hidden ETABS 22 sessions could discard the entry and SAP2000 27 could reset the discovery flag. Version 2.4.1 moves registration recovery from the test harness into the gateway for [hidden sessions it starts and closes](verification.md#live-checks-for-this-release). The installer does not keep a background process running to rewrite preferences.
 
 ETABS 22 uses plugin record version 1. SAP2000 27 and CSiBridge 27 use version 2. If an older installation lost the ETABS menu item after restart, rerun setup while ETABS is closed.
 

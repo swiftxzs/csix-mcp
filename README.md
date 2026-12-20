@@ -118,7 +118,7 @@ Do not start CSI applications or open models.
 
 #### 2. Download and check the files
 
-Download [csix-v2.4.0-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.4.0/csix-v2.4.0-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
+Download [csix-v2.4.1-win-x64.zip](https://github.com/swiftxzs/csix-mcp/releases/download/v2.4.1/csix-v2.4.1-win-x64.zip). Right-click the ZIP, select **Extract All**, and choose a permanent folder. The installer records that location. Keep the files together.
 
 Open the extracted folder that contains `install.ps1`, `README.md` and the `csix` folder. Click the File Explorer address bar, type `powershell` and press **Enter**. Paste the line for your product.
 
@@ -128,7 +128,7 @@ Open the extracted folder that contains `install.ps1`, `README.md` and the `csix
 .\csix\csix.exe --product etabs     --profile full --selftest
 ```
 
-Look for `"version": "2.4.0"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
+Look for `"version": "2.4.1"` and `"headless_mcp_handshake_ok": true`. That confirms the server can answer a client. If `available` is `false`, the server could not load the local CSI programming interface. Check the selected product and its installation before opening a model. The self-test does not check a license or run a solver.
 
 #### 3. Connect your chat client
 
@@ -165,7 +165,15 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
-## What changed in v2.4.0
+## What changed in v2.4.1
+
+**Run long concrete bridge checks in smaller batches.** The new `run_bridge_design_batches` tool works on copies of your last saved CSiBridge model. It keeps the full bridge length, splits the demand sets and retains the load combinations each group needs. [See the workflow and limits](docs/verification.md#batched-superstructure-design).
+
+> Check that the saved bridge BOBJ1 is ready for design. Show me the path, units and demand assignments. Ask before running the batches. Afterwards, report missing station results and the folder containing each design.
+
+**Keep solved models intact when saving.** CSiBridge and ETABS now use the current file for in-place saves. The gateway also [checks plugin registration](docs/setup.md#plugin-registration) after closing eligible hidden sessions it started.
+
+### Structural inspection introduced in v2.4.0
 
 **Inspect the structure before solving it.** All three products gain 12 read-only tools. Start with a question like “Which joints are disconnected from the frame and slab model? Show coordinates and support conditions. Don’t edit anything.”
 
@@ -189,7 +197,7 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The gateway and all three plugins ship at `2.4.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The gateway and all three plugins ship at `2.4.1`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -228,18 +236,20 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 
 [Browse all 11 toolsets and their access levels →](docs/tools.md)
 
-## CSiBridge design limitations
+## CSiBridge design coverage and limitations
+
+For box, tee and precast I bridges, use the **full** or **analysis** profile and set `--tool-timeout-sec 1800` for the whole operation. Allow enough time in the client too. Save the analyzed model first. Each batch produces a separate BDB and result tables. **Coverage verified** means that all requested groups and station sides produced results. It does not certify the structure or create a combined governing envelope.
 
 **Check each design request separately.** Composite steel I-girder bridges require `generate_nllc: true` in `generate_default_bridge_loads` so CSiBridge generates staged non-composite (`Mdnc`) dead-load cases. These results cover temporary CSiBridge 27.1.0 models. A time limit leaves the request unverified.
 
 | Model | What completed | What remains unverified |
 | --- | --- | --- |
-| 24 m steel I-girder (`generate_nllc: true`) | Analysis (10 cases) + **Strength and Service design returned status 4** with all 11 AASHTO LRFD 2020 result tables | Establishes execution and output retrieval; structural adequacy still requires engineering review. |
+| 24 m steel I-girder (`generate_nllc: true`) | Analysis (10 cases) + **Strength and Service design returned status 4** with all 11 AASHTO LRFD 2020 result tables | Structural adequacy requires engineering review. |
 | 24 m steel U-girder | Strength and Service returned status 4 with all nine expected tables | Other sections, codes and custom staging need separate checks. |
-| 24 m precast I-girder | Staged analysis, numbered demand sets and moving-load cuts | Native design exceeded 125 seconds. |
-| 12 m concrete flat slab (earlier fixture) | Flexure, shear and service-stress requests returned status 4 with result tables | Establishes execution and output retrieval; structural adequacy still requires engineering review. |
-| 24 m concrete box girder | Moving-load analysis and earlier service-stress results | Separate strength flexure and shear runs each exceeded 100 seconds. The earlier combined run exceeded 30 minutes. |
-| 24 m concrete tee beam | Analysis | Native AASHTO LRFD 2020 design exceeded 105 seconds. |
+| 24 m precast I-girder | Staged analysis and six design batches covering 104 request and demand-set pairs | Earlier unsplit design exceeded 125 seconds. |
+| 12 m concrete flat slab (earlier fixture) | Flexure, shear and service-stress requests returned status 4 with result tables | Structural adequacy requires engineering review. |
+| 24 m concrete box girder | Five batches covered all 14 request and demand-set pairs | Earlier unsplit design exceeded 30 minutes. |
+| 24 m concrete tee beam | Five batches covered all 14 request and demand-set pairs | Earlier unsplit design exceeded 105 seconds. |
 
 The [regression checks](docs/verification.md#live-solver-regression-tests) require status 4 for every expected request and nonempty result tables. Inspect individual messages in **Bridge Super Design – Design Result Status** before relying on the outputs.
 
@@ -255,11 +265,11 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 69 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 70 |
 | SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 59 |
 | ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 60 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 59 shared tools. CSiBridge adds ten bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The totals include 59 shared tools. CSiBridge adds eleven bridge tools and ETABS adds `stories`. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 
@@ -276,7 +286,7 @@ These are the versions used in earlier model tests. Other releases may expose di
 | ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.4.0 ZIP includes all three plugins built at v2.4.0. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
+> The v2.4.1 ZIP includes all three plugins built at v2.4.1. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 

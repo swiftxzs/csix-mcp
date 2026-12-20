@@ -417,6 +417,18 @@ public static class CsiBridgeTools
             })
         });
 
+        server.AddTool(new McpToolDef
+        {
+            Name = "run_bridge_design_batches", Toolset = "bridge",
+            Description = "Run concrete box, tee or precast I design on temporary copies of the last saved single-bridge BDB. Requires confirm_execution and finished analysis. Allow 1800s tool timeout. Separate envelopes, no structural pass verdict.",
+            InputSchema = SchemaBuilder.Object(new()
+            {
+                ["name"] = Str("Exact bridge object name"),
+                ["batch_timeout_sec"] = SchemaBuilder.Int("Deadline per native design, 1..3600 seconds, default 300")
+            }, ["name"]),
+            Handler = args => BridgeBatches.Run(com, RequireStr(args,"name"), (int?)args["batch_timeout_sec"] ?? 300)
+        });
+
         foreach (var tool in new[] { "audit_bridge_demands", "validate_bridge_design" })
         {
             server.AddTool(new McpToolDef

@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The v2.4.0 `full` profile includes 59 shared tools. CSiBridge adds ten bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
+The v2.4.1 `full` profile includes 59 shared tools. CSiBridge adds eleven bridge tools and ETABS adds `stories`. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -21,6 +21,7 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 | CSiBridge | `bridge` | `audit_bridge_demands` | RO |
 | CSiBridge | `bridge` | `bridge_summary` | RO |
 | CSiBridge | `bridge` | `validate_bridge_design` | RO |
+| CSiBridge | `bridge` | [`run_bridge_design_batches`](verification.md#batched-superstructure-design) | RW |
 | CSiBridge | `bridge` | `get_bridge_context` | RO |
 | CSiBridge | `core` | `bridge_design_codes` | RW |
 | CSiBridge | `core` | `generate_default_bridge_loads` | RW |

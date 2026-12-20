@@ -48,7 +48,7 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
     internal Access Classify(McpToolDef tool, JsonObject a) => tool.Name switch
     {
         "call_api" => Capabilities.Inspect(com, a).Role,
-        "run_analysis" or "run_design" => Access.Execute,
+        "run_analysis" or "run_design" or "run_bridge_design_batches" => Access.Execute,
         "new_blank_model" or "new_bridge_model" or "open_model" => Access.Replace,
         "manage_checkpoints" when (string?)a["action"] == "restore" => Access.Replace,
         "manage_checkpoints" when (string?)a["action"] == "list" => Access.Read,
@@ -222,7 +222,13 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
             var result = await tool.Handler(a);
             after = await com.Sta.RunAsync(() =>
             {
-                if ((long?)before["model_revision"] == com.ModelRevision) com.BumpModelRevision();
+                if (name != "run_bridge_design_batches" && (long?)before["model_revision"] == com.ModelRevision)
+                {
+                    bool preserve = name == "save_model" && com.AnalyzedRevision == com.ModelRevision &&
+                        string.Equals(model, (string?)a["path"], StringComparison.OrdinalIgnoreCase) && com.IsModelLocked();
+                    com.BumpModelRevision();
+                    if (preserve) com.AnalyzedRevision = com.ModelRevision;
+                }
                 var state = State();
                 after = state;
                 if (name is "new_blank_model" or "new_bridge_model" &&

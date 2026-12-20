@@ -1,4 +1,4 @@
-# Engineering workflows in v2.4.0
+# Engineering workflows in v2.4.1
 
 [README](../README.md) · [Tool directory](tools.md) · [Guide audit](guide-audit.md)
 
