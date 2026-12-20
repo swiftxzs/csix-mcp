@@ -14,7 +14,7 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 
 ## Export bridge diagnostics from a retained job
 
-The v2.5.1 development tool `export_bridge_design_diagnostics` is available for CSiBridge in the full, analysis and results profiles. It reads local job evidence without connecting to CSI. Use `list_bridge_design_jobs` in the full or analysis profile to find an ID. For MCP, supply the single argument `job_id`. For PowerShell 7.3 or later, run the following from the build directory.
+The v2.5.1 tool `export_bridge_design_diagnostics` is available for CSiBridge in the full, analysis and results profiles. It reads local job evidence without connecting to CSI. Use `list_bridge_design_jobs` in the full or analysis profile to find an ID. For MCP, supply the single argument `job_id`. For PowerShell 7.3 or later, run the following from the build directory.
 
 ```powershell
 ./csix.exe --product csibridge --profile analysis cli list_bridge_design_jobs
@@ -23,6 +23,8 @@ $payload = @{ job_id = $jobId } | ConvertTo-Json -Compress
 ```
 
 Replace `$jobId` with the ID of an inactive job. Each invocation creates a new directory under that job and returns the JSON and CSV paths. The tool leaves model files untouched. A failed or cancelled job can contribute its verified prefix, with missing assignments listed in JSON. Active and uncertain jobs, empty prefixes, missing result fingerprints, changed tables and incompatible units are rejected. Older jobs without result hashes need a new run.
+
+The tool response and JSON include `withholding_reasons`. All exports list `unverified_governing_rules` and `unverified_bridge_precision`. Partial runs also list `incomplete_coverage`. Full assignment coverage alone cannot establish equivalence.
 
 **Read the evidence per batch.** Schema 1 keeps the native flexure extrema and associated resistance, service stress extrema and highest flagged shear D/C ratio with concurrent Vu, Mu, Nu and Vr. The tool never divides by resistance. Ties use exact displayed values. Identical repeated service controls share a JSON record with all source pointers. CSV emits one row per source. Text beginning with a spreadsheet formula marker is prefixed with an apostrophe in CSV. Use JSON for the original identifiers.
 

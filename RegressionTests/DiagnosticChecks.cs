@@ -63,6 +63,9 @@ internal static class DiagnosticChecks
             Check((bool?)report["combined_report"]==false && (bool?)report["coverage_verified"]==!partial &&
                 report["missing_assignments"]!.AsArray().Count==(partial?1:0),"Diagnostic scope");
             var controls=report["controls"]!.AsArray();
+            var reasons=report["withholding_reasons"]!.AsArray().Select(x=>x!.ToString()).ToArray();
+            Check(reasons.Contains("unverified_bridge_precision") && reasons.Contains("unverified_governing_rules")
+                && reasons.Contains("incomplete_coverage")==partial,"Incorrect reporting restrictions");
             Check(controls.Count==(partial?2:4),"Unexpected control count");
             var min=controls.First(c=>(string?)c!["Location"]!["Field"]=="DemandMin")!;
             Check((double)min["Value"]! == -4 && (double)min["Associated"]!["ResistNeg"]! == 0 &&

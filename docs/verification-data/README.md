@@ -167,3 +167,19 @@ For revision tools supply `before` and `after` objects with `revision`, `units`,
 Rebuild the gateway and restart the MCP client to refresh discovery. Existing synchronous batches remain available. For background design run analysis, save in place and call `start_bridge_design_job`. Use the returned ID with `get_bridge_design_job`. Confirm execution explicitly when starting, cancelling or resuming. A cancellation request requires subsequent confirmation of the terminal state. A resume creates a new job ID. Manifests without retained result hashes, unresolved processes, a changed source inventory, or a different partition plan cannot supply reusable batches. Keep older evidence for inspection and start a fresh job when it cannot be reused.
 
 On the box fixture, cancellation during batch 2 left batch 1 verified. A second observer process read the replacement manifest. The replacement reused batch 1, ran batches 2 through 5 and verified all five in 223 seconds. The source BDB stayed byte-identical. This tests observer reconnection while the source gateway remains available. Crash recovery from an unknown native state is still blocked.
+
+## v2.5.1 independent control audit
+
+The [audit summary](control-audit.json) records nine reduced comparisons. A separate Python implementation read the retained CSI table exports and checked their SHA-256 hashes against the matrix. It compared 12,576 per-batch source traces in each export format, including row number, location, controlling assignment, step, tie count and concurrent values. The replay uses decimal arithmetic on the displayed strings, including decimal commas and exponents. It selects signed minima and maxima and uses the native shear controller flag. It does not recalculate CSI design equations.
+
+All 5,856 displayed primary values agreed with the uninterrupted runs. Of these, 4,698 had identical control sets, 1,146 included additional ties and 12 had different controls in the size-2 box comparison. The replay compares the set, combination, step and concurrent fields together. Zero resistance remains a reported value. No ratio is inferred from it.
+
+The existing alternate-unit summaries record 2,110 differences in 3,000 normalized observations. These counts come from the unit evidence files. The replay did not rerun CSI. No published bridge equivalence precision was established for these fixtures. Exact displayed matches remain provisional. The [three unavailable references](slow-bridge-runs.md) are excluded. Combined reporting remains disabled.
+
+To reproduce on the original Windows validation host, use Python 3.11 or newer and a Release build. The script reads retained jobs in `%LOCALAPPDATA%\csix\bridge-jobs` and searches `%TEMP%\csix-uninterrupted-*` for reference exports by hash. Pass `--references DIR` to change the parent directory. The gateway creates fresh diagnostic directories in the jobs. The script writes the summary to stdout only after all comparisons pass.
+
+```powershell
+python RegressionTests/audit_controls.py dist/finish251/csix.exe
+```
+
+The offline `--verify-matrix docs/verification-data` check compares the committed audit to the recorded native hashes, comparison outcomes and unit counts. It requires no private models.

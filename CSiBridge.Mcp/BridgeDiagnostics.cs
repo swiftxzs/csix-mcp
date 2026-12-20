@@ -90,13 +90,15 @@ internal static class BridgeDiagnostics
         if (controls.Length==0) throw new InvalidDataException("No traceable controls.");
         int traces = controls.Sum(c=>c.Sources.Length);
         bool complete = state=="verified" && (bool?)job["coverage_verified"]==true;
+        var reasons = new List<string> { "unverified_governing_rules", "unverified_bridge_precision" };
+        if (!complete) reasons.Add("incomplete_coverage");
         var missing = planned.Except(covered).ToArray();
         string path = Path.Combine(root,"diagnostics-"+Guid.NewGuid().ToString("N"));
         string temp = path+".tmp";
         Directory.CreateDirectory(temp);
         try
         {
-            var report = new { schema_version=Version, job_id=id, identity, job_state=state, verified_batches=verified,
+            var report = new { schema_version=Version, withholding_reasons=reasons, job_id=id, identity, job_state=state, verified_batches=verified,
                 planned_batches=batches.Count, coverage_verified=complete, combined_report=false, equivalence="unverified",
                 missing_assignments=missing, warning=Warning, controls };
             using (var stream=File.Create(Path.Combine(temp,"diagnostics.json")))
@@ -126,7 +128,7 @@ internal static class BridgeDiagnostics
             Directory.Delete(temp);
             throw;
         }
-        return new { schema_version=Version, job_id=id, verified_batches=verified, planned_batches=batches.Count,
+        return new { schema_version=Version, withholding_reasons=reasons, job_id=id, verified_batches=verified, planned_batches=batches.Count,
             coverage_verified=complete, combined_report=false, verification=Status, warning=Warning,
             missing_assignments=missing.Length, controls=controls.Length, traces, json=Path.Combine(path,"diagnostics.json"), csv=Path.Combine(path,"diagnostics.csv") };
     }

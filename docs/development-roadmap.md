@@ -1,6 +1,6 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v2.5.0 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.4.4 package predates these changes.
+**Current baseline** - v2.5.1 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
 
 **Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
@@ -9,7 +9,8 @@
 | v2.4.3 | Source integrity and numerical coverage | Completed |
 | v2.4.4 | Interruption recovery | Completed |
 | v2.5.0 | First published reference comparisons and bridge partition tests | Implemented, bridge equivalence unverified |
-| v2.5.1 and later patches | Traceable governing results, force envelopes and revision comparisons | High |
+| v2.5.1 | Traceable per-batch controls | Implemented, combined reporting withheld |
+| Later v2.5.x patches | Force envelopes and revision comparisons | High |
 | v2.6.0 and later patches | Resumable jobs, staged construction and product-specific diagnostics | High |
 | v2.7.x | Selection, visual inspection, quantities, reporting and validated scope expansion | Medium |
 | v2.8.x | Reviewed workflow suggestions, caching, benchmarks and response size | Medium |
@@ -129,7 +130,7 @@ The [v2.5.0 comparison matrix](verification-data/README.md#additional-partition-
 **Dependency** — Enable combined reporting only for result families and configurations that passed the v2.5.0 comparisons.
 
 - [x] Preserve concurrent demand and resistance, exact displayed ties and distinct combinations in [per-batch diagnostics](tools.md#export-bridge-diagnostics-from-a-retained-job). Deduplicate repeated service assignments while retaining all source references.
-- [ ] Independently validate cross-batch governing rules and precision before enabling any combined report.
+- [x] [Independently test cross-batch governing rules and displayed precision](verification-data/README.md#v251-independent-control-audit). The evidence failed the equivalence gate. Keep combined reports disabled until governing identities and precision are verified.
 - [x] Trace every control to its request, demand set, combination, station, side, girder, applicable section point, units, batch, file, table and source row. Include verification status.
 - [x] Export versioned JSON and spreadsheet-safe CSV. Keep native BDBs separate. For incomplete comparisons, provide clearly labeled diagnostic results and withhold the combined report.
 

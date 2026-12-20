@@ -132,6 +132,11 @@ internal static class ReleaseEvidence
         var sizes=new HashSet<int>();
         var measuredSizes=new HashSet<int>();
         var files=Directory.GetFiles(root,"bridge-*.json");
+        var audit=JsonNode.Parse(File.ReadAllBytes(Path.Combine(root,"control-audit.json")))!;
+        var runs=audit["runs"]!.AsArray();
+        Require((int?)audit["schema_version"]==1 && (bool?)audit["combined_report"]==false &&
+            (string?)audit["basis"]=="provisional_exact_displayed_decimal" && runs.Count==9,
+            "Invalid independent control audit");
         var entries=files.Select(path=>JsonNode.Parse(File.ReadAllBytes(path))!).ToList();
         foreach(var entry in entries)
         {
@@ -159,6 +164,12 @@ internal static class ReleaseEvidence
                 entry["reference_sha256"]?.ToString().Length==64 && entry["cuts"]!.AsArray().Count==8 &&
                 (string?)entry["order"] is "original" or "reverse","Missing reference provenance");
             var csv=Path.ChangeExtension(files[entries.IndexOf(entry)],".csv");
+            var replay=runs.Single(r=>(string?)r!["matrix"]==Path.GetFileNameWithoutExtension(csv))!;
+            var hashes=entry["batches"]!.AsArray().Select(b=>(string)b!["sha256"]!)
+                .Prepend((string)entry["reference_sha256"]!);
+            Require(JsonNode.DeepEquals(replay["native_sha256"],JsonSerializer.SerializeToNode(hashes)) &&
+                JsonNode.DeepEquals(replay["counts"],entry["counts"]) && (int?)replay["traces"]>0,
+                "Independent replay differs from bridge evidence");
             Require(BridgeEvidence.Hash(csv)==(string?)entry["observations_sha256"],"Observation checksum mismatch");
             using var parser=new TextFieldParser(csv);
             parser.SetDelimiters(",");
@@ -241,6 +252,9 @@ internal static class ReleaseEvidence
                 fields.All(f=>(int?)f!["rows"]>0 && (int?)f["display_differences"]>=0 &&
                     (int?)f["display_differences"]<=(int?)f["rows"] && (double?)f["max_absolute_delta"]>=0),
                 "Invalid alternate unit evidence for "+family);
+            foreach(string key in new[]{"rows","display_differences"})
+                Require((int?)audit["unit_checks"]?[slug]?[key]==fields.Sum(f=>(int)f![key]!),
+                    "Unit precision audit mismatch");
             Require(subset.Any(e=>(string?)e["order"]=="original" && (int?)e["partition_size"]==(family=="PCComp"?8:1)) &&
                 subset.Any(e=>(string?)e["order"]=="reverse"),"Missing production or reordered run for "+family);
         }

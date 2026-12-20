@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "basis": "provisional_exact_displayed_decimal",
+  "combined_report": false,
+  "unit_checks": {
+    "box": {
+      "rows": 912,
+      "display_differences": 560
+    },
+    "precast": {
+      "rows": 1176,
+      "display_differences": 966
+    },
+    "tee": {
+      "rows": 912,
+      "display_differences": 584
+    }
+  },
+  "runs": [
+    {
+      "matrix": "bridge-box-reverse",
+      "native_sha256": [
+        "C955CC758C6CA6C5A9330833E33EB812D7871B84622753A3DD376C0C55942337",
+        "30D050641BD4011791F4373C468EE8C1112064383146E7B4703B964583186B82",
+        "3E539F47371DFAD90CEDD1C2A145AF0265C91DE728C0CA79F333C7BC98AAA0C0"
+      ],
+      "traces": 960,
+      "counts": {
+        "provisional_additional_ties": 162,
+        "provisional_equal": 318
+      }
+    },
+    {
+      "matrix": "bridge-box-s2",
+      "native_sha256": [
+        "6510AED636980BF9F8771AAE23BC265E0D84F1AE2DFA41E0B8AC0801F01EDBC0",
+        "5828716C8DC4C78E45D0004EB18CEE79ECFEFB142D6572EC25C9DAA1AC70C21B",
+        "3A84E1AFB475CC917B988202BDE2FD8B7B44A3CB6AA31865939DE02AF9DBEF4B"
+      ],
+      "traces": 960,
+      "counts": {
+        "provisional_additional_ties": 150,
+        "provisional_control_difference": 12,
+        "provisional_equal": 318
+      }
+    },
+    {
+      "matrix": "bridge-box",
+      "native_sha256": [
+        "C955CC758C6CA6C5A9330833E33EB812D7871B84622753A3DD376C0C55942337",
+        "DB8068C5BEE7007B0EDB869738CB7E7580863A02207C2626A8505DA29DD397D5",
+        "24DFB855B24F973F64BB7548EA091372FB89823F5DD55326911F524EF6B3DB71"
+      ],
+      "traces": 960,
+      "counts": {
+        "provisional_additional_ties": 162,
+        "provisional_equal": 318
+      }
+    },
+    {
+      "matrix": "bridge-precast-reverse",
+      "native_sha256": [
+        "6E6F79BE8F2042EBDFE5A03B8B61424885AB833F0911A88E8F97FC4703E85638",
+        "9E0A00351C345C1353B490ECCD6DAD408941EAFD80C95E1E26D5B6A0BE5A3155",
+        "04FD5A405605B656A83DC3CA8FDE36F08BE41DF3A67564BFEBEB7A3561F90189"
+      ],
+      "traces": 1728,
+      "counts": {
+        "provisional_additional_ties": 8,
+        "provisional_equal": 856
+      }
+    },
+    {
+      "matrix": "bridge-precast-s4",
+      "native_sha256": [
+        "D63E5CB57F2F324D722CF1CDC969C5FE6C9E13867A2348D6443E5B3C1AF8B853",
+        "45D9A8BAE07D1DF1789AEEDAD71A7714189ADA00C92D4EDEFCC37DCD70F3E71F",
+        "DA35B5B29FDFB3DF093F295415257E5E598540C7FD087B4D0918DF70614CB4F5",
+        "B094A388A61606B72C880E45D457CE7AFB1170F792E836902F36569BEF2FA8E7"
+      ],
+      "traces": 2592,
+      "counts": {
+        "provisional_additional_ties": 354,
+        "provisional_equal": 510
+      }
+    },
+    {
+      "matrix": "bridge-precast-s8",
+      "native_sha256": [
+        "D63E5CB57F2F324D722CF1CDC969C5FE6C9E13867A2348D6443E5B3C1AF8B853",
+        "4EFE2741866EE5CC83CED2FD438EB38A39940F90FCB0490BE34DA69BF49A6E84",
+        "E73E955CEDD8343200B444EF8CC4333090300F1835B1E342B9732268721CE832"
+      ],
+      "traces": 1728,
+      "counts": {
+        "provisional_additional_ties": 8,
+        "provisional_equal": 856
+      }
+    },
+    {
+      "matrix": "bridge-precast",
+      "native_sha256": [
+        "6E6F79BE8F2042EBDFE5A03B8B61424885AB833F0911A88E8F97FC4703E85638",
+        "E4360B655886666326C839CD449F78D84E4DF3C9DBF670C324B7334F6F9A2BDF",
+        "89A808D848011D873239DB6227B3C46C88FE46353901AC6183DD505BEC75AA76"
+      ],
+      "traces": 1728,
+      "counts": {
+        "provisional_additional_ties": 8,
+        "provisional_equal": 856
+      }
+    },
+    {
+      "matrix": "bridge-tee-reverse",
+      "native_sha256": [
+        "73FD4332EE2D6D23448C5F15AB6D07205F3EB85BB07752E20C3DF346F37B9310",
+        "149526C9FDEEC3A1A59D513C0E20E8C79134DB57A47F4BB2746CAE0D4498CCAB",
+        "40976FC5F2B3EF902947B743EE32AEEBEFAC3DE16038280BB30A81D2CA44BAB8"
+      ],
+      "traces": 960,
+      "counts": {
+        "provisional_additional_ties": 147,
+        "provisional_equal": 333
+      }
+    },
+    {
+      "matrix": "bridge-tee",
+      "native_sha256": [
+        "73FD4332EE2D6D23448C5F15AB6D07205F3EB85BB07752E20C3DF346F37B9310",
+        "F0FB5A0E32FED78B124DB7B5106774FE41B018FCE1EB05ED3B2D1BF7EA3EC369",
+        "9B347CD833E306B1BAB478C853846739FDE1E1959748AAF358930FAEB539C065"
+      ],
+      "traces": 960,
+      "counts": {
+        "provisional_additional_ties": 147,
+        "provisional_equal": 333
+      }
+    }
+  ]
+}
