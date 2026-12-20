@@ -155,7 +155,7 @@ foreach ($product in 'csibridge','sap2000','etabs') {
 | --- | --- |
 | `minimal` | Read-only connection, model context, tables, results and API lookup |
 | `modeling` | Model editing, checkpoints and change review |
-| `analysis` | Analysis, design and result retrieval |
+| `analysis` | Analysis, design and result retrieval. CSiBridge also includes `save_model` and [bridge job management](verification.md#bridge-job-recovery). |
 | `results` | Results, tables, reports and model inspection |
 | `advanced` | Reflection, argument inspection, table editing, checkpoints and batches |
 | `full` | All tools available for the selected product |

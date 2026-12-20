@@ -278,6 +278,8 @@ internal static class EngineeringChecks
             await Call("run_analysis", "{}", false);
             if (product.IsBridge)
             {
+                var cleanup = await Call("cleanup_bridge_design_job", """{"job_id":"invalid"}""", false);
+                Check(cleanup.Contains("confirm_destructive"), "Cleanup requires explicit confirmation");
                 var denied = await Call("run_bridge_design_batches", """{"name":"BOBJ1"}""", false);
                 Check(denied.Contains("confirm_execution"), "Design must require explicit execution confirmation");
                 var preview = JsonNode.Parse(await Call("batch_execute",

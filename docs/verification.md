@@ -22,7 +22,7 @@ dotnet run --project RegressionTests -c Release
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.4.3-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.4.4-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity, the four DLL versions and commit, and installer and plugin registration checks in isolated profiles. The [audit](guide-audit.md) lists the remaining limits.
@@ -47,7 +47,7 @@ On the 24 m staged steel I bridge, all ten analysis cases finished. With two dec
 
 Use `run_bridge_design_batches` from a connected **CSiBridge** session with the `full` or `analysis` profile. This execution tool requires risk level 3 or higher. It launches additional CSI processes that need a license and local disk space. Use [long-run setup](setup.md#long-running-csibridge-designs) or set `--tool-timeout-sec 1800` and allow the client more time. The per-design deadline defaults to 300 seconds and accepts 1–3600. The gateway deadline covers the entire operation including setup and read-back.
 
-1. Update the bridge, save the BDB, call `run_analysis` and then `save_model` in place in the same gateway session. Version 2.4.3 requires this sequence even for a reopened solved model. Keep the matching analysis files beside it. Leave the model unchanged while the tool runs.
+1. Update the bridge, save the BDB, call `run_analysis` and then `save_model` in place in the same gateway session. Version 2.4.3 and later require this sequence even for a reopened solved model. Keep the matching analysis files beside it. Leave the model unchanged while the tool runs.
 2. Run `validate_bridge_design` and review the target, units and assignments. Use one bridge, exactly three enabled concrete box, tee or precast I requests (flexure, shear and service stress), combination-based demands, and both sides from bridge start to end. For precast, generate the staged cases. The tested code is AASHTO LRFD 2020.
 3. After approval, call the tool with the exact bridge object name. The following example uses MCP arguments.
 
@@ -59,7 +59,7 @@ The gateway records an in-memory inventory at the analyzed save. It hashes the B
 
 Before design, the gateway compares the inventory before and after copying, verifies the copy, checks the analysis lock and required cases, then compares bridge, installed build, design code, units, request types, demand sets, station sides and combination members and factors. It checks prepared files before each launch and requires changed BDB content and timestamp after native design.
 
-The gateway snapshots the saved BDB and analysis sidecars in a new `csix-design-*` temporary folder. Unsaved edits are excluded. It distributes sets across copies, targeting one set per concrete request or up to eight per precast request. Where a request has fewer sets than batches, the first set repeats so the request stays active. A maximum of 64 batches is supported. It removes unrelated combinations only on those copies, checks nested members and factors, then runs CSiBridge `/B P /C` sequentially.
+The gateway snapshots the saved BDB and analysis sidecars in a new per-user job folder. Unsaved edits are excluded. It distributes sets across copies, targeting one set per concrete request or up to eight per precast request. Where a request has fewer sets than batches, the first set repeats so the request stays active. A maximum of 64 batches is supported. It removes unrelated combinations only on those copies, checks nested members and factors, then runs CSiBridge `/B P /C` sequentially.
 
 Watch stderr or `progress.log` in the reported folder for the batch number, native PID, elapsed and CPU time. A native deadline stops the launched design process tree. A cancelled COM operation may still finish. Inspect the folder before retrying. Failed or incomplete runs must not be used as verified results.
 
@@ -76,6 +76,33 @@ dotnet run --project RegressionTests -c Release -- --batch-box csibridge
 dotnet run --project RegressionTests -c Release -- --batch-tee csibridge
 dotnet run --project RegressionTests -c Release -- --batch-precast csibridge
 ```
+
+### Bridge job recovery
+
+In v2.4.4 the gateway creates `%LOCALAPPDATA%\csix\bridge-jobs\<job_id>\job.json` after validating the input plan and before copying files. Jobs from older versions have no manifest. Keep this directory private. It contains model copies, local paths and engineering results.
+
+The minimum space check allows for the source snapshot, all batch copies and 64 MiB extra. Native outputs may require more. Check the CSI installation and license if startup fails. The gateway prepares copies together, then launches each native design and opens a separate CSI worker to verify its saved results before starting the next design.
+
+1. Call `list_bridge_design_jobs` with no arguments from a CSiBridge full or analysis gateway. If the original gateway is busy, use a separate gateway under the same Windows user. These tools require no CSI connection.
+2. Call `get_bridge_design_job` with the returned `job_id`. Inspect `active`, `phase`, `last_verified_batch`, native PID and exit code, and any failure. The compact response includes the full manifest path. The checksum detects accidental changes. A lost worker lease during an unfinished job or a gateway timeout with an outstanding worker produces `timeout_unknown`. Confirm CSI activity manually before retrying. Never infer termination from a gateway timeout.
+3. Review `progress.log` and each verified batch's `results.json`. Only a completed job with `coverage_verified` true establishes full coverage. A failed job can still contain verified batches. Restarting creates a new job and repeats work. Automatic resume is not available.
+4. Archive any BDBs you need. To remove unchanged recorded scratch models and sidecars, call `cleanup_bridge_design_job` with the exact `job_id` and `confirm_destructive` set to true. This requires risk level 4 or higher. Cleanup preserves JSON evidence, logs and unrelated files. Active jobs, uncertain state, unreadable manifests, linked paths and changed recorded files block cleanup. Check `cleaned_utc` before using saved model paths.
+
+The controlled test `dotnet run --project RegressionTests -c Release -- --batch-interrupt csibridge` sets a one-second native deadline on a disposable model. It checks the stopped process outcome, incomplete coverage and source bytes.
+
+### v2.4.4 recovery validation
+
+On 2026-12-20 CSiBridge 27.1.0.3731 completed 16 batches on the same three fixture types. Each job retained a versioned manifest and 24 successful status rows per batch. The saved output hashes matched the files after all workers closed.
+
+| Fixture | Verified batches | Native seconds | Job seconds | Other job time (s) | v2.4.3 other time (s, approximate) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Box | 5 | 367.9 | 498.9 | 131.0 | 59.3 |
+| Tee | 5 | 197.3 | 315.3 | 118.0 | 64.8 |
+| Precast | 6 | 383.8 | 519.6 | 135.8 | 68.1 |
+
+Other time includes preparation, hashing, startup, read-back and shutdown. Job timing starts at manifest creation. The earlier timings started at tool invocation. These single runs do not isolate licensing latency. Immediate verification took more time outside native design, but it preserved completed batches before the next process started.
+
+A one-second native deadline stopped a disposable box run. The gateway reported failure with exit code and job ID, retained the source bytes and returned incomplete coverage. Cleanup removed 153 recorded files while retaining an unrelated test file and diagnostics. Preparation and read-back interruption, storage limits, missing executables, license denial and manifest corruption are covered separately by offline tests.
 
 ### v2.4.3 development validation
 
@@ -194,7 +221,7 @@ After solving a modal case, call `modal_summary` with `{"cases":["Modal"]}` usin
 
 ## In-process plugins
 
-The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.3 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
+The [installer](setup.md#plugin-registration) registers the bundled plugins by default. If you extracted the v2.4.4 ZIP, skip the build commands. For source builds, use the gateway and plugins from the same checkout. Each plugin requires the .NET 8 Windows Desktop targeting pack and its matching local CSI API library.
 
 ```powershell
 dotnet build CSiBridge.Mcp -c Release

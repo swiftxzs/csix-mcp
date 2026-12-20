@@ -32,7 +32,7 @@ internal static class Program
         ["analysis"] = new(StringComparer.OrdinalIgnoreCase)
         {
             "health", "connect", "disconnect", "status", "preflight_check", "get_bridge_context",
-            "get_model_context", "verify_analysis", "list_load_patterns", "list_load_cases", "run_analysis", "run_design", "run_bridge_design_batches", "bridge_design_codes",
+            "get_model_context", "verify_analysis", "list_load_patterns", "list_load_cases", "run_analysis", "run_design", "run_bridge_design_batches", "get_bridge_design_job", "list_bridge_design_jobs", "cleanup_bridge_design_job", "bridge_design_codes",
             "get_results", "summarize_results", "stories", "modal_summary", "audit_bridge_demands", "validate_bridge_design", "get_bridge_super_cut_results", "get_bridge_substructure_results",
             "list_tables", "get_table", "audit_model", "report_task_result"
         },
@@ -176,6 +176,8 @@ internal static class Program
         if (toolTimeoutSec < 0) throw new ArgumentException("Invalid deadline");
         readOnly |= profile is "minimal" or "results" || maxRisk <= 1;
         var productCfg = ProductConfig.Resolve(productName);
+        if (productCfg.IsBridge && profile == "analysis")
+            profSet = new HashSet<string>(profSet!, StringComparer.OrdinalIgnoreCase) { "save_model" };
         Console.Error.WriteLine($"\n{productCfg.DisplayName} MCP / CLI Gateway (C# / .NET 10)");
         Console.Error.WriteLine($"Product : {productCfg.DisplayName} | Mode : {(readOnly ? "READ-ONLY" : "FULL")} | Profile : {profile} | Timeout : {toolTimeoutSec}s\n");
 
@@ -274,7 +276,7 @@ internal static class Program
         if (!server.TryGetTool(toolName, out _)) throw new ArgumentException("Unknown or disabled tool");
         var reply = await server.HandleToolsCallAsync(new JsonObject { ["name"] = toolName, ["arguments"] = parsed }, async () =>
         {
-            if (toolName is not ("configuration_doctor" or "connect" or "switch_target" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "inspect_api" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records" or "verify_ledger_integrity" or "save_baked_tool" or "delete_baked_tool")
+            if (toolName is not ("list_bridge_design_jobs" or "get_bridge_design_job" or "cleanup_bridge_design_job" or "configuration_doctor" or "connect" or "switch_target" or "health" or "status" or "list_available_targets" or "search_api" or "api_doc" or "inspect_api" or "list_manuals" or "list_baked_tools" or "get_report_history" or "get_change_records" or "verify_ledger_integrity" or "save_baked_tool" or "delete_baked_tool")
                 && (bool?)parsed["plan_only"] != true)
                 await com.Sta.RunAsync(() => com.Connect("attach"));
         });

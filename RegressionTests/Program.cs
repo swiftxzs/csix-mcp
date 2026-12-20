@@ -118,6 +118,7 @@ try
 
     await EngineeringChecks.Run(temp.FullName);
     BridgeEvidenceChecks.Run(temp.FullName);
+    BridgeJobChecks.Run(temp.FullName);
     await BudgetChecks.Run();
     await TestDeadlines();
     await TestRequests();

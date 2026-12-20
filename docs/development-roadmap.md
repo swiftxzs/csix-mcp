@@ -1,13 +1,13 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v2.4.3 adds input integrity and numerical coverage checks. The next planned release is v2.4.4. Future versions and tool names are proposals.
+**Current baseline** - v2.4.4 adds [job recovery](verification.md#bridge-job-recovery). The next planned milestone is v2.5.0.
 
 **Next decision** — Establish which saved inputs and results can be trusted before reusing them in comparisons, caches or reports. Two independent tests are needed. Published reference problems check numerical results against an external baseline. Uninterrupted CSiBridge runs check whether partitioning changes the governing result.
 
 | Target | Deliverable | Priority |
 | --- | --- | --- |
-| v2.4.3 | Source integrity and numerical coverage | Current |
-| v2.4.4 | Interruption recovery | Immediate |
+| v2.4.3 | Source integrity and numerical coverage | Completed |
+| v2.4.4 | Interruption recovery | Current |
 | v2.5.0 | First published reference comparisons and bridge partition tests | High |
 | v2.5.1 and later patches | Traceable governing results, force envelopes and revision comparisons | High |
 | v2.6.0 and later patches | Resumable jobs, staged construction and product-specific diagnostics | High |
@@ -86,10 +86,12 @@ The v2.4.1 tests above verified availability under the existing checks. The prop
 
 ### v2.4.4 · Preserve evidence and recover from interruptions
 
-- [ ] Write a versioned job manifest before preparation. Persist the plan, source identity, batch paths, process identity, elapsed time, exit code, failed step and verification outcome. Write updates atomically.
-- [ ] Track `pending`, `preparing`, `running`, `verifying`, `verified`, `failed`, `cancelled` and `timeout_unknown`. Report the job path and last verified batch even when the gateway times out. Distinguish confirmed process termination from a COM call that may still finish.
+- [x] Write a versioned job manifest before preparation. Persist the plan, source identity, batch paths, process identity, elapsed time, exit code, failed step and verification outcome. Write updates atomically.
+- [x] Track `pending`, `preparing`, `running`, `verifying`, `verified`, `failed`, `cancelled` and `timeout_unknown`. Report the job path and last verified batch even when the gateway times out. Distinguish confirmed process termination from a COM call that may still finish.
 - [ ] Benchmark immediate per-batch verification against the current final read-back pass. Measure CSI startup and license overhead. Prefer immediate verification when feasible and persist each verified result as soon as available.
-- [ ] Estimate scratch space before copying. Report insufficient storage, unavailable licenses and native startup failures with recovery steps. Limit explicit cleanup to inactive folders created by the job. Block cleanup while process ownership or activity is uncertain.
+- [x] Estimate scratch space before copying. Report insufficient storage, unavailable licenses and native startup failures with recovery steps. Limit explicit cleanup to inactive folders created by the job. Block cleanup while process ownership or activity is uncertain.
+
+**Local evidence** - [Recovery test results](verification.md#v244-recovery-validation) include per-batch read-back and native interruption. Startup and license time have not been isolated from the other overhead.
 
 **Release gate** — Interrupt preparation, native execution and read-back separately. Simulate disk exhaustion, license denial and failed startup. Verify that completed evidence survives, partial jobs never report complete coverage and cleanup preserves the source, unrelated files and other CSI sessions.
 

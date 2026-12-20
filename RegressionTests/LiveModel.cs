@@ -5,7 +5,7 @@ using System.Diagnostics;
 
 internal static class LiveModel
 {
-    internal static bool IsBridgeSuite(string suite) => suite is "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
+    internal static bool IsBridgeSuite(string suite) => suite is "--batch-interrupt" or "--batch-box" or "--batch-tee" or "--batch-precast" or "--bridge" or "--plugin" or "--design" or
         "--design-full" or "--design-slab" or "--design-steel" or "--design-u" or "--design-precast" or
         "--design-tee" or "--design-flexure" or "--design-shear" or "--audit-steel" or "--sample-box" or "--sample-tee" or "--sample-precast";
 
@@ -221,7 +221,28 @@ internal static class LiveModel
                 if (batches)
                 {
                     var bytes = File.ReadAllBytes(path);
+                    if (suite == "--batch-interrupt")
+                    {
+                        try { await Call("run_bridge_design_batches", new { name, batch_timeout_sec = 1 }); }
+                        catch (Exception ex) when (ex.Message.Contains("OPERATION_TIMEOUT"))
+                        {
+                            var hint = (string)JsonNode.Parse(ex.Message)!["recovery_hint"]!;
+                            var interruptedId = hint.Split(' ')[1].TrimEnd(',');
+                            var interrupted = await Call("get_bridge_design_job", new { job_id = interruptedId });
+                            if ((bool?)interrupted["coverage_verified"] != false || (string?)interrupted["state"] != "failed" ||
+                                (bool?)interrupted["active"] != false || interrupted["batches"]![0]!["exit_code"] == null ||
+                                !bytes.SequenceEqual(File.ReadAllBytes(path))) throw new Exception("Bad native timeout evidence");
+                            await Call("status");
+                            Console.WriteLine(hint);
+                            return;
+                        }
+                        throw new Exception("Expected native timeout");
+                    }
                     var report = await Call("run_bridge_design_batches", new { name });
+                    var job = await Call("get_bridge_design_job", new { job_id = (string)report["job_id"]! });
+                    if ((bool?)job["coverage_verified"] != true || (bool?)job["active"] != false ||
+                        (int?)job["last_verified_batch"] != report["batches"]!.AsArray().Count)
+                        throw new Exception("Missing completed job manifest");
                     Console.WriteLine(report);
                     if ((int?)report["schema_version"] != 2) throw new Exception("Missing batch evidence schema");
                     var savedSummary = JsonNode.Parse(File.ReadAllBytes((string)report["evidence"]!["summary_file"]!))!;

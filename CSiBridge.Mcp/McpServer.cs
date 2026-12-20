@@ -109,7 +109,7 @@ public sealed class McpServer
                 props["confirm_execution"] = SchemaBuilder.Bool("Confirm execution after review");
             if (tool.Name is "disconnect" or "manage_checkpoints" or "open_model" or "new_blank_model" or "new_bridge_model")
                 props["confirm_model"] = SchemaBuilder.Str("Active full path or UNSAVED for an empty model");
-            if (tool.Name is "disconnect" or "manage_checkpoints" or "open_model" or "new_blank_model" or "new_bridge_model" or "delete_baked_tool" or "edit_table" or "set_model_locked" or "update_bridge_object")
+            if (tool.Name is "disconnect" or "manage_checkpoints" or "open_model" or "new_blank_model" or "new_bridge_model" or "cleanup_bridge_design_job" or "delete_baked_tool" or "edit_table" or "set_model_locked" or "update_bridge_object")
                 props["confirm_destructive"] = SchemaBuilder.Bool("Confirm destructive operation after review");
             if (!tool.ReadOnly && tool.Toolset == "core")
             {
@@ -356,6 +356,7 @@ public sealed class McpServer
         bool acquired = false;
         bool reserved = false;
         Task? timedOutWorker = null;
+        var tracking = toolName == "run_bridge_design_batches" ? new BridgeJob.Tracking() : null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -394,6 +395,7 @@ public sealed class McpServer
             _toast?.NotifyStart(toolName);
             var result = await StaExecutor.WithDeadlineAsync(async () =>
             {
+                if (tracking != null) BridgeJob.Current.Value = tracking;
                 if (before != null)
                 {
                     Validate(tool, args);
@@ -402,7 +404,11 @@ public sealed class McpServer
                 }
                 return await InvokeToolInternalAsync(toolName, args);
             },
-                TimeSpan.FromSeconds(_options.ToolTimeoutSeconds), worker => timedOutWorker = worker);
+                TimeSpan.FromSeconds(_options.ToolTimeoutSeconds), worker =>
+                {
+                    timedOutWorker = worker;
+                    tracking?.Job?.GatewayExpired();
+                });
             bool failed = result is Dictionary<string, object?> map && map.GetValueOrDefault("ok") is false;
             var text = await SpillIfNeededAsync(toolName, JsonSerializer.Serialize(result, PrettyJsonOpts));
             if (acquired) _state = failed ? "failed" : "completed";
@@ -428,7 +434,7 @@ public sealed class McpServer
                 error_code = code,
                 tool = toolName,
                 message = SafeMessage(ex),
-                recovery_hint = hint
+                recovery_hint = tracking?.Job?.Hint ?? hint
             }, PrettyJsonOpts);
             // An exception may follow a partial write. Never silently retry that mutation.
             if (reserved)

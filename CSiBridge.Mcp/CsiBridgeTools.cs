@@ -429,6 +429,25 @@ public static class CsiBridgeTools
 
         server.AddTool(new McpToolDef
         {
+            Name = "list_bridge_design_jobs", Toolset = "bridge", ReadOnly = true,
+            Description = "List local bridge jobs, state and last verified batch without opening CSI.",
+            InputSchema = SchemaBuilder.Object(),
+            Handler = _ => Task.FromResult<object?>(BridgeJob.List())
+        });
+        foreach (string action in new[] { "get_bridge_design_job", "cleanup_bridge_design_job" })
+        {
+            bool cleanup = action == "cleanup_bridge_design_job";
+            server.AddTool(new McpToolDef
+            {
+                Name = action, Toolset = "bridge", ReadOnly = !cleanup,
+                Description = cleanup ? "Remove unchanged scratch models for an inactive job with confirm_destructive. Keep results and logs."
+                    : "Inspect a local job manifest, batch evidence and recovery instructions without opening CSI.",
+                InputSchema = SchemaBuilder.Object(new() { ["job_id"] = Str("Job ID from list_bridge_design_jobs") }, ["job_id"]),
+                Handler = a => Task.FromResult<object?>(cleanup ? BridgeJob.Cleanup(RequireStr(a, "job_id")) : BridgeJob.Inspect(RequireStr(a, "job_id")))
+            });
+        }
+        server.AddTool(new McpToolDef
+        {
             Name = "run_bridge_design_batches", Toolset = "bridge",
             Description = "Run concrete box, tee or precast I design on temporary copies of the last saved single-bridge BDB. Requires confirm_execution, run_analysis and an in-place save_model in this session. Allow 1800s tool timeout. Separate envelopes, no structural pass verdict.",
             InputSchema = SchemaBuilder.Object(new()

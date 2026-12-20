@@ -52,7 +52,7 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
         "new_blank_model" or "new_bridge_model" or "open_model" => Access.Replace,
         "manage_checkpoints" when (string?)a["action"] == "restore" => Access.Replace,
         "manage_checkpoints" when (string?)a["action"] == "list" => Access.Read,
-        "manage_checkpoints" or "delete_baked_tool" => Access.Destructive,
+        "manage_checkpoints" or "delete_baked_tool" or "cleanup_bridge_design_job" => Access.Destructive,
         "disconnect" when (bool?)a["close_app"] == true => Access.Replace,
         "connect" when (string?)a["mode"] == "start" => Access.Write,
         "bridge_design_codes" when !a.Any(p => p.Key.EndsWith("_code")) => Access.Read,
@@ -143,7 +143,7 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
         var role = Authorize(tool, a);
         string name = tool.Name;
         if (role <= Access.Read || name is "batch_execute" or "run_baked_tool" or "record_change"
-            or "save_baked_tool" or "delete_baked_tool" or "connect" or "save_checkpoint"
+            or "cleanup_bridge_design_job" or "save_baked_tool" or "delete_baked_tool" or "connect" or "save_checkpoint"
             || name == "manage_checkpoints" && role != Access.Replace)
             return await tool.Handler(a);
 
