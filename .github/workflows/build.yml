@@ -49,7 +49,7 @@ jobs:
 
       - name: Headless MCP Selftest (no CSI install required)
         run: |
-          $counts = @{ csibridge = 104; sap2000 = 86; etabs = 83 }
+          $counts = @{ csibridge = 105; sap2000 = 87; etabs = 85 }
           foreach ($product in $counts.Keys) {
             $exe = ".\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe"
             foreach ($profile in 'minimal','results','advanced','analysis','modeling') {
@@ -71,6 +71,8 @@ jobs:
               if (($product -eq 'csibridge' -and $profile -eq 'analysis') -ne [bool]($list -match '^run_bridge_design_batches .*\] RW ')) {
                 throw "Unexpected batch design access for $product $profile"
               }
+              if (($profile -in 'analysis','modeling','results') -ne [bool]($list -match '^render_frame_view .*\] RO ')) { throw "Frame view profile mismatch" }
+              if (($product -eq 'etabs' -and $profile -in 'analysis','results') -ne [bool]($list -match '^audit_story_results .*\] RO ')) { throw "Story profile mismatch" }
               foreach ($tool in 'get_time_history_envelope','get_pushover_steps','get_buckling_factors','inspect_sap_member') {
                 $expected = $product -eq 'sap2000' -and ($profile -in 'analysis','results' -or ($profile -eq 'modeling' -and $tool -eq 'inspect_sap_member'))
                 if ($expected -ne [bool]($list -match "^$tool .*\] RO ")) { throw "$product $profile $tool mismatch" }

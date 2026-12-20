@@ -1,6 +1,6 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v2.6.4 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
+**Current baseline** - v2.7.0 source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
 
 **Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
@@ -16,7 +16,8 @@
 | v2.6.2 | [Moving load and prestress audits](verification.md#v262-load-audits) | Implemented and tested |
 | v2.6.3 | [Request diagnostics and per-batch envelopes](verification-data/README.md#v263-box-partition-review) | Combined reporting withheld |
 | v2.6.4 | [SAP2000 diagnostics](verification.md#v264-sap2000-diagnostics) | Implemented with partial live coverage |
-| v2.6.5 | ETABS story and diaphragm diagnostics | Next |
+| v2.6.5 scope | ETABS story and diaphragm diagnostics | Included in v2.7.0 |
+| v2.7.0 | [Frame projections, quantity coverage and verification exports](verification.md#v270-inspection-and-reports) | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v2.7.0) |
 | v2.7.x | Selection, visual inspection, quantities, reporting and validated scope expansion | Medium |
 | v2.8.x | Reviewed workflow suggestions, caching, benchmarks and response size | Medium |
 | v3.0 | Consistent workflows across all three products with explicit capability limits | Long term |
@@ -180,10 +181,12 @@ Prioritize bridge diagnostics after job recovery. Schedule SAP2000 and ETABS fea
 
 ### v2.7.x · Visual and spatial inspection
 
+- [x] Render model-coordinate frame projections without changing the current selection or view.
 - [ ] Probe CSI API and plugin support by product, build, transport and visible or hidden session before exposing `get_selection`, `select_objects`, `capture_model_view`, `zoom_to_objects` or `restore_view`. Scope capture to the intended model viewport. Save prior view and selection per session and restore temporary changes after errors.
 - [x] Define point, segment and closest-point semantics for `measure_distance`. Use explicit units and elevation tolerance for `group_by_elevation`. Keep inferred elevation groups distinct from assigned stories.
-- [ ] For `material_takeoff`, report counts, lengths, volumes, density sources and estimated weights with exclusions. Test openings, overlapping elements, offsets and missing densities.
-- [ ] Build `export_engineering_report` from the versioned comparison data. Start with HTML, then add Excel and PDF. Include units, model revision, filters, source references, unsupported checks and incomplete coverage.
+- [x] Report gross frame quantities by material and section with density sources, offsets, missing weight counts and opening coverage.
+- [ ] Extend shared endpoint detection to partial overlaps and test geometric deductions before offering net totals.
+- [x] Build `export_engineering_report` from the versioned comparison data. Start with HTML, then add Excel and PDF. Include units, model revision, filters, source references, unsupported checks and incomplete coverage.
 
 **Acceptance** - Test two simultaneous sessions, empty selections, hidden windows, cancellation and unsupported transports. Confirm restoration and absence of cross-session changes. Reconcile quantities with a hand-counted fixture and verify identical controls in each export format.
 

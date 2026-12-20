@@ -38,7 +38,7 @@ foreach ($product in 'csibridge','sap2000','etabs') {
 
 To refresh the installed inventory separately, run `./dist/check/RegressionTests.exe --verification-inventory dist/candidate`. Compare both the model and the manual with the pinned hashes before accepting new results. A different build requires its own baseline. Keep missing builds unverified.
 
-The exporter creates HTML, XLSX and PDF files in a unique folder under local application data, using the bundled product evidence only. It does not extract live design results. Use the JSON evidence for numeric processing. The workbook preserves the displayed strings.
+The exporter creates HTML, XLSX, PDF and JSON files in a unique folder under local application data, using the bundled product evidence only. It does not extract live design results. Use the JSON evidence for numeric processing. The workbook preserves the displayed strings.
 
 ## Validation status
 

@@ -84,7 +84,7 @@ if (args is ["--plugin-build"])
     return;
 }
 
-if (args is [var suite, var productName] && (suite is "--sap-members" or "--sap-results" or "--generate" or "--generate-frame" or "--probe-static" or "--live" or "--advanced" or "--inspection" || LiveModel.IsBridgeSuite(suite)))
+if (args is [var suite, var productName] && (suite is "--stories" or "--sap-members" or "--sap-results" or "--generate" or "--generate-frame" or "--probe-static" or "--live" or "--advanced" or "--inspection" || LiveModel.IsBridgeSuite(suite)))
 {
     await LiveModel.Run(ProductConfig.Resolve(productName), args[0]);
     Console.WriteLine($"{args[0]} {productName} passed.");

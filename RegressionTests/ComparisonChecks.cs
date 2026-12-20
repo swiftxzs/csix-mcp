@@ -39,12 +39,44 @@ internal static class ComparisonChecks
         foreach(string product in new[]{"etabs","sap2000","csibridge"})
         {
             string folder=EngineeringReport.Export(product,null,Path.GetTempPath());
-            Check(File.ReadAllText(Path.Combine(folder,"verification.html")).Contains("matched"),"Bundled matches");
+            string Read(string ext)=>File.ReadAllText(Path.Combine(folder,"verification."+ext));
+            var report=JsonNode.Parse(Read("json"))!;
+            var rows=report["rows"]!.AsArray().Select(r=>r!.AsArray().Select(v=>(string)v!).ToArray()).ToArray();
+            Check((int?)report["examples"]==2 && rows.Any(row=>row.Contains("matched")),"Report coverage");
+            string html=Read("html"),pdf=Read("pdf");
             using(var archive=System.IO.Compression.ZipFile.OpenRead(Path.Combine(folder,"verification.xlsx")))
-                Check(archive.GetEntry("xl/worksheets/sheet1.xml")!=null,"Workbook sheet");
-            Check(File.ReadAllText(Path.Combine(folder,"verification.pdf")).Contains("%%EOF"),"PDF trailer");
+            using(var sheet=archive.GetEntry("xl/worksheets/sheet1.xml")!.Open())
+            {
+                var xml=System.Xml.Linq.XDocument.Load(sheet);
+                var exported=xml.Descendants().Where(e=>e.Name.LocalName=="row").ToArray();
+                Check(exported.Length==rows.Length,"Spreadsheet row count");
+                for(int i=0;i<rows.Length;i++)
+                {
+                    var row=rows[i];
+                    Check(exported[i].Elements().Select(c=>c.Value).SequenceEqual(row),"Spreadsheet values");
+                    Check(html.Contains("<tr>"+string.Concat(row.Select(x=>"<td>"+System.Net.WebUtility.HtmlEncode(x)+"</td>"))+"</tr>"),"HTML values");
+                    foreach(var chunk in string.Join(" | ",row).Chunk(152))
+                    {
+                        var literal=new string(chunk).Replace("\\","\\\\").Replace("(","\\(").Replace(")","\\)");
+                        Check(pdf.Contains("("+literal+") Tj"),"PDF values");
+                    }
+                }
+            }
+            Check(pdf.Contains("%%EOF"),"PDF trailer");
             Directory.Delete(folder,true);
         }
+        Row drift=new() {["Direction"]="X",["OutputCase"]="WIND"};
+        Check(StoryAudit.Matches("Story Drifts",drift,"WIND","X",null) &&
+              !StoryAudit.Matches("Story Drifts",drift,"WIND","Y",null) &&
+              !StoryAudit.Matches("Story Drifts",drift,"DEAD","X",null),"Story case and direction");
+        var audit=JsonSerializer.Serialize(StoryAudit.Review(new(),[
+            new("Centers Of Mass And Rigidity",1,new(){["Diaphragm"]="D1"}),
+            new("Joint Assignments - Diaphragms",2,new(){["Diaphragm"]="D2"})],"X"));
+        Check(audit.Contains("Missing rigidity") && audit.Contains("IDs differ") && audit.Contains("Story Forces"),"Incomplete story evidence");
+        Check(StructuralTools.EndpointKey("I","J")==StructuralTools.EndpointKey("J","I") &&
+            StructuralTools.EndpointKey("I","J")!=StructuralTools.EndpointKey("J","K"),"Shared endpoint pair detection");
+        var svg=StructuralTools.Draw([new("<tag>&", [0,0,0],[0,0,3])],"XY","m");
+        Check(!svg.Contains("<tag>") && !svg.Contains("NaN") && System.Xml.Linq.XElement.Parse(svg).Value.Contains("<tag>&"),"End-on escaped SVG");
         Row R(double p,double m)=>new() { ["P"]=p, ["M3"]=m, ["Obj"]="F1" };
         var signed=ResultControls.Envelope([R(-3,7),R(-3,8),R(2,9)],["P"],true,0);
         Check(signed[0].SourceRows.SequenceEqual([1,2]) && (double)signed[0].Rows[1]["M3"]! == 8 && signed[1].Value==2,"Concurrent force ties");

@@ -15,6 +15,7 @@ internal static class LiveModel
             throw new ArgumentException("This test requires CSiBridge");
         if (!product.IsSap2000 && suite is "--sap-members" or "--sap-results")
             throw new ArgumentException("This test requires SAP2000");
+        if (suite=="--stories" && !product.IsEtabs) throw new ArgumentException("Requires ETABS");
         bool batches = suite.StartsWith("--batch-");
         using var com = new CsiBridgeCom(product);
         if (!com.IsAvailable) throw new Exception(com.InitError);
@@ -124,9 +125,9 @@ internal static class LiveModel
                 BridgeEvidence.Verify(model,files);
                 return;
             }
-            if (product.IsEtabs && suite == "--advanced")
+            if (product.IsEtabs && suite is "--advanced" or "--stories")
             {
-                await Call("new_blank_model", new { grid = new { NumberStorys = 1, TypicalStoryHeight = 3d,
+                await Call("new_blank_model", new { grid = new { NumberStorys = suite=="--stories"?2:1, TypicalStoryHeight = 3d,
                     BottomStoryHeight = 3d, NumberLinesX = 2, NumberLinesY = 2, SpacingX = 5d, SpacingY = 5d } });
                 await Api("PropMaterial.SetMassSource", 1, 0);
             }
@@ -508,6 +509,40 @@ internal static class LiveModel
             const string load = "CSIXTEST";
             await Api("LoadPatterns.Add", load, 8, 0, true);
             await Api("PointObj.SetLoadForce", top, load, new[] { 10d, 0, -20, 0, 0, 0 }, true);
+            if(suite=="--stories")
+            {
+                Console.WriteLine(await Call("stories"));
+                Console.WriteLine(await Api("Diaphragm.GetNameList"));
+                await Api("Diaphragm.SetDiaphragm","CSIXD",false);
+                await Api("PointObj.SetDiaphragm",top,3,"CSIXD");
+                var upper=await Api("FrameObj.AddByCoord",0,0,3,0,0,6,"");
+                string roof=(string)(await Api("FrameObj.GetPoints",(string)upper["Name"]!))["Point2"]!;
+                await Api("PointObj.SetDiaphragm",roof,3,"CSIXD");
+                await Api("PointObj.SetLoadForce",roof,load,new[]{5d,0,0,0,0,0},true);
+                await Call("save_model",new {path});
+                await Call("run_analysis",new {cases=new[]{load,"Modal"}});
+                var review=await Call("audit_story_results",new {@case=load,direction="X",modal_case="Modal"});
+                Console.WriteLine(review);
+                var floors=review["stories"]!.AsArray();
+                if ((bool?)review["available"]!=true || floors.Count!=2 || (int?)review["mode_count"] is not >0)
+                    throw new Exception("Missing story or modal evidence");
+                foreach(var level in floors)
+                {
+                    var name=(string)level!["story"]!["StoryNames"]!;
+                    double z=(double)level["story"]!["StoryElevations"]!;
+                    if ((name,z) is not (("Story1",3) or ("Story2",6)) || (string?)level["assigned"]?[0]!="CSIXD" ||
+                        (string?)level["center_diaphragms"]?[0]!="CSIXD") throw new Exception("Story identity mismatch");
+                    JsonArray Rows(string key)=>level["tables"]!.AsArray().Single(t=>(string?)t!["key"]==key)!["rows"]!.AsArray();
+                    foreach(var row in Rows("Story Drifts"))
+                        if((string?)row!["Values"]!["Direction"]!="X" || (string?)row["Values"]!["OutputCase"]!=load)
+                            throw new Exception("Wrong drift direction or case");
+                    var bottomRow=Rows("Story Forces").Single(r=>(string?)r!["Values"]!["Location"]=="Bottom")!["Values"]!;
+                    double V(string key)=>double.Parse(bottomRow[key]!.ToString().Replace(',','.'),System.Globalization.CultureInfo.InvariantCulture);
+                    if(Math.Abs(Math.Abs(V("VX"))-(z==3?15:5))>0.001 || Math.Abs(Math.Abs(V("MY"))-(z==3?60:15))>0.001)
+                        throw new Exception("Story force mismatch");
+                }
+                return;
+            }
             if (suite=="--sap-members")
             {
                 await Api("FrameObj.SetTCLimits",member,true,0d,false,0d);
@@ -596,13 +631,32 @@ internal static class LiveModel
             }
             if (suite == "--inspection")
             {
+                await Api("PropMaterial.SetMaterial","CSIXSteel",1);
+                await Api("PropMaterial.SetWeightAndMass","CSIXSteel",1,77d);
+                await Api("PropFrame.SetRectangle","CSIXRect","CSIXSteel",0.3,0.2);
+                await Api("FrameObj.SetSection",member,"CSIXRect");
+                await Api("FrameObj.SetEndLengthOffset",member,false,0.1,0.2,0d);
                 var selection=await Call("get_selection");
                 string session=(string)selection["provenance"]!["model_session"]!;
+                try
+                {
+                    await Call("select_objects",new {model_session=Guid.NewGuid(),frames=new[]{member}});
+                    throw new Exception("Accepted stale session");
+                }
+                catch(Exception e) when(e.Message.Contains("different model session")) { }
+                if((await Call("get_selection"))["selection"]!.AsArray().Count!=0) throw new Exception("Stale selection applied");
                 foreach(bool selected in new[]{true,false})
                 {
                     var response=await Call("select_objects",new {model_session=session,frames=new[]{member},selected});
                     if(response["selection"]!.AsArray().Count!=(selected?1:0)) throw new Exception("Selection mismatch");
                 }
+                foreach(var plane in new[]{"XZ","YZ","XY"})
+                {
+                    var view=await Call("render_frame_view",new {plane,frames=new[]{member}});
+                    var xml=System.Xml.Linq.XElement.Parse((string)view["svg"]!);
+                    if(xml.Descendants().Count(e=>e.Name.LocalName=="line")!=1) throw new Exception("Missing frame projection");
+                }
+                if ((await Call("get_selection"))["selection"]!.AsArray().Count!=0) throw new Exception("Projection changed selection");
                 var profile=await Call("get_model_profile");
                 var distance=await Call("measure_distance",new {first=bottom,second=top});
                 var quantities=await Call("material_takeoff");
@@ -610,10 +664,22 @@ internal static class LiveModel
                 var levels=await Call("group_by_elevation",new {tolerance=0.001});
                 var region=await Call("inspect_model_region",new {bounds=new[]{-1,-1,1,1,1,2}});
                 if ((int?)profile["frames"]!=1 || (double?)distance["distance"]!=3 ||
+                    Math.Abs((double)quantities["knownVolume"]!-0.18)>1e-7 ||
+                    Math.Abs((double)quantities["by_section"]![0]!["known_weight"]!-13.86)>1e-6 ||
+                    Math.Abs((double)quantities["rows"]![0]!["offsets"]!["Length1"]!-0.1)>1e-6 ||
                     (double?)quantities["totalLength"]!=3 || (int?)quantities["count"]!=1 ||
                     levels["groups"]!.AsArray().Count!=2 || region["rows"]!.AsArray().Count!=1)
                     throw new Exception("Spatial inspection mismatch");
                 var area = await Api("AreaObj.AddByCoord", 3, new double[]{0,3,0}, new double[]{0,0,3}, new double[]{3,3,3}, "");
+                // The ETABS fixture supports an explicit opening. Other products retain a regular area.
+                if(product.IsEtabs) await Api("AreaObj.SetOpening",(string)area["Name"]!,true,0);
+                await Api("PropMaterial.SetWeightAndMass","CSIXSteel",1,0d);
+                var excluded=await Call("material_takeoff",new {inspect_openings=true});
+                Console.WriteLine(excluded);
+                if((int?)excluded["excluded_areas"]!=1 || (int?)excluded["excluded_openings"]!=(product.IsEtabs?1:0) ||
+                    (int?)excluded["unknown_openings"]!=(product.IsEtabs?0:1) || (int?)excluded["incomplete"]!=1 ||
+                    (int?)excluded["by_section"]![0]!["missing_weight"]!=1 || excluded["rows"]![0]!["estimated_weight"]!=null)
+                    throw new Exception("Opening or missing unit weight mismatch");
                 var isolated = await Api("PointObj.AddCartesian", 5d, 5d, 5d, "");
                 var areaInfo = await Call("get_object_properties", new {kind="area",name=(string)area["Name"]!});
                 Console.WriteLine(areaInfo);

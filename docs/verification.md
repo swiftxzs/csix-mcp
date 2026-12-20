@@ -17,6 +17,26 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+## v2.7.0 Inspection and reports
+
+Run the suites separately on Windows with licensed products. They launch hidden desktop COM instances and create disposable models.
+
+```powershell
+foreach ($product in 'csibridge','sap2000','etabs') {
+    dotnet run --project RegressionTests -c Release -- --inspection $product
+    if ($LASTEXITCODE) { throw "$product inspection failed" }
+}
+dotnet run --project RegressionTests -c Release -- --stories etabs
+```
+
+**Frame inspection.** The 3 m frame has a 0.3 by 0.2 m rectangle and a unit weight of 77 kN/m3. The expected gross volume is 0.18 m3 and weight is 13.86 kN. End offsets of 0.1 and 0.2 m remain in the returned metadata. The fixture requests XY, XZ and YZ projections, verifies selection readback and rejects a different session ID. A zero unit weight leaves the estimate missing. ETABS accepts an explicit opening. The tested SAP2000 and CSiBridge builds reject that setter, so their fixtures use an ordinary area and check for an unknown opening flag.
+
+**ETABS 22.7.** A two-story cantilever has floors at 3 and 6 m with a named diaphragm on each. Loads of 10 and 5 kN along X give bottom shear magnitudes of 15 and 5 kN and moment magnitudes of 60 and 15 kN m on the respective stories. The test checks case, drift direction, diaphragm IDs, floor elevations and the presence of modal rows. Stiffness was unavailable and rigidity coordinates were blank. No irregularity thresholds were evaluated. Populated stiffness, shell diaphragm assignments and pier and spandrel design summaries require separate live comparisons.
+
+**Reports.** The offline regression suite checks all six bundled comparison examples. It reads every JSON row back against the HTML table, Excel worksheet and PDF text. This is a consistency check across formats, independent of live model analysis.
+
+**Limits.** The installed cView interfaces expose refresh methods only. The SVG uses global joint coordinates. Native viewport capture, zoom, visible multi-session operation, plugin selection and general geometric overlap deductions remain outside this coverage.
+
 ## v2.6.4 SAP2000 diagnostics
 
 Run each suite separately with a licensed SAP2000 installation. Each creates a temporary model in a fresh instance.
@@ -30,7 +50,7 @@ foreach ($suite in '--generate','--generate-frame','--sap-members','--sap-result
 
 SAP2000 27.1 checks covered a nine-member truss and a five-member frame, section and release readback, cable geometry, a tension-only assignment, zero hinge assignments and missing design results.
 
-The 3 m cantilever produced two buckling factors matching the displayed native table, six nonlinear static steps ending at global reactions of ?10 and +20 kN in X and Z, and 31 direct integration samples at 0.01 s intervals. Signed U1 extrema, their times and concurrent U3 values matched the displacement rows. The test checks output option restoration. The steel summary for STRENGTH agreed with the native ratio of 0.25719 to displayed precision.
+The 3 m cantilever produced two buckling factors matching the displayed native table, six nonlinear static steps ending at global reactions of -10 and +20 kN in X and Z, and 31 direct integration samples at 0.01 s intervals. Signed U1 extrema, their times and concurrent U3 values matched the displacement rows. The test checks output option restoration. The steel summary for STRENGTH agreed with the native ratio of 0.25719 to displayed precision.
 
 These comparisons test data extraction. They do not establish design adequacy. Populated concrete design summaries, yielded hinge states, modal and nonlinear histories, and an actual nonconverged case still need live comparisons.
 

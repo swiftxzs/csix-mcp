@@ -11,6 +11,10 @@ internal static partial class StructuralTools
             server.AddTool(new McpToolDef { Name=name, Description=description, InputSchema=schema,
                 ReadOnly=true, Idempotent=true, Toolset="inspection", Handler=a=>c.Sta.RunAsync<object?>(()=>run(a)) });
         string Units() => c.GetPresentUnitsName() ?? throw new InvalidDataException("Unknown display units");
+        Read("render_frame_view","Orthographic SVG of frame centerlines from model coordinates. Leaves the desktop and selection unchanged.",
+            SchemaBuilder.Object(new() { ["plane"]=Str("Projection",["XY","XZ","YZ"],"XZ"),
+                ["frames"]=ArrayOf("string","Up to 200 exact frame IDs. Omit for all within the limit.") }),
+            a=>FrameView(c,a,Units()));
         Read("get_selection","Current desktop COM selection with native type IDs and names.",SchemaBuilder.Object(),
             _=>new { selection=Selection(c),provenance=c.BuildProvenance() });
         server.AddTool(new McpToolDef {
@@ -54,7 +58,8 @@ internal static partial class StructuralTools
             return new { units=Units(), tolerance,groups,provenance=c.BuildProvenance() };
         });
         Read("material_takeoff","Gross straight frame quantities, one row per object. Excludes area and solid objects, openings, end offsets and overlap deductions.",
-            SchemaBuilder.Object(),_=>Takeoff(c,Units()));
+            SchemaBuilder.Object(new() { ["inspect_openings"]=Bool("Count opening flags among excluded areas",false) }),
+            a=>Takeoff(c,Units(),(bool?)a["inspect_openings"]??false));
     }
 
     internal record Selected(int Type,string Name);
@@ -94,9 +99,14 @@ internal static partial class StructuralTools
         catch(Exception cause)
         {
             var failures=new List<Exception>();
-            foreach(string frame in changed)
-                try { Set(frame,!select); } catch(Exception e) { failures.Add(e); }
-            if (failures.Count!=0 || !Selection(c).SetEquals(before))
+            bool restored=false;
+            StaExecutor.Cleanup(()=>
+            {
+                foreach(string frame in changed)
+                    try { Set(frame,!select); } catch(Exception e) { failures.Add(e); }
+                restored=Selection(c).SetEquals(before);
+            });
+            if (failures.Count!=0 || !restored)
                 throw new AggregateException("Selection restoration unverified. Inspect the desktop selection.", [cause,..failures]);
             throw;
         }
@@ -153,14 +163,28 @@ internal static partial class StructuralTools
         return groups;
     }
 
-    static object Takeoff(CsiBridgeCom c,string units)
+    internal static (string,string) EndpointKey(string a,string b) =>
+        string.CompareOrdinal(a,b)<=0 ? (a,b) : (b,a);
+
+    static object Takeoff(CsiBridgeCom c,string units,bool inspectOpenings)
     {
         var rows=new List<object>();
+        var groups=new List<(string? material,string? section,double length,double? volume,double? weight)>();
+        var seen=new Dictionary<(string,string),string>();
         double totalLength=0,knownVolume=0,knownWeight=0;
         int incomplete=0;
         foreach(var name in Names(c,"FrameObj"))
         {
-            var ends=Points(c,"frame",name).Select(n=>Position(c,n)).ToArray();
+            StaExecutor.Token.ThrowIfCancellationRequested();
+            var joints=Points(c,"frame",name);
+            var key=EndpointKey(joints[0],joints[1]);
+            string? same_endpoints_as=seen.GetValueOrDefault(key);
+            seen.TryAdd(key,name);
+            var ends=joints.Select(n=>Position(c,n)).ToArray();
+            Dictionary<string,object?>? offsets=null;
+            string? offset_warning=null;
+            try { offsets=Call(c,"FrameObj.GetEndLengthOffset",name); }
+            catch(CsiError e) { offset_warning=e.Message; }
             double length=Closest(ends[0],ends[0],ends[1],ends[1]).distance;
             totalLength+=length;
             string? section=null,material=null,warning=null;
@@ -173,7 +197,8 @@ internal static partial class StructuralTools
                 if(area<=0) throw new InvalidDataException("No positive gross area");
                 volume=area*length;
                 knownVolume+=volume.Value;
-                material=Call(c,"PropFrame.GetMaterial",section).Values.OfType<string>().First();
+                material=Call(c,"PropFrame.GetMaterial",section)["MatProp"] as string;
+                if(string.IsNullOrWhiteSpace(material)) throw new InvalidDataException("No section material");
                 var value=Coordinate(Call(c,"PropMaterial.GetWeightAndMass",material)["W"]);
                 if(value<=0) throw new InvalidDataException("No positive unit weight");
                 density=value;
@@ -182,9 +207,31 @@ internal static partial class StructuralTools
             }
             catch(Exception e) when (e is CsiError or KeyNotFoundException or InvalidDataException or InvalidOperationException)
             { warning=e.Message; incomplete++; }
-            rows.Add(new {name,section,material,length,volume,weight_per_volume=density,estimated_weight=weight,warning});
+            groups.Add((material,section,length,volume,weight));
+            rows.Add(new {name,section,material,length,volume,weight_per_volume=density,estimated_weight=weight,
+                warning,same_endpoints_as,offsets,offset_warning});
         }
+        var areas=Names(c,"AreaObj");
+        int openings=0,unknown=0;
+        if(inspectOpenings)
+            foreach(string area in areas)
+            {
+                StaExecutor.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    if(Call(c,"AreaObj.GetOpening",area).GetValueOrDefault("IsOpening") is not bool flag) unknown++;
+                    else if(flag) openings++;
+                }
+                catch(CsiError) { unknown++; }
+            }
         return new { units, count=rows.Count,totalLength,knownVolume,knownWeight,incomplete,rows,
+            by_section=groups.GroupBy(g=>(g.material,g.section)).Select(g=>new {
+                g.Key.material,g.Key.section,count=g.Count(),length=g.Sum(r=>r.length),
+                known_volume=g.Sum(r=>r.volume),known_weight=g.Sum(r=>r.weight),
+                missing_volume=g.Count(r=>r.volume==null),missing_weight=g.Count(r=>r.weight==null)
+            }).ToArray(),
+            duplicate_endpoint_count=rows.Count-seen.Count,excluded_areas=areas.Count,
+            excluded_openings=inspectOpenings?(int?)openings:null,unknown_openings=inspectOpenings?(int?)unknown:null,
             source="PropFrame.GetSectProps and PropMaterial.GetWeightAndMass",
             exclusions="Straight gross frame chords only. Overlaps counted per object. No offset, opening, modifier or reinforcement adjustments. No area or solid objects.",
             provenance=c.BuildProvenance() };

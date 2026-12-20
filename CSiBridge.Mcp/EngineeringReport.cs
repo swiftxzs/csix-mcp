@@ -11,7 +11,7 @@ internal static class EngineeringReport
     internal static void Register(McpServer server,string product) => server.AddTool(new McpToolDef
     {
         Name="export_engineering_report", Toolset="reports", ReadOnly=true,
-        Description="Export bundled CSI verification examples for this product to a new local folder. No live design verdict or combined bridge report.",
+        Description="Export bundled CSI verification examples to HTML, Excel, PDF and JSON with source rows and outcome counts. No live design verdict or combined bridge report.",
         InputSchema=SchemaBuilder.Object(new(){ ["example"]=Str("Exact fixture name, omit for all") }),
         Handler=a=>Task.FromResult<object?>(Export(product,(string?)a["example"],
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"csix","verification")))
@@ -21,6 +21,8 @@ internal static class EngineeringReport
     {
         var assembly=typeof(EngineeringReport).Assembly;
         List<string[]> rows=[];
+        var outcomes=new Dictionary<string,int>();
+        int examples=0;
         string[] fields=["Case","Object","Station","Field","Units","Expected","Actual","Error","AbsoluteTolerance","RelativeTolerance","Outcome","Page"];
         rows.Add(["CSI verification examples",product,"Filter",example??"All"]);
         rows.Add(["Limited to listed checks. Derived values provisional. Combined bridge reporting withheld."]);
@@ -32,17 +34,30 @@ internal static class EngineeringReport
             if ((int?)doc["schema_version"]!=1) throw new InvalidDataException("Unexpected comparison schema");
             string Get(string name)=>doc[name]!.ToString();
             rows.Add([Get("example"),"Build",Get("build"),"Revision",Get("revision"),Get("manual")]);
+            examples++;
+            rows.Add(["Fixture",Get("fixture"),"Result units",Get("result_units")]);
+            rows.Add(["Source",key.Replace((char)92,'/')]);
             rows.Add(["Model SHA256",Get("model_sha256")]);
             rows.Add(["Manual SHA256",Get("document_sha256")]);
             rows.Add([Get("precision"),Get("solver")]);
-            rows.Add(fields);
+            rows.Add(["Check",..fields]);
+            int index=0;
             foreach(var check in doc["checks"]!.AsArray())
-                rows.Add(fields.Select(f=>check![f]?.ToString()??"-").ToArray());
+            {
+                string outcome=(string?)check!["Outcome"]??"unknown";
+                outcomes[outcome]=outcomes.GetValueOrDefault(outcome)+1;
+                rows.Add([(++index).ToString(),..fields.Select(f=>check[f]?.ToString()??"-")]);
+            }
         }
         if(rows.Count==2) throw new ArgumentException("No bundled example for this product and filter");
+        rows.Insert(1,["Examples",examples.ToString(),"Checks",outcomes.Values.Sum().ToString(),
+            ..outcomes.OrderBy(p=>p.Key).Select(p=>$"{p.Key} = {p.Value}")]);
         string dir=Path.Combine(home,Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         string FileName(string extension)=>Path.Combine(dir,"verification."+extension);
+        File.WriteAllText(FileName("json"),System.Text.Json.JsonSerializer.Serialize(new {
+            schema_version=1,product,example,examples,outcomes,rows
+        }));
         string Html(string s)=>WebUtility.HtmlEncode(s);
         var table=rows.Select(row=>"<tr>"+string.Concat(row.Select(x=>"<td>"+Html(x)+"</td>"))+"</tr>");
         File.WriteAllText(FileName("html"),"<!doctype html><meta charset=utf-8><title>CSI verification</title>"+
@@ -63,7 +78,7 @@ internal static class EngineeringReport
             Add("xl/workbook.xml",$"<workbook xmlns='{ns}' xmlns:r='{rel}'><sheets><sheet name='Verification' sheetId='1' r:id='rId1'/></sheets></workbook>");
             Add("xl/_rels/workbook.xml.rels",Relationship("worksheet","worksheets/sheet1.xml"));
             var data=rows.Select(row=>"<row>"+string.Concat(row.Select(x=>"<c t='inlineStr'><is><t>"+Html(x)+"</t></is></c>"))+"</row>");
-            Add("xl/worksheets/sheet1.xml",$"<worksheet xmlns='{ns}'><cols><col min='1' max='12' width='26' customWidth='1'/></cols><sheetData>"+string.Concat(data)+"</sheetData></worksheet>");
+            Add("xl/worksheets/sheet1.xml",$"<worksheet xmlns='{ns}'><cols><col min='1' max='13' width='26' customWidth='1'/></cols><sheetData>"+string.Concat(data)+"</sheetData></worksheet>");
         }
         Pdf(FileName("pdf"),rows);
         return dir;

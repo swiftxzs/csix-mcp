@@ -53,12 +53,12 @@ internal static class Program
         foreach (string profile in new[] { "analysis", "results" })
             Profiles[profile].UnionWith(["get_bridge_envelope", "export_bridge_design_diagnostics", "get_bridge_design_status", "get_bridge_design_diagnostics", "get_bridge_design_results",
                 "get_bridge_rating_results", "inspect_construction_stages", "inspect_moving_loads", "inspect_prestress",
-                "get_story_drifts", "get_story_forces", "get_story_stiffness", "get_diaphragm_assignments", "get_mass_rigidity_centers",
+                "audit_story_results", "get_story_drifts", "get_story_forces", "get_story_stiffness", "get_diaphragm_assignments", "get_mass_rigidity_centers",
                 "get_pier_spandrel_results", "get_modal_mass_participation", "get_hinge_states", "get_buckling_modes",
                 "get_pushover_curve", "get_cable_assignments", "get_frame_design_results"]);
         foreach (var allowed in Profiles.Values) allowed.Add("configuration_doctor");
         foreach (string profile in new[] { "analysis", "modeling", "results" })
-            Profiles[profile].UnionWith(["audit_moving_loads", "audit_prestress", "validate_staged_construction", "get_selection", "export_engineering_report", "benchmark_tools", "get_model_profile", "measure_distance", "material_takeoff", "group_by_elevation", "inspect_model_region", "query_objects", "get_object_properties", "audit_structural_model", "check_connectivity",
+            Profiles[profile].UnionWith(["audit_moving_loads", "audit_prestress", "validate_staged_construction", "render_frame_view", "get_selection", "export_engineering_report", "benchmark_tools", "get_model_profile", "measure_distance", "material_takeoff", "group_by_elevation", "inspect_model_region", "query_objects", "get_object_properties", "audit_structural_model", "check_connectivity",
                 "find_duplicate_objects", "find_unconnected_objects", "check_restraints", "check_load_assignments",
                 "check_load_combinations", "get_solver_diagnostics", "get_design_summary"]);
     }

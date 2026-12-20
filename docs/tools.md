@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The development `full` profile includes 75 shared tools. CSiBridge has 104 tools, SAP2000 has 86 and ETABS has 83. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
+The development `full` profile includes 76 shared tools. CSiBridge has 105 tools, SAP2000 has 87 and ETABS has 85. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -82,6 +82,7 @@ The tool response and JSON include `withholding_reasons`. All exports list `unve
 | CSiBridge | `results` | `get_bridge_super_cut_results` | RO |
 | ETABS | `.edb` | `.e2k`, `.$et` |
 | ETABS | `core` | `stories` | RO |
+| ETABS | `inspection` | `audit_story_results` | RO |
 | ETABS | `inspection` | `get_diaphragm_assignments` | RO |
 | ETABS | `inspection` | `get_mass_rigidity_centers` | RO |
 | ETABS | `inspection` | `get_modal_mass_participation` | RO |
@@ -103,11 +104,22 @@ The tool response and JSON include `withholding_reasons`. All exports list `unve
 | SAP2000 | `modeling` | `generate_structure` | RW |
 | SAP2000 | `modeling` | `preview_structure` | RO |
 
-For SAP2000, supply `case` for signed factors and add `joint` for pushover or history. History defaults to local `U1` and accepts U1?U3 or R1?R3. Each controlling row retains the native time in seconds and tied rows. Pushover pages accept `cursor` and `limit` (up to 200). The caller chooses the joint. The tool does not infer a displacement control point. Both tools temporarily select step output and restore the previous option.
+For SAP2000, supply `case` for signed factors and add `joint` for pushover or history. History defaults to local `U1` and accepts U1 through U3 or R1 through R3. Each controlling row retains the native time in seconds and tied rows. Pushover pages accept `cursor` and `limit` (up to 200). The caller chooses the joint. The tool does not infer a displacement control point. Both tools temporarily select step output and restore the previous option.
 
 For `inspect_sap_member`, pass `name` and `kind` (frame or cable). Axial behavior describes assigned zero limits only. Use `get_hinge_states` for native result tables separate from frame hinge assignments.
 
+### ETABS story results
+
+`audit_story_results` takes an exact `case` and `direction` (X or Y) with optional `story` and `modal_case`. Use the analysis or results profile. The case must be finished and the model locked. Read `issues` on the response and each floor. A visible result sets `available` without guaranteeing full coverage.
+
+Drift and maximum-to-average ratios use the selected direction. Force rows retain both axes, locations and steps. Review VX and MY for X or VY and MX for Y. Table values preserve native display precision and decimal separators. References use one-based source rows under current display filters. Each floor includes at most 20 rows per table. The optional modal preview includes up to 100 rows. Use the individual table tools to page through all rows. Diaphragm IDs are compared across visible assignment and center rows. No stiffness or torsional threshold is assumed.
+
 ## Shared tools
+
+`render_frame_view` returns SVG for 1 to 200 exact frame names in `frames`. Omit the list for a model with at most 200 frames. Choose XY, XZ (default) or YZ for `plane`. Dots indicate projected joints. Members may overlap in projection. Views with more than 40 frames use titles instead of visible ID labels. This coordinate drawing excludes shells, offsets, loads and deformed shapes.
+
+`material_takeoff` reports gross frame chords, `by_section` subtotals and missing value counts. `same_endpoints_as` identifies a prior frame using the same joint IDs in either order. Overlapping lengths remain in totals. End offsets are informational. Set `inspect_openings` to true to read native area opening flags. All areas remain excluded from frame totals. Weight uses the section material's weight per volume in current display units. Zero or unavailable weight density produces a missing estimate.
+
 
 | Toolset | Read-only | Write-capable |
 | --- | --- | --- |
@@ -116,7 +128,7 @@ For `inspect_sap_member`, pass `name` and `kind` (frame or cable). Axial behavio
 | `checkpoints` | — | `manage_checkpoints`, `save_checkpoint` |
 | `core` | `connect`, `disconnect`, `status` | `call_api`, `edit_table`, `new_blank_model`, `open_model`, `run_analysis`, `run_design`, `save_model`, `set_model_locked`, `set_units` |
 | `docs` | `api_doc`, `inspect_api`, `list_manuals`, `search_api` | — |
-| `inspection` | `measure_distance`, `material_takeoff`, `inspect_model_region`, `group_by_elevation`, `get_selection`, `get_model_profile`, `benchmark_tools`, `query_objects`, `get_object_properties`, `audit_structural_model`, `check_connectivity`, `find_duplicate_objects`, `find_unconnected_objects`, `check_restraints`, `check_load_assignments`, `check_load_combinations`, `get_solver_diagnostics`, `get_design_summary` | `select_objects` |
+| `inspection` | `render_frame_view`, `measure_distance`, `material_takeoff`, `inspect_model_region`, `group_by_elevation`, `get_selection`, `get_model_profile`, `benchmark_tools`, `query_objects`, `get_object_properties`, `audit_structural_model`, `check_connectivity`, `find_duplicate_objects`, `find_unconnected_objects`, `check_restraints`, `check_load_assignments`, `check_load_combinations`, `get_solver_diagnostics`, `get_design_summary` | `select_objects` |
 | `meta` | `configuration_doctor`, `get_current_target`, `health`, `list_available_targets`, `switch_target` | `batch_execute` |
 | `reports` | `export_engineering_report`, `get_report_history`, `report_task_result` | — |
 | `results` | `get_force_envelope`, `get_critical_results`, `check_equilibrium`, `get_results`, `modal_summary`, `summarize_results`, `verify_analysis` | — |
@@ -161,7 +173,7 @@ Use the CSiBridge full, analysis or results profile. Obtain a local job ID from 
 
 The batch is one-based and required. Only a verified batch of an inactive completed, failed or cancelled job is eligible. The gateway checks that result file against the manifest, source evidence, assignments, schema and coverage. The job-level coverage flag comes from the manifest. Other result files and current BDB contents are outside the query. For all verified batches use `export_bridge_design_diagnostics`.
 
-Optional filters use exact text for request, station, side, girder, part, point and field. Omit filters to discover native labels. Read `available_fields`, `total` and `controls`. Pass `next_cursor` as `cursor` until absent or null. The page limit is 1?100. A page can split ties. A zero match count is not a zero demand.
+Optional filters use exact text for request, station, side, girder, part, point and field. Omit filters to discover native labels. Read `available_fields`, `total` and `controls`. Pass `next_cursor` as `cursor` until absent or null. The page limit is 1 to 100. A page can split ties. A zero match count is not a zero demand.
 
 - DemandMin and DemandMax retain the corresponding signed resistance from the source row. No ratio is inferred.
 - StressMin and StressMax retain the stress point and girder part.

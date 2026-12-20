@@ -63,6 +63,7 @@ internal static class NativeEvidence
         }
         else if(c.ProductCfg.IsEtabs)
         {
+            StoryAudit.Register(server,c);
             Tables("get_story_drifts","Story Drifts","Story Max Over Avg Drifts");
             Tables("get_story_forces","Story Forces");
             Tables("get_story_stiffness","Story Stiffness");
