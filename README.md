@@ -464,7 +464,9 @@ Prefer a terminal? The **command-line interface (CLI)** lets you call a tool dir
 | Load a plugin in CSiBridge, SAP2000 or ETABS | [Plugin instructions](docs/verification.md#in-process-plugins) |
 | Build the project or check test coverage | [Build and verification](docs/verification.md) · [GitHub Actions](https://github.com/swiftxzs/csix-mcp/actions) |
 
-**Found a problem?** [Open an issue](https://github.com/swiftxzs/csix-mcp/issues/new) with the csix version, CSI product and version, client, and steps to reproduce it. Remove private model paths and project data before sharing logs.
+**Found a problem?** [Open an issue](https://github.com/swiftxzs/csix-mcp/issues/new/choose) with the csix version, CSI product and version, client, and steps to reproduce it. Remove private model paths and project data before sharing logs.
+
+**Want to help?** Read the [contributing guide](CONTRIBUTING.md) for setup and checks.
 
 ## License and credits
 
