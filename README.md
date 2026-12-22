@@ -167,7 +167,7 @@ If the client cannot see the tools, [check the server entries](docs/setup.md#ver
 
 ## v3.0.0 One review workflow for all three products
 
-This section describes the v3.0.0 source. Check [Releases](https://github.com/swiftxzs/csix-mcp/releases) for the latest package.
+[Download v3.0.0 for Windows x64](https://github.com/swiftxzs/csix-mcp/releases/tag/v3.0.0) or [review the changes since v2.7.0](https://github.com/swiftxzs/csix-mcp/compare/v2.7.0...v3.0.0).
 
 After running analysis, ask for a review of the open model. `review_model` inspects the geometry and quantities, verifies the named cases, extracts signed force extremes and runs the product's own checks. It writes HTML, Excel, PDF and JSON.
 

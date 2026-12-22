@@ -1,6 +1,6 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v3.0.0 source is under local validation. v2.7.0 is the latest release. The source includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
+**Current baseline** - v3.0.0 includes [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
 
 **Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
@@ -18,9 +18,9 @@
 | v2.6.4 | [SAP2000 diagnostics](verification.md#v264-sap2000-diagnostics) | Implemented with partial live coverage |
 | v2.6.5 scope | ETABS story and diaphragm diagnostics | Included in v2.7.0 |
 | v2.7.0 | [Frame projections, quantity coverage and verification exports](verification.md#v270-inspection-and-reports) | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v2.7.0) |
-| v2.7.x scope | Window capture, highlighting, overlap quantities, report formats and bridge scope | Included in v3.0.0 source |
-| v2.8.x scope | Streaming exports, result reuse and benchmarks | Included in v3.0.0 source |
-| v3.0.0 | [Cross-product review with explicit capability limits](verification.md#v300-cross-product-review) | Implemented, not released |
+| v2.7.x scope | Window capture, highlighting, overlap quantities, report formats and bridge scope | Included in v3.0.0 |
+| v2.8.x scope | Streaming exports, result reuse and benchmarks | Included in v3.0.0 |
+| v3.0.0 | [Cross-product review with explicit capability limits](verification.md#v300-cross-product-review) | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v3.0.0) |
 
 ## What already works
 
