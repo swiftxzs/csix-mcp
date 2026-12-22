@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-22",
+  "conditions": "Hidden sessions on Windows 11, products run one after another, 1000 single frames, one static case, 3000 result rows, 20 runs (5 for object_coordinates). One machine, one sitting.",
+  "products": [
+    {
+      "product": "sap2000",
+      "build": "27.1.0.3560",
+      "members": 1000,
+      "context_chars": {
+        "profile": 536,
+        "full_context": 627
+      },
+      "stream_export": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 198.3,
+        "p50_ms": 192.4,
+        "p95_ms": 230.5,
+        "allocated_bytes": 59888000
+      },
+      "array_export": {
+        "runs": 20,
+        "p50_ms": 170.7,
+        "p95_ms": 212.9,
+        "allocated_bytes": 103283624
+      },
+      "bulk_coordinates": {
+        "runs": 20,
+        "p50_ms": 114.9,
+        "p95_ms": 124.3,
+        "allocated_bytes": 25140200
+      },
+      "object_coordinates": {
+        "runs": 5,
+        "p50_ms": 153.0,
+        "allocated_bytes": 32298856
+      },
+      "results_uncached": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 35.8,
+        "p50_ms": 26.4,
+        "p95_ms": 35.8,
+        "cache": {
+          "bypassed": 20
+        },
+        "allocated_bytes": 32710704
+      },
+      "results_cached": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 29.6,
+        "p50_ms": 2.1,
+        "p95_ms": 3.5,
+        "cache": {
+          "miss": 1,
+          "hit": 19
+        },
+        "allocated_bytes": 2902200
+      }
+    },
+    {
+      "product": "csibridge",
+      "build": "27.1.0.3731",
+      "members": 1000,
+      "context_chars": {
+        "profile": 538,
+        "full_context": 763
+      },
+      "stream_export": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 194.9,
+        "p50_ms": 192.8,
+        "p95_ms": 230.0,
+        "allocated_bytes": 59848528
+      },
+      "array_export": {
+        "runs": 20,
+        "p50_ms": 197.9,
+        "p95_ms": 220.0,
+        "allocated_bytes": 103288936
+      },
+      "bulk_coordinates": {
+        "runs": 20,
+        "p50_ms": 117.8,
+        "p95_ms": 142.0,
+        "allocated_bytes": 25143496
+      },
+      "object_coordinates": {
+        "runs": 5,
+        "p50_ms": 449.1,
+        "allocated_bytes": 33100536
+      },
+      "results_uncached": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 42.5,
+        "p50_ms": 34.3,
+        "p95_ms": 48.3,
+        "cache": {
+          "bypassed": 20
+        },
+        "allocated_bytes": 32787112
+      },
+      "results_cached": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 46.8,
+        "p50_ms": 5.1,
+        "p95_ms": 7.3,
+        "cache": {
+          "miss": 1,
+          "hit": 19
+        },
+        "allocated_bytes": 2931264
+      }
+    },
+    {
+      "product": "etabs",
+      "build": "22.7.0.4095",
+      "members": 1000,
+      "context_chars": {
+        "profile": 534,
+        "full_context": 1882
+      },
+      "stream_export": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 1216.5,
+        "p50_ms": 1166.2,
+        "p95_ms": 1211.3,
+        "allocated_bytes": 69196568
+      },
+      "array_export": {
+        "runs": 20,
+        "p50_ms": 792.0,
+        "p95_ms": 1361.7,
+        "allocated_bytes": 108583976
+      },
+      "bulk_coordinates": {
+        "runs": 20,
+        "p50_ms": 951.6,
+        "p95_ms": 2484.4,
+        "allocated_bytes": 20469584
+      },
+      "object_coordinates": {
+        "runs": 5,
+        "p50_ms": 507.3,
+        "allocated_bytes": 30774616
+      },
+      "results_uncached": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 37.0,
+        "p50_ms": 63.6,
+        "p95_ms": 107.4,
+        "cache": {
+          "bypassed": 20
+        },
+        "allocated_bytes": 36090296
+      },
+      "results_cached": {
+        "runs": 20,
+        "failures": 0,
+        "first_ms": 37.1,
+        "p50_ms": 5.3,
+        "p95_ms": 8.8,
+        "cache": {
+          "miss": 1,
+          "hit": 19
+        },
+        "allocated_bytes": 3080152
+      }
+    }
+  ]
+}

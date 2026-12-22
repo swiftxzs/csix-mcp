@@ -45,6 +45,23 @@ internal static class BridgeDemands
         catch (CsiError e) { return "Could not check staged demand requirements: " + e.Message; }
     }
 
+    internal static Dictionary<string, string>? Owners(CsiBridgeCom com)
+    {
+        try
+        {
+            return Engineering.Names(com, "BridgeDesign.Request.GetNameList").ToDictionary(r => r, r =>
+                com.Checked("BridgeDesign.Request.GetBridgeObject", new object[] { r }).Outputs.Values.OfType<string>().FirstOrDefault() ?? "", CI);
+        }
+        catch (CsiError) { return null; }
+    }
+
+    internal static string? Moved(Dictionary<string, string>? before, Dictionary<string, string>? after)
+    {
+        if (before is null || after is null) return "Could not check whether existing design requests changed bridge. Review them before design.";
+        var lost = before.Where(r => !after.TryGetValue(r.Key, out var owner) || !CI.Equals(owner, r.Value)).Select(r => $"{r.Key} (was {r.Value})").Order().ToArray();
+        return lost.Length == 0 ? null : "Existing design requests were reassigned or removed: " + string.Join(", ", lost) + ". Recreate them for their original bridge if needed.";
+    }
+
     internal static bool NeedsSteelSets(string check) =>
         check.StartsWith("StIComp", StringComparison.OrdinalIgnoreCase) ||
         check.StartsWith("StUComp", StringComparison.OrdinalIgnoreCase);

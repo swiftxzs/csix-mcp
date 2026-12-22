@@ -13,7 +13,8 @@ internal static partial class StructuralTools
         string Units() => c.GetPresentUnitsName() ?? throw new InvalidDataException("Unknown display units");
         Read("render_frame_view","Orthographic SVG of frame centerlines from model coordinates. Leaves the desktop and selection unchanged.",
             SchemaBuilder.Object(new() { ["plane"]=Str("Projection",["XY","XZ","YZ"],"XZ"),
-                ["frames"]=ArrayOf("string","Up to 200 exact frame IDs. Omit for all within the limit.") }),
+                ["frames"]=ArrayOf("string","Up to 200 exact frame IDs. Omit for all within the limit."),
+                ["highlight"]=ArrayOf("string","Frame IDs to emphasize in the drawing. The desktop selection is unchanged.") }),
             a=>FrameView(c,a,Units()));
         Read("get_selection","Current desktop COM selection with native type IDs and names.",SchemaBuilder.Object(),
             _=>new { selection=Selection(c),provenance=c.BuildProvenance() });
@@ -57,7 +58,7 @@ internal static partial class StructuralTools
             var groups=Elevations(Names(c,"PointObj").Select(n=>(n,Position(c,n)[2])),tolerance);
             return new { units=Units(), tolerance,groups,provenance=c.BuildProvenance() };
         });
-        Read("material_takeoff","Gross straight frame quantities, one row per object. Excludes area and solid objects, openings, end offsets and overlap deductions.",
+        Read("material_takeoff","Gross straight frame quantities, one row per object. Excludes area and solid objects, openings and end offsets. Reports collinear overlaps and net length separately.",
             SchemaBuilder.Object(new() { ["inspect_openings"]=Bool("Count opening flags among excluded areas",false) }),
             a=>Takeoff(c,Units(),(bool?)a["inspect_openings"]??false));
     }
@@ -171,6 +172,7 @@ internal static partial class StructuralTools
         var rows=new List<object>();
         var groups=new List<(string? material,string? section,double length,double? volume,double? weight)>();
         var seen=new Dictionary<(string,string),string>();
+        var chords=new List<Chord>();
         double totalLength=0,knownVolume=0,knownWeight=0;
         int incomplete=0;
         foreach(var name in Names(c,"FrameObj"))
@@ -186,6 +188,7 @@ internal static partial class StructuralTools
             try { offsets=Call(c,"FrameObj.GetEndLengthOffset",name); }
             catch(CsiError e) { offset_warning=e.Message; }
             double length=Closest(ends[0],ends[0],ends[1],ends[1]).distance;
+            chords.Add(new(name,ends[0],ends[1]));
             totalLength+=length;
             string? section=null,material=null,warning=null;
             double? volume=null,weight=null,density=null;
@@ -224,16 +227,19 @@ internal static partial class StructuralTools
                 }
                 catch(CsiError) { unknown++; }
             }
+        var overlap=Overlaps.Find(chords);
         return new { units, count=rows.Count,totalLength,knownVolume,knownWeight,incomplete,rows,
             by_section=groups.GroupBy(g=>(g.material,g.section)).Select(g=>new {
                 g.Key.material,g.Key.section,count=g.Count(),length=g.Sum(r=>r.length),
                 known_volume=g.Sum(r=>r.volume),known_weight=g.Sum(r=>r.weight),
                 missing_volume=g.Count(r=>r.volume==null),missing_weight=g.Count(r=>r.weight==null)
             }).ToArray(),
-            duplicate_endpoint_count=rows.Count-seen.Count,excluded_areas=areas.Count,
+            duplicate_endpoint_count=rows.Count-seen.Count,
+            overlap_count=overlap.Count,overlaps=overlap.Pairs,overlap_excess_length=overlap.ExcessLength,
+            net_frame_length=overlap.NetLength,overlap_tolerance=overlap.Tolerance,excluded_areas=areas.Count,
             excluded_openings=inspectOpenings?(int?)openings:null,unknown_openings=inspectOpenings?(int?)unknown:null,
             source="PropFrame.GetSectProps and PropMaterial.GetWeightAndMass",
-            exclusions="Straight gross frame chords only. Overlaps counted per object. No offset, opening, modifier or reinforcement adjustments. No area or solid objects.",
+            exclusions="Straight gross frame chords only. Overlaps counted per object in gross totals and weights. net_frame_length merges collinear overlaps. No offset, opening, modifier or reinforcement adjustments. No area or solid objects.",
             provenance=c.BuildProvenance() };
     }
 }

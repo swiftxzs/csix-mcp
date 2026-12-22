@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Client setup](setup.md)
 
-The development `full` profile includes 76 shared tools. CSiBridge has 105 tools, SAP2000 has 87 and ETABS has 85. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
+The development `full` profile includes 78 shared tools. CSiBridge has 107 tools, SAP2000 has 89 and ETABS has 87. The tables below follow the gateway’s `cli list` output. RO and RW are the gateway’s read-only and write-capable classifications. Filtered results and table queries temporarily change CSI selections. The gateway attempts restoration even on errors. Avoid concurrent changes from another client.
 
 Use `cases` or `combos` with `get_results` and `summarize_results` to select output. Omitting both or supplying empty lists preserves the current selection.
 
@@ -116,9 +116,9 @@ Drift and maximum-to-average ratios use the selected direction. Force rows retai
 
 ## Shared tools
 
-`render_frame_view` returns SVG for 1 to 200 exact frame names in `frames`. Omit the list for a model with at most 200 frames. Choose XY, XZ (default) or YZ for `plane`. Dots indicate projected joints. Members may overlap in projection. Views with more than 40 frames use titles instead of visible ID labels. This coordinate drawing excludes shells, offsets, loads and deformed shapes.
+`render_frame_view` returns SVG for 1 to 200 exact frame names in `frames`. Omit the list for a model with at most 200 frames. Choose XY, XZ (default) or YZ for `plane`. Dots indicate projected joints. Members may overlap in projection. Views with more than 40 frames use titles instead of visible ID labels. Pass frame IDs in `highlight` to draw them thicker and in orange with labels. This coordinate drawing excludes shells, offsets, loads and deformed shapes.
 
-`material_takeoff` reports gross frame chords, `by_section` subtotals and missing value counts. `same_endpoints_as` identifies a prior frame using the same joint IDs in either order. Overlapping lengths remain in totals. End offsets are informational. Set `inspect_openings` to true to read native area opening flags. All areas remain excluded from frame totals. Weight uses the section material's weight per volume in current display units. Zero or unavailable weight density produces a missing estimate.
+`material_takeoff` reports gross frame chords, `by_section` subtotals and missing value counts. `same_endpoints_as` identifies a prior frame using the same joint IDs in either order. Gross totals and weights count overlapping members separately. `overlaps` lists up to 100 collinear pairs that share length, including partial overlaps with different joints. `overlap_excess_length` is the repeated length and `net_frame_length` counts it once. Weights have no overlap deduction because sections can differ. End offsets are informational. Set `inspect_openings` to true to read native area opening flags. All areas remain excluded from frame totals. Weight uses the section material's weight per volume in current display units. Zero or unavailable weight density produces a missing estimate.
 
 
 | Toolset | Read-only | Write-capable |
@@ -128,12 +128,50 @@ Drift and maximum-to-average ratios use the selected direction. Force rows retai
 | `checkpoints` | — | `manage_checkpoints`, `save_checkpoint` |
 | `core` | `connect`, `disconnect`, `status` | `call_api`, `edit_table`, `new_blank_model`, `open_model`, `run_analysis`, `run_design`, `save_model`, `set_model_locked`, `set_units` |
 | `docs` | `api_doc`, `inspect_api`, `list_manuals`, `search_api` | — |
-| `inspection` | `render_frame_view`, `measure_distance`, `material_takeoff`, `inspect_model_region`, `group_by_elevation`, `get_selection`, `get_model_profile`, `benchmark_tools`, `query_objects`, `get_object_properties`, `audit_structural_model`, `check_connectivity`, `find_duplicate_objects`, `find_unconnected_objects`, `check_restraints`, `check_load_assignments`, `check_load_combinations`, `get_solver_diagnostics`, `get_design_summary` | `select_objects` |
+| `inspection` | [`capture_model_view`](#capture-the-application-window), `render_frame_view`, `measure_distance`, `material_takeoff`, `inspect_model_region`, `group_by_elevation`, `get_selection`, `get_model_profile`, `benchmark_tools`, `query_objects`, `get_object_properties`, `audit_structural_model`, `check_connectivity`, `find_duplicate_objects`, `find_unconnected_objects`, `check_restraints`, `check_load_assignments`, `check_load_combinations`, `get_solver_diagnostics`, `get_design_summary` | `select_objects` |
 | `meta` | `configuration_doctor`, `get_current_target`, `health`, `list_available_targets`, `switch_target` | `batch_execute` |
-| `reports` | `export_engineering_report`, `get_report_history`, `report_task_result` | — |
+| `reports` | [`review_model`](#review-a-model), `export_engineering_report`, `get_report_history`, `report_task_result` | — |
 | `results` | `get_force_envelope`, `get_critical_results`, `check_equilibrium`, `get_results`, `modal_summary`, `summarize_results`, `verify_analysis` | — |
 | `tables` | `get_table`, `list_tables`, `table_fields` | — |
 | `toolbaker` | `list_bake_suggestions`, `list_baked_tools` | `accept_bake_suggestion`, `delete_baked_tool`, `run_baked_tool`, `save_baked_tool` |
+
+## Review a model
+
+`review_model` runs the same read-only stages in CSiBridge, SAP2000 and ETABS, then writes HTML, Excel, PDF and JSON to `%LOCALAPPDATA%\csix\reviews`. It is available in the full, analysis and results profiles.
+
+1. Run analysis separately with `run_analysis` and confirm it. The review never starts analysis or design.
+2. Call `review_model` with the finished case names, for example `{"cases":["DEAD"]}`. Omit `cases` to inspect the model only.
+3. Optionally add `references` and `units` as described for `verify_analysis`. A failed comparison marks that step as failed.
+
+| Stage | Checks |
+| --- | --- |
+| Inspect | Model profile, structural audit, gross and net frame quantities |
+| Verify | Case completion, base reactions, optional references and solver messages |
+| Results | Signed frame force extremes for the named cases |
+| Product | CSiBridge demand audit per bridge, ETABS story audit per case and direction, SAP2000 frame design summaries |
+
+Each step reports `ok`, `attention`, `unsupported`, `skipped` or `failed`. An `ok` step had no listed finding. It does not establish adequacy, stability or code compliance. The review stops with an error if the model, units or analysis change while it runs. The PDF font covers ASCII only, so other characters appear as code points such as `\u6A4B`. The other formats keep them.
+
+## Capture the application window
+
+`capture_model_view` saves a PNG of the connected application's own window, including its title and menus. It asks that window to draw itself and never reads the screen. Restore the window first. Hidden and minimized sessions return `API_UNSUPPORTED`, as does any case where one window cannot be matched to the connected model. It also applies when the model views come back empty, which happened in the ETABS 22.7 test. Use `render_frame_view` in those cases. The CSI API offers refresh methods only, so the gateway cannot zoom to objects or restore a camera.
+
+## Export large tables
+
+Pass `csv_path` to `get_table` to stream a table from the file CSI writes. The gateway holds one row at a time and returns up to 50 preview rows. Check `export_method` in the response.
+
+- `native-stream` means every row matched the header width.
+- `array` means the gateway read the table through the array API. This happens with `sort_by`, with one-column tables and when a cell contains a line break.
+
+Both methods produce the same CSV, with field keys as headers and native decimal separators. An existing file is never replaced. CSI does not quote commas in its own CSV output, so calling `GetTableForDisplayCSVFile` directly with a comma separator can shift columns.
+
+## Result reuse
+
+`get_results` can reuse rows, and only in a hidden session that this gateway started, on a locked model it analyzed, for explicit cases of an object, element or the All group. The key covers the model session, revision, file, units, product build and the size and time of the analysis files. Read `cache.status` for `hit`, `miss` or `bypassed` and `cache.reason` for the cause. Attached sessions always read from CSI because a desktop user could change the model. Combinations are also always read because they stay editable on a locked model. Pass `use_cache: false` for an uncached control.
+
+## Benchmark read-only tools
+
+`benchmark_tools` times one permitted read-only tool with fixed inputs, for example `{"tool":"get_results","runs":20,"args":{"function":"FrameForce","cases":["DEAD"],"cursor":0}}`. It reports first and repeat latency, failures, rows, response bytes, cache use and gateway memory. p95 needs 20 successful runs and p99 needs 100. Otherwise they are null. A `csv_path` in `args` is replaced by temporary files that are deleted after each run. Memory excludes the CSI application.
 
 ## Inspect the installed API
 

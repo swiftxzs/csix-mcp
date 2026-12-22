@@ -7,7 +7,7 @@ namespace CSiBridge.Mcp;
 
 internal sealed class WorkflowSuggestions
 {
-    static readonly HashSet<string> Allowed = ["get_model_profile","query_objects","get_object_properties",
+    internal static readonly HashSet<string> Allowed = ["get_model_profile","query_objects","get_object_properties",
         "check_connectivity","get_design_summary","get_solver_diagnostics","check_load_combinations",
         "inspect_model_region","measure_distance","group_by_elevation","audit_structural_model"];
     readonly Dictionary<string,int> counts = new();
@@ -55,35 +55,6 @@ internal sealed class WorkflowSuggestions
                 return Task.FromResult<object?>(baker.Save(name,"Reviewed read-only batch",[],steps,product,createOnly:true));
             }
         });
-        server.AddTool(new McpToolDef {
-            Name="benchmark_tools", Toolset="inspection", ReadOnly=true,
-            Description="Time a permitted inspection tool with fixed inputs. Includes UTF-8 JSON serialization. No warmup.",
-            InputSchema=SchemaBuilder.Object(new(){ ["tool"]=Str("Inspection tool",Allowed.ToArray()),
-                ["args"]=SchemaBuilder.Object(), ["runs"]=Int("1 to 10",3) },["tool"]),
-            Handler=async a=>
-            {
-                var tool=(string)a["tool"]!;
-                int runs=(int?)a["runs"]??3;
-                if (!Allowed.Contains(tool) || runs is <1 or >10 || !server.TryGetTool(tool,out var def) || !def.ReadOnly)
-                    throw new ArgumentException("Expected an enabled inspection tool and 1..10 runs");
-                List<double> times=[];
-                List<int> bytes=[];
-                List<string> errors=[];
-                for(int i=0;i<runs;i++)
-                {
-                    StaExecutor.Token.ThrowIfCancellationRequested();
-                    var clock=Stopwatch.StartNew();
-                    try
-                    {
-                        var result=await server.InvokeToolInternalAsync(tool,a["args"]?.DeepClone().AsObject()??new());
-                        bytes.Add(JsonSerializer.SerializeToUtf8Bytes(result).Length);
-                        times.Add(clock.Elapsed.TotalMilliseconds);
-                    }
-                    catch(Exception e) when (!StaExecutor.Token.IsCancellationRequested) { errors.Add(e.Message); }
-                }
-                double? P(double p)=>times.Count==0?null:times.Order().ElementAt((int)Math.Ceiling(p*times.Count)-1);
-                return new { product,tool,runs,errors,bytes,elapsed_ms=times,p50_ms=P(.5),p95_ms=P(.95),p99_ms=P(.99) };
-            }
-        });
+        Benchmark.Register(server, product);
     }
 }

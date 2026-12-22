@@ -19,12 +19,14 @@ internal static partial class StructuralTools
             var ends=Points(c,"frame",id).ToArray();
             return new Chord(id,Position(c,ends[0]),Position(c,ends[1]));
         }).ToArray();
-        return new {units,plane,frames=ids,svg=Draw(lines,plane,units),
+        var highlight=args["highlight"]?.AsArray().Select(n=>(string)n!).ToHashSet()??[];
+        if(highlight.Except(ids).Any()) throw new ArgumentException("Highlight only frames in this view.");
+        return new {units,plane,frames=ids,highlighted=highlight,svg=Draw(lines,plane,units,highlight),
             scope="Global frame chords only. Projected members can overlap. End-on members appear as dots.",
             provenance=c.BuildProvenance()};
     }
 
-    internal static string Draw(Chord[] lines,string plane,string units)
+    internal static string Draw(Chord[] lines,string plane,string units,HashSet<string>? highlight=null)
     {
         var (i,j)=plane switch {"XY"=>(0,1),"XZ"=>(0,2),"YZ"=>(1,2),_=>throw new ArgumentException("Invalid plane")};
         var points=lines.SelectMany(l=>new[]{l.A,l.B}).ToArray();
@@ -41,12 +43,14 @@ internal static partial class StructuralTools
             new XElement(ns+"rect",A("width",920),A("height",560),A("fill","#f5f9fc")),
             Label(26,32,$"Global {plane}   /   {units}   /   {lines.Length} frames"),
             Label(26,542,FormattableString.Invariant($"{plane[0]}  {x:G6} to {x+w:G6}      {plane[1]}  {y:G6} to {y+h:G6}")));
-        foreach(var l in lines)
+        // Highlighted members are drawn last so that crossing members cannot hide them.
+        foreach(var l in lines.OrderBy(l=>highlight?.Contains(l.Name)==true))
         {
+            bool marked=highlight?.Contains(l.Name)==true;
             var g=new XElement(ns+"g",new XElement(ns+"title",l.Name),
-                new XElement(ns+"line",A("x1",X(l.A)),A("y1",Y(l.A)),A("x2",X(l.B)),A("y2",Y(l.B)),A("stroke","#14568b"),A("stroke-width",3)));
+                new XElement(ns+"line",A("x1",X(l.A)),A("y1",Y(l.A)),A("x2",X(l.B)),A("y2",Y(l.B)),A("stroke",marked?"#d9480f":"#14568b"),A("stroke-width",marked?6:3)));
             foreach(var p in new[]{l.A,l.B}) g.Add(new XElement(ns+"circle",A("cx",X(p)),A("cy",Y(p)),A("r",4),A("fill","#008779")));
-            if(lines.Length<=40) g.Add(Label((X(l.A)+X(l.B))/2+7,(Y(l.A)+Y(l.B))/2-7,l.Name));
+            if(lines.Length<=40 || marked) g.Add(Label((X(l.A)+X(l.B))/2+7,(Y(l.A)+Y(l.B))/2-7,l.Name));
             svg.Add(g);
         }
         return svg.ToString(SaveOptions.DisableFormatting);

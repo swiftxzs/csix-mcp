@@ -165,6 +165,29 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v3.0.0 One review workflow for all three products
+
+This section describes the v3.0.0 source. Check [Releases](https://github.com/swiftxzs/csix-mcp/releases) for the latest package.
+
+After running analysis, ask for a review of the open model. `review_model` inspects the geometry and quantities, verifies the named cases, extracts signed force extremes and runs the product's own checks. It writes HTML, Excel, PDF and JSON.
+
+```json
+{"cases":["DEAD"]}
+```
+
+Every step reports `ok`, `attention`, `unsupported`, `skipped` or `failed`. Read the notes on each step. The review does not run analysis or design, and it is not a design verdict. [Stages and limits](docs/tools.md#review-a-model).
+
+**Also new since v2.7.0**
+
+- **Large tables.** `get_table` with `csv_path` [streams CSI's own file](docs/tools.md#export-large-tables) and checks every row.
+- **Result reuse.** `get_results` can [reuse rows](docs/tools.md#result-reuse) in hidden sessions controlled by the gateway. Attached models are always read again.
+- **Benchmarks.** `benchmark_tools` covers [table and result reads](docs/tools.md#benchmark-read-only-tools) with failures, memory and cache use. p95 and p99 are now null when there are too few runs.
+- **Views.** `capture_model_view` [saves the visible SAP2000 or CSiBridge window](docs/tools.md#capture-the-application-window). ETABS 22.7 returned empty views and is reported as unsupported. `render_frame_view` accepts `highlight`.
+- **Quantities.** `material_takeoff` finds partial overlaps and reports net frame length.
+- **Bridge batches.** Concrete batches accept [station ranges and models with several bridges](docs/verification.md#v300-bridge-scope). Tee sections were compared with uninterrupted designs. LRFD 2024 is rejected.
+
+[See the live tests and coverage limits](docs/verification.md#v300-cross-product-review).
+
 ## v2.7.0 Frame views, quantities and reports
 
 [Download v2.7.0 for Windows x64](https://github.com/swiftxzs/csix-mcp/releases/tag/v2.7.0) or [review the changes since v2.6.4](https://github.com/swiftxzs/csix-mcp/compare/v2.6.4...v2.7.0). The release includes the ETABS story audit and a frame drawing tool for all three products.
@@ -345,7 +368,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `2.7.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `3.0.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -413,11 +436,11 @@ The [regression checks](docs/verification.md#live-solver-regression-tests) requi
 
 | Product | Desktop version tested | Model file | Local API library | Full-profile tools |
 | --- | --- | --- | --- | ---: |
-| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 105 |
-| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 87 |
-| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 85 |
+| CSiBridge | 27.1 | `.bdb` | `CSiBridge1.dll` | 107 |
+| SAP2000 | 27.1 | `.sdb` | `SAP2000v1.dll` | 89 |
+| ETABS | 22.7 | `.edb` | `ETABSv1.dll` | 87 |
 
-These are the versions used in earlier model tests. Other releases may expose different API methods. The v2.7.0 source totals include 76 shared tools. Read-only mode and narrower profiles reduce the list.
+These are the versions used in earlier model tests. Other releases may expose different API methods. The v3.0.0 source totals include 78 shared tools. Read-only mode and narrower profiles reduce the list.
 
 ## Architecture
 

@@ -29,7 +29,7 @@ internal static class BridgeReference
                 c.Checked("File.OpenFile",new object[]{model});
                 if (!string.Equals(c.ModelFile(),model,StringComparison.OrdinalIgnoreCase) || !c.IsModelLocked())
                     throw new InvalidDataException("Invalid copied model or missing saved analysis");
-                BridgeEvidence.CheckIdentity(identity,BridgeEvidence.Read(c));
+                BridgeEvidence.CheckIdentity(identity,BridgeEvidence.Read(c,identity.Bridge));
                 BridgeEvidence.Verify(model,stamps);
                 c.AnalyzedRevision=c.ModelRevision;
                 c.SavedAnalysis=new(model,stamps);
@@ -70,7 +70,7 @@ internal static class BridgeReference
                 c.Connect("start",visible:false);
                 c.Checked("File.OpenFile",new object[]{model});
                 if (!string.Equals(c.ModelFile(),model,StringComparison.OrdinalIgnoreCase)) throw new Exception("Wrong model");
-                BridgeEvidence.CheckIdentity(identity, BridgeEvidence.Read(c));
+                BridgeEvidence.CheckIdentity(identity, BridgeEvidence.Read(c, identity.Bridge));
                 foreach (var d in demands.Except(selected))
                     c.Checked("BridgeDesign.Request.Superstructure.DeleteDemand", new object[]{d.Request,d.Set});
                 foreach (var combo in Engineering.Names(c,"RespCombo.GetNameList").Where(x => !keep.Contains(x)))
@@ -188,11 +188,11 @@ internal static class BridgeReference
                     c.Connect("start", programPath:exe, visible:false);
                     c.Checked("File.OpenFile",new object[]{model});
                     if (!string.Equals(c.ModelFile(), model, StringComparison.OrdinalIgnoreCase)) throw new Exception("Wrong reference model");
-                    BridgeEvidence.CheckIdentity(identity, BridgeEvidence.Read(c));
+                    BridgeEvidence.CheckIdentity(identity, BridgeEvidence.Read(c, identity.Bridge));
                     BridgeBatches.ValidateInputs(c, identity.Bridge, types.Keys.ToArray(),
                         source["demands"]!.Deserialize<BridgeBatches.Demand[]>()!,
-                        source["members"]!.Deserialize<BridgeBatches.Member[]>()!, cuts);
-                    BridgeBatches.Results(c, identity.Bridge, types, cuts, dir, new { source, reference = id });
+                        source["members"]!.Deserialize<BridgeBatches.Member[]>()!, cuts, BridgeBatches.ReadScope(source));
+                    BridgeBatches.Results(c, identity.Bridge, types, BridgeBatches.ReadScope(source), cuts, dir, new { source, reference = id });
                     return true;
                 }
                 finally { if (c.IsConnected) c.Disconnect(true); }

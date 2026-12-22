@@ -41,13 +41,13 @@ internal static class BridgeControls
             var graph=evidence["members"]!.Deserialize<BridgeBatches.Member[]>()!;
             var allowed=selected.ToDictionary(d=>(d.Request,d.Set),d=>BridgeBatches.Plan([d],graph,1).Single().Keep);
             var tables = json["tables"]!.AsObject();
-            var cuts = evidence["cuts"]!.Deserialize<HashSet<BridgeBatches.Cut>>()!;
+            var scope = BridgeBatches.ReadScope(evidence);
             var types = evidence["types"]!.Deserialize<Dictionary<string,string>>()!;
             var parsed = tables.Deserialize<Dictionary<string,List<Dictionary<string,object?>>>>()!;
             if (batch>0 && plan![batch-1]!["verification"]?["verified"]?["rows"] is JsonObject counts &&
                 (counts.Count!=parsed.Count || parsed.Any(pair=>(int?)counts[pair.Key]!=pair.Value.Count)))
                 throw new InvalidDataException($"Batch {batch} table counts changed");
-            BridgeBatches.ValidateCoverage(parsed["status"],types.Keys.ToArray(),cuts,true);
+            BridgeBatches.ValidateCoverage(parsed["status"],scope,evidence["cuts"]!.Deserialize<HashSet<BridgeBatches.Cut>>()!);
             if (tables.Count != types.Count + 1) throw new InvalidDataException("Incomplete table set");
             BridgeEvidence.ValidateRows((string)evidence["identity"]!["Bridge"]!,parsed);
             foreach (var (table, data) in tables)
@@ -55,7 +55,7 @@ internal static class BridgeControls
                 if (table == "status") continue;
                 var request = types.Single(pair => table.EndsWith(" - "+pair.Value.Replace("CTBeam","ConcTBeam")
                     .Replace("Shear","Shear-Result"),StringComparison.Ordinal)).Key;
-                BridgeBatches.ValidateCoverage(parsed[table],[request],cuts,false);
+                BridgeBatches.ValidateCoverage(parsed[table],[request],scope[request],false);
                 int row = 0;
                 var shearLocations=new HashSet<(string,string,string)>();
                 var flagged=new HashSet<(string,string,string)>();

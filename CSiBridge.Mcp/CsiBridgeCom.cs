@@ -232,6 +232,12 @@ public sealed class CsiBridgeCom : IDisposable
     }
 
     internal BridgeEvidence.Receipt? SavedAnalysis { get; set; }
+    internal ResultCache Results { get; } = new();
+    internal bool HiddenHere { get; private set; }
+    private string? _productBuild;
+    internal string? ProductBuild => _productBuild ??= InstallDir is { Length: > 0 } dir &&
+        Path.Combine(dir, ProductCfg.ProcessName + ".exe") is var exe && File.Exists(exe)
+            ? System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion : null;
     internal long? AnalyzedRevision { get; set; }
     private long _successTicks;
     internal DateTimeOffset? LastSuccess => Interlocked.Read(ref _successTicks) is long ticks && ticks > 0
@@ -246,6 +252,7 @@ public sealed class CsiBridgeCom : IDisposable
     public long BumpModelRevision()
     {
         _tableFieldsCache.Clear();
+        Results.Clear();
         return Interlocked.Increment(ref _modelRevision);
     }
 
@@ -820,6 +827,7 @@ public sealed class CsiBridgeCom : IDisposable
         _activePlugin = plugin;
         _pid = plugin.Pid;
         _startedHere = false;
+        HiddenHere = false;
         try
         {
             InvalidateMetadataCache();
@@ -858,6 +866,7 @@ public sealed class CsiBridgeCom : IDisposable
         _program = obj;
         _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
         _startedHere = false;
+        HiddenHere = false;
         _pid = pid;
         InvalidateMetadataCache();
         return Status();
@@ -910,6 +919,7 @@ public sealed class CsiBridgeCom : IDisposable
         _model = sapModelProp.GetValue(obj) ?? throw new CsiError("SapModel is null");
         _registration = registration;
         _startedHere = true;
+        HiddenHere = !visible;
         _pid = null;
         // ETABS exposes a parameterless ApplicationStart. Apply the requested
         // display units explicitly when the startup signature lacks them.
@@ -941,6 +951,7 @@ public sealed class CsiBridgeCom : IDisposable
         ReleaseComObjectSafe(ref _program);
         _activePlugin = null;
         _startedHere = false;
+        HiddenHere = false;
         _pid = null;
         ResetModelSession();
         var registration = _registration;
