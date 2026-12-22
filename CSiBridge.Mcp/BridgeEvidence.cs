@@ -68,9 +68,10 @@ internal static class BridgeEvidence
         Require(File.Exists(path) && File.GetLastWriteTimeUtc(path) != modified &&
             Hash(path) != prepared.Single(f => f.Extension == ".BDB").Sha256, $"Unchanged design output {Path.GetFileName(path)}");
 
-    internal static Identity Read(CsiBridgeCom c)
+    internal static Identity Read(CsiBridgeCom c, string? name = null)
     {
-        string bridge = Engineering.Names(c, "BridgeModeler_1.BridgeObject.GetNameList").Single();
+        var bridges = Engineering.Names(c, "BridgeModeler_1.BridgeObject.GetNameList");
+        string bridge = bridges.Single(b => name == null || b == name);
         string? code = c.Checked("BridgeDesign.GetCodeSuper").Outputs.Values.OfType<string>().FirstOrDefault();
         string? units = c.GetPresentUnitsName();
         string? build = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(c.InstallDir, "CSiBridge.exe")).FileVersion;

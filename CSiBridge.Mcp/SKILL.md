@@ -31,6 +31,12 @@ csix.exe cli summarize_results '{"function":"base_react"}'
 csix.exe cli modal_summary '{"cases":["Modal"]}'
 csix.exe cli get_table '{"table_key":"Bridge Object Definitions 01 - General"}'
 
+# All products: read-only review of an analyzed model, exported as HTML, XLSX, PDF and JSON
+csix.exe --product etabs cli review_model '{"cases":["DEAD"]}'
+
+# Large table export. Existing files are never replaced
+csix.exe cli get_table '{"table_key":"Joint Coordinates","csv_path":"C:\\temp\\joints.csv"}'
+
 # Safety checkpoints & before/after model diff
 csix.exe cli save_checkpoint '{"label":"before-edit"}'
 # Snapshot and diff need the same gateway process. Use a batch or a persistent MCP session.

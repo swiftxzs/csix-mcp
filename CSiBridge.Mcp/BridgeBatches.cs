@@ -52,7 +52,8 @@ internal static class BridgeBatches
         }).ToArray();
     }
 
-    static Demand[] Demands(CsiBridgeCom c) => BridgeDemands.Table(c, "Bridge DesReqSuper 03 - Demand Sets")
+    static Demand[] Demands(CsiBridgeCom c, ICollection<string> requests) => BridgeDemands.Table(c, "Bridge DesReqSuper 03 - Demand Sets")
+        .Where(r => requests.Contains(Field(r, "DesReqName"), CI))
         .Select(r => new Demand(Field(r, "DesReqName"), Field(r, "DmndSet"), Field(r, "Combo"))).ToArray();
     static Member[] Members(CsiBridgeCom c) => BridgeDemands.Table(c, "Combination Definitions")
         .Select(r => new Member(Field(r, "ComboName"), Field(r, "CaseName"), Field(r, "CaseType"),
@@ -66,17 +67,59 @@ internal static class BridgeBatches
         return cuts;
     }
 
-    internal static void ValidateInputs(CsiBridgeCom c, string name, string[] requests, Demand[] demands, Member[] members, HashSet<Cut> cuts)
+    /// <summary>Station sides that CSI should design for each request. Fails on anything it cannot place exactly.</summary>
+    internal static Dictionary<string, HashSet<Cut>> Scope(IEnumerable<Row> ranges, string[] requests, HashSet<Cut> cuts)
+    {
+        double Number(string text, string context)
+        {
+            Require(CsiBridgeTools.TryNumber(text, out double value), $"Unreadable station in {context}.");
+            return value;
+        }
+        var stations = cuts.ToDictionary(c => c, c => Number(c.Station, "section cuts"));
+        var byRequest = ranges.ToLookup(r => Field(r, "DesReqName"), CI);
+        var scope = new Dictionary<string, HashSet<Cut>>();
+        foreach (var request in requests)
+        {
+            var selected = new HashSet<Cut>();
+            Require(byRequest[request].Any(), $"Missing station range for {request}.");
+            foreach (var r in byRequest[request])
+            {
+                string side = Field(r, "Location"), from = Field(r, "StartType"), to = Field(r, "EndType");
+                Require(side is "Both" or "Before" or "After" && from is "Bridge Start" or "User Defined" && to is "Bridge End" or "User Defined",
+                    $"Unsupported station range for {request}.");
+                double start = from == "User Defined" ? Number(Field(r, "StartSta"), request) : double.NegativeInfinity;
+                double end = to == "User Defined" ? Number(Field(r, "EndSta"), request) : double.PositiveInfinity;
+                Require(start <= end, $"Reversed station range for {request}.");
+                foreach (var (cut, at) in stations)
+                {
+                    // Displayed stations are rounded, so a near miss at a limit cannot be classified.
+                    Require(new[] { start, end }.All(limit => at == limit || Math.Abs(at - limit) > 1e-3),
+                        $"Station {cut.Station} is too close to a range limit of {request}.");
+                    if ((side == "Both" || side == cut.Side) && at >= start && at <= end) selected.Add(cut);
+                }
+            }
+            Require(selected.Count > 0, $"No section cuts in the station range for {request}.");
+            scope.Add(request, selected);
+        }
+        return scope;
+    }
+
+    internal static Dictionary<string, HashSet<Cut>> ReadScope(System.Text.Json.Nodes.JsonNode evidence)
+    {
+        var cuts = evidence["cuts"]!.Deserialize<HashSet<Cut>>()!;
+        return evidence["types"]!.AsObject().ToDictionary(p => p.Key, p => evidence["request_cuts"]?[p.Key]?.Deserialize<HashSet<Cut>>() ?? cuts);
+    }
+
+    internal static void ValidateInputs(CsiBridgeCom c, string name, string[] requests, Demand[] demands, Member[] members, HashSet<Cut> cuts,
+        Dictionary<string, HashSet<Cut>> scope)
     {
         var ready = BridgeDemands.Inspect(c, name, true);
         Require(ready["can_proceed"] is true, "Resolve bridge demand issues first: " + JsonSerializer.Serialize(ready["issues"]));
-        var ranges = BridgeDemands.Table(c, "Bridge DesReqSuper 02 - Station Ranges");
-        Require(ranges.Count == 3 && requests.All(n => ranges.Any(r => Field(r, "DesReqName") == n &&
-            Field(r, "Location") == "Both" && Field(r, "StartType") == "Bridge Start" && Field(r, "EndType") == "Bridge End")),
-            "Only full-length requests with both station sides are supported.");
-        var actual = Demands(c);
+        var actual = Demands(c, requests);
         Require(actual.Length == demands.Length && actual.ToHashSet().SetEquals(demands) &&
             Cuts(c, name).SetEquals(cuts), "Demand assignments or cuts changed.");
+        var current = Scope(BridgeDemands.Table(c, "Bridge DesReqSuper 02 - Station Ranges"), requests, cuts);
+        Require(scope.Count == current.Count && scope.All(p => current.TryGetValue(p.Key, out var found) && found.SetEquals(p.Value)), "Station ranges changed.");
         ValidateMembers(members, Members(c));
     }
 
@@ -87,28 +130,39 @@ internal static class BridgeBatches
             "Combination members or factors changed.");
     }
 
-    internal static void ValidateCoverage(IEnumerable<Row> rows, string[] requests, HashSet<Cut> cuts, bool status)
+    internal static void ValidateCoverage(IEnumerable<Row> rows, string[] requests, HashSet<Cut> cuts, bool status) =>
+        ValidateCoverage(rows, requests.ToDictionary(r => r, _ => cuts), status ? cuts : null);
+
+    /// <summary>
+    /// Pass all bridge cuts to check a status table. CSI lists every cut there, with 0 for a completed design
+    /// and 53 for a cut outside the requested ranges. Result tables list requested cuts only.
+    /// </summary>
+    internal static void ValidateCoverage(IEnumerable<Row> rows, IReadOnlyDictionary<string, HashSet<Cut>> scope, HashSet<Cut>? all)
     {
         var byRequest = rows.ToLookup(r => Field(r, "DesReqName"));
-        Require(byRequest.Count == requests.Length, "Unexpected design result request count.");
-        foreach (var request in requests)
+        Require(byRequest.Count == scope.Count, "Unexpected design result request count.");
+        foreach (var (request, cuts) in scope)
         {
             var set = byRequest[request].ToArray();
-            Require(!status || set.Length == cuts.Count && set.All(r => Field(r, "Status") == "0"),
+            var found = set.Select(r => (Cut: new Cut(Field(r, "Station"), Field(r, "Location")), Status: Field(r, "Status"))).ToArray();
+            Require(all == null || found.Length == all.Count && all.SetEquals(found.Select(f => f.Cut)) &&
+                found.All(f => f.Status == (cuts.Contains(f.Cut) ? "0" : "53")),
                 $"Missing, duplicate or unsuccessful design status for {request}.");
-            Require(cuts.SetEquals(set.Select(r => new Cut(Field(r, "Station"), Field(r, "Location")))),
+            Require(all != null || cuts.SetEquals(found.Select(f => f.Cut)),
                 $"Incomplete station coverage for {request}.");
         }
     }
 
-    internal static Row Results(CsiBridgeCom c, string name, Dictionary<string, string> types, HashSet<Cut> cuts, string folder, object evidence)
+    internal static Row Results(CsiBridgeCom c, string name, Dictionary<string, string> types, Dictionary<string, HashSet<Cut>> scope, HashSet<Cut> cuts, string folder, object evidence)
     {
         var info = c.Checked("BridgeDesign.GetRequestsSuper", new object[] { name }).Outputs;
         Require(info["RequestName"] is List<object?> names && names.Count == types.Count && types.Keys.ToHashSet().SetEquals(names.Select(x => x?.ToString() ?? "")) &&
             info["RequestStatus"] is List<object?> statuses && statuses.Count == types.Count && statuses.All(x => Convert.ToInt32(x) == 4),
             "Not all requests completed.");
-        var status = BridgeDemands.Table(c, "Bridge Super Design - Design Result Status");
-        ValidateCoverage(status, types.Keys.ToArray(), cuts, true);
+        // Rows of other bridges in the same model stay outside this job.
+        List<Row> Own(string key) => BridgeDemands.Table(c, key).Where(r => CI.Equals(Field(r, "BridgeObj"), name)).ToList();
+        var status = Own("Bridge Super Design - Design Result Status");
+        ValidateCoverage(status, scope, cuts);
         var inventory = c.Checked("DatabaseTables.GetAvailableTables").Outputs;
         var keys = CsiBridgeCom.RowsFromColumns(inventory, CsiBridgeCom.CountKey(inventory)).Select(r => Field(r, "TableKey"))
             .Where(k => k.StartsWith("Bridge Super Design ", StringComparison.Ordinal)).ToArray();
@@ -118,13 +172,22 @@ internal static class BridgeBatches
             var suffix = type.Replace("CTBeam", "ConcTBeam").Replace("Shear", "Shear-Result");
             var key = keys.SingleOrDefault(k => k.EndsWith(" - " + suffix, StringComparison.Ordinal))
                 ?? throw new CsiError("Missing or unsupported design table " + suffix);
-            var rows = BridgeDemands.Table(c, key);
-            ValidateCoverage(rows, [request], cuts, false);
+            var rows = Own(key);
+            ValidateCoverage(rows, new Dictionary<string, HashSet<Cut>> { [request] = scope[request] }, null);
             tables.Add(key, rows);
         }
         BridgeEvidence.ValidateRows(name, tables);
         BridgeJob.Atomic(Path.Combine(folder, "results.json"), JsonSerializer.Serialize(new { schema_version = 2, evidence, tables }));
         return new Row { ["rows"] = tables.ToDictionary(t => t.Key, t => t.Value.Count), ["requests_completed"] = types.Count };
+    }
+
+    // CSiBridge 27.1 designs with LRFD 2024 but exposes only its status table, so results cannot be read back.
+    internal static string? CodeWarning(string code)
+    {
+        if (CI.Equals(code, "AASHTO LRFD 2024"))
+            throw new CsiError("Batch design does not support AASHTO LRFD 2024. The tested CSiBridge build exposes no numerical result tables for it.");
+        return code is "AASHTO LRFD 2020" or "AASHTO LRFD 2017" ? null :
+            $"No uninterrupted reference comparison covers batches with {code}. Compare the results with a normal design run.";
     }
 
     internal static void StartWorker(Action start)
@@ -172,25 +235,32 @@ internal static class BridgeBatches
         {
             var path = source.ModelFile()!;
             Require(Path.GetExtension(path).Equals(".bdb", StringComparison.OrdinalIgnoreCase) &&
-                Engineering.Names(source, "BridgeModeler_1.BridgeObject.GetNameList").SequenceEqual([name]),
-                "Save a single-bridge BDB and specify its exact bridge object name.");
-            var types = BridgeDemands.Table(source, "Bridge DesReqSuper 01 - General")
+                Engineering.Names(source, "BridgeModeler_1.BridgeObject.GetNameList").Contains(name),
+                "Save the BDB and specify an exact bridge object name.");
+            var types = BridgeDemands.Table(source, "Bridge DesReqSuper 01 - General").Where(r => Field(r, "BridgeObj") == name)
                 .ToDictionary(r => Field(r, "DesReqName"), r => Field(r, "CheckType"));
             var family = new[] { "CBox2", "CTBeam", "PCComp" }.SingleOrDefault(f =>
                 types.Values.ToHashSet().SetEquals(new[] { f + "Flexure", f + "Shear", f + "Stress" }));
             Require(types.Count == 3 && family != null, "Expected concrete box, tee or precast I flexure, shear and stress requests.");
-            var demands = Demands(source);
+            var active = BridgeEvidence.Read(source, name);
+            CodeWarning(active.Code);
+            var demands = Demands(source, types.Keys);
             var members = Members(source);
             var cuts = Cuts(source, name);
-            ValidateInputs(source, name, types.Keys.ToArray(), demands, members, cuts);
+            var scope = Scope(BridgeDemands.Table(source, "Bridge DesReqSuper 02 - Station Ranges"), types.Keys.ToArray(), cuts);
+            ValidateInputs(source, name, types.Keys.ToArray(), demands, members, cuts, scope);
             Require(types.Keys.ToHashSet().SetEquals(demands.Select(d => d.Request)), "Unexpected demand requests.");
             var plan = Plan(reverse ? demands.Reverse().ToArray() : demands, members, testSize ?? (family == "PCComp" ? 8 : 1));
             var receipt = source.SavedAnalysis;
             Require(previous != null || receipt != null && CI.Equals(receipt.Path, path) && source.AnalyzedRevision == source.ModelRevision,
                 "Unverified analysis. Run run_analysis and save_model in this session before batching.");
-            return (path, types, demands, members, cuts, plan, identity: BridgeEvidence.Read(source), files: previous == null ? receipt!.Files : BridgeEvidence.Inventory(path));
+            return (path, types, demands, members, cuts, scope, plan, identity: active, files: previous == null ? receipt!.Files : BridgeEvidence.Inventory(path));
         });
-        var evidence = new { source_file = input.path, input.identity, input.files, input.types, input.cuts, input.demands, input.members };
+        // Full-length jobs keep the earlier evidence layout so that retained jobs stay resumable.
+        bool partial = input.scope.Values.Any(v => !v.SetEquals(input.cuts));
+        object evidence = partial
+            ? new { source_file = input.path, input.identity, input.files, input.types, input.cuts, input.demands, input.members, request_cuts = input.scope }
+            : new { source_file = input.path, input.identity, input.files, input.types, input.cuts, input.demands, input.members };
         int skip = previous == null ? 0 : BridgeJob.Reusable(previous, evidence, input.plan);
         var product = source.ProductCfg;
         var installDir = source.InstallDir;
@@ -264,12 +334,12 @@ internal static class BridgeBatches
             }
             void Check(CsiBridgeCom c, Demand[] demands, Member[] members)
             {
-                var actual = BridgeEvidence.Read(c);
+                var actual = BridgeEvidence.Read(c, name);
                 BridgeEvidence.CheckIdentity(input.identity, actual);
-                var types = BridgeDemands.Table(c, "Bridge DesReqSuper 01 - General");
+                var types = BridgeDemands.Table(c, "Bridge DesReqSuper 01 - General").Where(r => Field(r, "BridgeObj") == name).ToList();
                 Require(types.Select(r => Field(r, "DesReqName")).Distinct().Count() == input.types.Count && types.Count == input.types.Count && types.All(r =>
                     input.types.GetValueOrDefault(Field(r, "DesReqName")) == Field(r, "CheckType")), "Request types changed.");
-                ValidateInputs(c, name, input.types.Keys.ToArray(), demands, members, input.cuts);
+                ValidateInputs(c, name, input.types.Keys.ToArray(), demands, members, input.cuts, input.scope);
             }
             void CheckPart(CsiBridgeCom c, Part part) => Check(c, part.Demands,
                 input.members.Where(m => part.Keep.Contains(m.Parent)).ToArray());
@@ -308,6 +378,10 @@ internal static class BridgeBatches
                         Log($"Preparing batch {i + 1}, {part.Keep.Count} combinations");
                         Require(c.IsModelLocked(), "Copied analysis is not locked. Reanalyze and save before retrying.");
                         Check(c, input.demands, input.members);
+                        // Requests of other bridges would extend the run and block removal of unused combinations.
+                        foreach (var other in Engineering.Names(c, "BridgeDesign.Request.GetNameList")
+                            .Except(input.types.Keys, CI).Where(r => !CI.Equals(c.Checked("BridgeDesign.Request.GetBridgeObject", new object[] { r }).Outputs.Values.OfType<string>().FirstOrDefault(), name)))
+                            c.Checked("BridgeDesign.Request.Delete", new object[] { other });
                         foreach (var d in input.demands.Except(part.Demands))
                             c.Checked("BridgeDesign.Request.Superstructure.DeleteDemand", new object[] { d.Request, d.Set });
                         foreach (var combo in Engineering.Names(c, "RespCombo.GetNameList").Except(part.Keep, CI))
@@ -391,7 +465,7 @@ internal static class BridgeBatches
                             "Saved output changed before read-back.");
                         Open(c, i);
                         CheckPart(c, input.plan[i]);
-                        results[i]["verified"] = Results(c, name, input.types, input.cuts, Path.GetDirectoryName(Model(i))!,
+                        results[i]["verified"] = Results(c, name, input.types, input.scope, input.cuts, Path.GetDirectoryName(Model(i))!,
                             new { source = evidence, batch = i + 1, assignments = input.plan[i].Demands });
                     });
                     // CSI refreshes the .bbk on read-back. Capture final sidecars after disconnect.
@@ -416,9 +490,11 @@ internal static class BridgeBatches
                     ["batches"] = results,
                     ["unique_assignments"] = input.demands.Length,
                     ["station_sides"] = input.cuts.Count,
+                    ["request_station_sides"] = input.scope.ToDictionary(p => p.Key, p => p.Value.Count),
                     ["coverage_verified"] = true,
                     ["scope"] = "Last saved BDB. Separate envelopes only. Completion does not establish structural adequacy or equivalence to one design run."
                 };
+                if (CodeWarning(input.identity.Code) is { } untested) summary["warnings"] = new[] { untested };
                 job.Poll(token);
                 BridgeJob.Atomic(Path.Combine(root, "summary.json"), JsonSerializer.Serialize(summary));
                 job.Complete();

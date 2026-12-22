@@ -17,6 +17,77 @@ dotnet run --project RegressionTests -c Release
 .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product etabs     --selftest
 ```
 
+## v3.0.0 Cross-product review
+
+Run each suite with a licensed product. They use disposable models in instances they start. `--capture` opens a visible window.
+
+```powershell
+foreach ($product in 'csibridge','sap2000','etabs') {
+    foreach ($suite in '--review','--capture') {
+        dotnet run --project RegressionTests -c Release -- $suite $product
+        if ($LASTEXITCODE) { throw "$product $suite failed" }
+    }
+    dotnet run --project RegressionTests -c Release -- --tables $product 1000 20
+    if ($LASTEXITCODE) { throw "$product tables failed" }
+}
+```
+
+| Check on 2026-12-22 | SAP2000 27.1.0.3560 | CSiBridge 27.1.0.3731 | ETABS 22.7.0.4095 |
+| --- | --- | --- | --- |
+| `review_model` | Passed | Passed | Passed |
+| Table export identical to the array API | Passed | Passed | Passed |
+| Cached rows equal uncached rows | Passed | Passed | Passed |
+| No reuse after outside unit, load or analysis changes | Passed | Passed | Passed |
+| `capture_model_view` | Passed | Passed | Unsupported, model views came back empty |
+
+The review fixtures are small static models. They check the workflow and its outcomes, not engineering adequacy.
+
+### Benchmarks
+
+Median time for 1,000 frames and 3,000 result rows, over 20 runs. Products ran one after another on one machine. The [raw summary](verification-data/benchmark-v3.json) has p95, failures and allocations.
+
+| Read | SAP2000 | CSiBridge | ETABS |
+| --- | ---: | ---: | ---: |
+| Frame forces, uncached | 26 ms | 34 ms | 64 ms |
+| Frame forces, cached | 2 ms | 5 ms | 5 ms |
+| Table export, streamed | 192 ms | 193 ms | 1,166 ms |
+| Table export, array API | 171 ms | 198 ms | 792 ms |
+| Joint coordinates, one table | 115 ms | 118 ms | 952 ms |
+| Joint coordinates, one call per joint (5 runs) | 153 ms | 449 ms | 507 ms |
+
+- Streaming does not save time and was slower in ETABS. It allocated 36 to 42 percent less memory in the gateway.
+- A bulk table is not always faster than individual calls. ETABS was faster with individual calls here.
+
+These figures come from one session and are not release thresholds.
+
+## v3.0.0 Bridge scope
+
+Each run designs a 24 m concrete tee in two batches and compares every displayed value with one uninterrupted CSiBridge design. The requests cover part of the span, including one-sided and multiple ranges. Run them one at a time.
+
+```powershell
+foreach ($scope in 'range','multi','code:AASHTO LRFD 2017') {
+    dotnet run --project RegressionTests -c Release -- --bridge-scope $scope "dist/scope/$($scope.Split(':')[0])"
+    if ($LASTEXITCODE) { throw "$scope failed" }
+}
+```
+
+| Configuration | Values compared | Same value and controls | Same value, additional ties | Different values |
+| --- | ---: | ---: | ---: | ---: |
+| [Station ranges](verification-data/scope/bridge-tee-range.json), LRFD 2020 | 264 | 181 | 83 | 0 |
+| [Two bridges in one model](verification-data/scope/bridge-tee-two-bridges.json), LRFD 2020 | 264 | 175 | 89 | 0 |
+| [Station ranges](verification-data/scope/bridge-tee-lrfd2017.json), LRFD 2017 | 264 | 181 | 83 | 0 |
+
+**Limits**
+
+- The comparisons are provisional and combined reports stay disabled. Box and precast sections were not compared with these scopes.
+- LRFD 2017 and 2020 gave the same values for this fixture apart from stresses near zero. The run does not show that codes with different rules work.
+- Only one bridge was designed in the two-bridge run. The second bridge had placeholder requests, which the batches removed from their scratch copies.
+- LRFD 2024 is rejected before launch. This CSiBridge build exposes no numerical result tables for it.
+- CAN/CSA-S6-19 produced no superstructure requests with CSI's default generator, so there was nothing to batch.
+- Other codes return a warning that no reference comparison covers them. Steel sections remain unsupported.
+
+`generate_default_bridge_loads` warns when CSI moves existing requests to the named bridge. In the two-bridge fixture, generating for the second bridge took all three requests from the first.
+
 ## v2.7.0 Inspection and reports
 
 Run the suites separately on Windows with licensed products. They launch hidden desktop COM instances and create disposable models.

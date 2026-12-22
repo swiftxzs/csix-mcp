@@ -91,6 +91,30 @@ if (args is [var suite, var productName] && (suite is "--stories" or "--sap-memb
     return;
 }
 
+if (args is ["--review" or "--capture", var reviewProduct])
+{
+    await ReviewChecks.Live(ProductConfig.Resolve(reviewProduct), args[0] == "--capture");
+    Console.WriteLine($"{args[0]} {reviewProduct} passed.");
+    return;
+}
+
+if (args is ["--bridge-stations", var designed])
+{
+    await BridgeScopeChecks.Inspect(designed);
+    return;
+}
+if (args is ["--bridge-scope", var scopeKind, var scopeOutput])
+{
+    await BridgeScopeChecks.Run(scopeKind, scopeOutput);
+    return;
+}
+
+if (args is ["--tables", var tableProduct, var memberCount, var runCount, .. var tableOutput])
+{
+    await TableBenchmark.Run(ProductConfig.Resolve(tableProduct), int.Parse(memberCount), int.Parse(runCount), tableOutput.FirstOrDefault());
+    return;
+}
+
 if (args is ["--benchmark-projection", "stream" or "materialize", var rowCountText])
 {
     int n=int.Parse(rowCountText,System.Globalization.CultureInfo.InvariantCulture);
@@ -200,6 +224,10 @@ try
     BridgeEvidenceChecks.Run(temp.FullName);
     BridgeJobChecks.Run(temp.FullName);
     ComparisonChecks.Run();
+    TableBenchmark.Offline(temp.FullName);
+    ReviewChecks.Offline(temp.FullName);
+    BridgeScopeChecks.Offline();
+    await ReviewChecks.Discovery(temp.FullName);
     await BudgetChecks.Run();
     await TestDeadlines();
     await TestRequests();

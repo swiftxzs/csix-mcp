@@ -9,6 +9,10 @@ These results apply only to the listed examples and builds. No structural adequa
 - Across 3,000 display-unit checks, 2,110 normalized displayed values differed. See the field-level deltas below.
 - The full box file remained unchanged. The reduced size-4 tee and full precast I references timed out. These attempts contribute no numerical observations. Do not treat any of these comparisons as a combined bridge design report.
 
+## v3.0.0 additions
+
+The [scope folder](scope) holds comparisons for station ranges, a model with two bridges and AASHTO LRFD 2017. Each JSON file records the SHA-256 of its CSV. [Benchmark results](benchmark-v3.json) cover table and result reads. See the [results and limits](../verification.md#v300-bridge-scope).
+
 ## Published examples
 
 The [installed inventory](inventory.json) lists 282 CSiBridge, 281 SAP2000 and 36 ETABS models, along with 189 installed manual files across the three products. Six example models were executed. The [reference index](reference-index.json) pins the model and document fingerprints, expected values, units, locations, tolerances and page numbers independently of measured values. The two CSiBridge examples use the SAP2000 verification documents supplied with CSiBridge. All six documents identify revision 0.

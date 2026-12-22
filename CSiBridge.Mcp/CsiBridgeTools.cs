@@ -44,58 +44,21 @@ public static class CsiBridgeTools
         var outDir = Environment.GetEnvironmentVariable("CSI_MCP_OUT")
             ?? Path.Combine(Path.GetTempPath(), $"{prod.Key}-mcp");
 
+        ViewCapture.Register(server, com, outDir);
+        ModelReview.Register(server, com, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "csix", "reviews"));
+
         Dictionary<string, object?> LimitRows(IReadOnlyList<Dictionary<string, object?>> rows, int maxRows, string? csvPath, string stem)
         {
             if (maxRows is < 1 or > 10000) throw new ArgumentException("Use max_rows from 1 to 10000");
             if (rows.Count <= maxRows && string.IsNullOrWhiteSpace(csvPath))
                 return new() { ["count"] = rows.Count, ["rows"] = rows.ToList(), ["total_rows"] = rows.Count,
                     ["returned_rows"] = rows.Count, ["truncated"] = false, ["next_cursor"] = null };
-            if (csvPath != null && !string.Equals(Path.GetExtension(csvPath), ".csv", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Provide an unused .csv path");
-
             var path = string.IsNullOrWhiteSpace(csvPath)
                 ? Path.Combine(outDir, $"{stem}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.csv")
                 : csvPath;
-
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
             var fields = rows.Count > 0 ? rows[0].Keys.ToList() : [];
-            var pending = Path.Combine(dir ?? "", $".csix-{Guid.NewGuid():N}.tmp");
-            using var file = File.Open(pending, FileMode.CreateNew, FileAccess.Write);
-            try
-            {
-                using (var sw = new StreamWriter(file, new UTF8Encoding(true)))
-                {
-                    sw.WriteLine(string.Join(",", fields.Select(CsvEscape)));
-                    foreach (var r in rows)
-                    {
-                        StaExecutor.Token.ThrowIfCancellationRequested();
-                        sw.WriteLine(string.Join(",", fields.Select(f => CsvEscape(Convert.ToString(
-                            r.GetValueOrDefault(f), System.Globalization.CultureInfo.InvariantCulture) ?? ""))));
-                    }
-                }
-                StaExecutor.Token.ThrowIfCancellationRequested();
-                File.Move(pending, path, overwrite: false);
-            }
-            catch
-            {
-                file.Dispose();
-                File.Delete(pending);
-                throw;
-            }
-
-            int shown = Math.Min(maxRows, 50);
-            return new()
-            {
-                ["count"] = rows.Count,
-                ["csv_path"] = path,
-                ["total_rows"] = rows.Count,
-                ["returned_rows"] = Math.Min(rows.Count, shown),
-                ["next_cursor"] = rows.Count > shown ? shown : null,
-                ["rows"] = rows.Take(shown).ToList(),
-                ["truncated"] = rows.Count > shown
-            };
+            TableExport.Write(path, fields, rows.Select(r => fields.Select(f => TableExport.Text(r.GetValueOrDefault(f)))));
+            return TableExport.Summary(rows.Count, rows.Take(Math.Min(maxRows, 50)).ToList(), path, "array");
         }
 
         Dictionary<string, object?> Provenance(JsonObject a)
@@ -497,7 +460,7 @@ public static class CsiBridgeTools
         server.AddTool(new McpToolDef
         {
             Name = "run_bridge_design_batches", Toolset = "bridge",
-            Description = "Run concrete box, tee or precast I design on temporary copies of the last saved single-bridge BDB. Requires confirm_execution, run_analysis and an in-place save_model in this session. Allow 1800s tool timeout. Separate envelopes, no structural pass verdict.",
+            Description = "Run concrete box, tee or precast I design on temporary copies of the last saved BDB. Uses the named bridge and its requested station ranges. Requires confirm_execution, run_analysis and an in-place save_model in this session. Allow 1800s tool timeout. Separate envelopes, no structural pass verdict.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["name"] = Str("Exact bridge object name"),
@@ -536,6 +499,8 @@ public static class CsiBridgeTools
             {
                 com.RequireModelUnlocked("generating bridge load cases and requests");
                 var warning = GetBool(args, "generate_nllc", false) ? null : BridgeDemands.Warning(com, RequireStr(args, "name"));
+                // CSI can move requests that belong to another bridge instead of adding a new set.
+                var owners = BridgeDemands.Owners(com);
                 var result = com.Checked("BridgeModeler_1.DefaultBridgeLoadCasesAndRequests", new Dictionary<string, object?>
                 {
                     ["Name"] = RequireStr(args, "name"),
@@ -546,7 +511,10 @@ public static class CsiBridgeTools
                     ["GenerateTendonDesignReg"] = GetBool(args, "generate_tendon_design_req", false)
                 });
                 com.InvalidateMetadataCache();
-                if (warning != null) result.Outputs["warnings"] = new[] { warning };
+                var warnings = new List<string>();
+                if (warning != null) warnings.Add(warning);
+                if (BridgeDemands.Moved(owners, BridgeDemands.Owners(com)) is { } moved) warnings.Add(moved);
+                if (warnings.Count > 0) result.Outputs["warnings"] = warnings.ToArray();
                 return result;
             })
         });
@@ -841,6 +809,15 @@ public static class CsiBridgeTools
                 using var comboFilter = TableSelection.Use(com, "Combinations", combos);
 
                 var fields = GetStrList(args, "fields");
+                // Sorting needs every row. Other explicit exports can stream from CSI's own file.
+                if (GetStrOpt(args, "csv_path") is { Length: > 0 } target && GetStrOpt(args, "sort_by") is null &&
+                    TableExport.Native(com, tableKey, fields, GetStr(args, "group", "All"), args["filter"] as JsonObject,
+                        Math.Min(GetInt(args, "max_rows", 500), 50), target) is { } streamed)
+                {
+                    streamed["table"] = tableKey;
+                    streamed["provenance"] = Provenance(args);
+                    return streamed;
+                }
                 var outDict = com.Checked("DatabaseTables.GetTableForDisplayArray", new Dictionary<string, object?>
                 {
                     ["TableKey"] = tableKey,
@@ -1010,7 +987,8 @@ public static class CsiBridgeTools
                 ["combos"] = ArrayOf("string", "Load combinations to select for output"),
                 ["cursor"] = Int("Zero-based row offset instead of CSV"),
                 ["max_rows"] = Int("Max inline rows before writing CSV", 500),
-                ["csv_path"] = Str("Optional explicit CSV output path")
+                ["csv_path"] = Str("Optional explicit CSV output path"),
+                ["use_cache"] = Bool("Allow reuse in verified hidden sessions. See cache in the response.", true)
             }, ["function"]),
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
@@ -1018,8 +996,8 @@ public static class CsiBridgeTools
                 var fn = resultAliases.GetValueOrDefault(fnInput, fnInput);
                 if (fn.Contains('.') || Capabilities.Lookup(prod.Namespace, "cAnalysisResults", com.FindMethod($"Results.{fn}").Method.Name) != Access.Read)
                     throw new CsiError("Unknown results method", CsiErrorCode.API_UNSUPPORTED);
-                using var outputSelection = OutputSelection.Use(com, GetStrList(args, "cases"), GetStrList(args, "combos"));
-
+                var selectedCases = GetStrList(args, "cases");
+                var selectedCombos = GetStrList(args, "combos");
                 var lookup = com.FindMethod($"Results.{fn}");
                 var paramNames = lookup.Method.GetParameters().Select(p => p.Name!.ToLowerInvariant()).ToHashSet();
                 var callArgs = new Dictionary<string, object?>();
@@ -1028,12 +1006,18 @@ public static class CsiBridgeTools
                 if (paramNames.Contains("itemtypeelm"))
                     callArgs["ItemTypeElm"] = ItemTypes[GetStr(args, "item_type", "Group")];
 
-                var outDict = com.Checked($"Results.{fn}", callArgs).Outputs;
+                var outDict = ResultCache.Read(com, fn, GetStr(args, "name", "All"), GetStr(args, "item_type", "Group"),
+                    selectedCases, selectedCombos, GetBool(args, "use_cache", true), () =>
+                    {
+                        using var outputSelection = OutputSelection.Use(com, selectedCases, selectedCombos);
+                        return com.Checked($"Results.{fn}", callArgs).Outputs;
+                    }, out var cacheInfo);
                 var rows = CsiBridgeCom.ViewFromColumns(outDict, CsiBridgeCom.CountKey(outDict));
                 var limit = GetInt(args, "max_rows", 500);
                 var offset = GetIntOpt(args, "cursor");
                 var res = offset.HasValue ? Page(rows, offset.Value, limit) : LimitRows(rows, limit, GetStrOpt(args, "csv_path"), fn);
                 res["function"] = fn;
+                res["cache"] = cacheInfo;
                 res["provenance"] = Provenance(args);
                 return res;
             })
