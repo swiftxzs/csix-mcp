@@ -493,6 +493,23 @@ internal static class InstallerChecks
                     var guard = RegistrationGuard.Capture(product,file,()=>false)
                         ?? throw new Exception("Registration snapshot missing");
                     Check(RegistrationGuard.Capture(product,file,()=>true) == null,"Captured an active application");
+                    // SAP2000 and ETABS clear m_found on a normal exit. The plugin still loads at the next start.
+                    var installed = File.ReadAllText(file);
+                    var cleared = installed.Replace("m_found&amp;gt;true","m_found&amp;gt;false");
+                    Check(cleared != installed,"Could not clear m_found");
+                    File.WriteAllText(file,cleared,new UTF8Encoding(true));
+                    var closed = ReadPluginRecords(file).Single();
+                    var status = ConfigurationDoctor.CheckPlugin(file,product);
+                    Check(status is { registered: true, visible: true },"Doctor rejected a plugin after a normal exit");
+                    var afterExit = RegistrationGuard.Capture(product,file,()=>false)
+                        ?? throw new Exception("No registration snapshot after a normal exit");
+                    File.WriteAllBytes(file,MakeSettingsFixture());
+                    Check(afterExit.Restore()=="restored" && XNode.DeepEquals(ReadPluginRecords(file).Single(),closed),
+                        "Did not recover an entry removed after a normal exit");
+                    closed.SetElementValue("m_Path",Path.Combine(home,product.DisplayName + ".Plugin.dll"));
+                    File.WriteAllBytes(file,MakeSettingsFixture(closed.ToString()));
+                    Check(ConfigurationDoctor.CheckPlugin(file,product) is { registered: false, ok: false } &&
+                        RegistrationGuard.Capture(product,file,()=>false) == null,"Accepted a missing plugin DLL");
                     var missing = new XElement(originalEntry);
                     missing.SetElementValue("m_found","false");
                     missing.Element("m_Info")?.RemoveNodes();

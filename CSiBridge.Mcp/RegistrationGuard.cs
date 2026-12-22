@@ -40,7 +40,8 @@ internal sealed class RegistrationGuard
             if (guard.running()) return null;
             var record = Entries(guard.original).SingleOrDefault(guard.Ours);
             var dll = record?.Element("m_Path")?.Value;
-            if (record?.Element("m_found")?.Value != "true" || !File.Exists(dll) ||
+            // m_found is often false here because SAP2000 and ETABS clear it on a normal exit.
+            if (!File.Exists(dll) ||
                 !string.Equals(Path.GetFileName(dll),app.DisplayName + ".Plugin.dll",StringComparison.OrdinalIgnoreCase))
                 return null;
             return guard;
