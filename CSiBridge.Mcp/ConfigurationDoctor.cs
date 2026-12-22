@@ -128,7 +128,8 @@ internal static class ConfigurationDoctor
         var path = entry.Element("m_Path")?.Value;
         var version = VersionOf(path);
         bool visible = entry.Element("m_Hide")?.Value == "false";
-        bool registered = entry.Element("m_found")?.Value == "true" &&
+        // m_found is not a load status. SAP2000 and ETABS clear it on a normal exit and still load the plugin next time.
+        bool registered = File.Exists(path) &&
             entry.Element("ClassVersion")?.Value == (app.IsEtabs ? "1" : "2") &&
             string.Equals(Path.GetFileName(path), app.DisplayName + ".Plugin.dll", StringComparison.OrdinalIgnoreCase);
         return new(app.Key, version, visible, registered, registered && visible && version == Program.AppVersion);
