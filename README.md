@@ -165,6 +165,10 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v3.0.1 Plugin registration fix
+
+`configuration_doctor` no longer reports SAP2000 and ETABS plugins as unregistered after those programs close normally. The gateway also restores plugin entries that a hidden session removes after such an exit. [Review the changes since v3.0.0](https://github.com/swiftxzs/csix-mcp/compare/v3.0.0...v3.0.1).
+
 ## v3.0.0 One review workflow for all three products
 
 [Download v3.0.0 for Windows x64](https://github.com/swiftxzs/csix-mcp/releases/tag/v3.0.0) or [review the changes since v2.7.0](https://github.com/swiftxzs/csix-mcp/compare/v2.7.0...v3.0.0).
@@ -368,9 +372,9 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `3.0.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `3.0.1`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
-**Plugin recovery.** Some hidden sessions can drop an ETABS entry or mark a SAP2000 plugin missing. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
+**Plugin recovery.** Some hidden sessions can drop a plugin entry. From v3.0.1 the gateway also restores it when CSI cleared the `m_found` flag on an earlier exit. The doctor ignores that flag because the plugin still loads. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
 **Safer upgrades.** Setup checks all selected client configurations before writing. If a write fails, it tries to restore earlier files without overwriting outside edits. See [installer recovery](docs/setup.md).
 

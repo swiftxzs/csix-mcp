@@ -21,6 +21,7 @@
 | v2.7.x scope | Window capture, highlighting, overlap quantities, report formats and bridge scope | Included in v3.0.0 |
 | v2.8.x scope | Streaming exports, result reuse and benchmarks | Included in v3.0.0 |
 | v3.0.0 | [Cross-product review with explicit capability limits](verification.md#v300-cross-product-review) | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v3.0.0) |
+| v3.0.1 | Plugin registration checks and recovery after a normal CSI exit | Patch |
 
 ## What already works
 
