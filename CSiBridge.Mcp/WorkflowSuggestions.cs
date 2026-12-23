@@ -28,7 +28,9 @@ internal sealed class WorkflowSuggestions
         lock(counts) return counts.Where(x=>x.Value>=2).ToDictionary();
     }
 
-    internal void Register(McpServer server, ToolBaker baker, string product)
+    internal void Register(McpServer server, ToolBaker baker, string product) => Register(server, baker, () => product);
+
+    internal void Register(McpServer server, ToolBaker baker, Func<string> productProvider)
     {
         server.AddTool(new McpToolDef {
             Name="list_bake_suggestions", Toolset="toolbaker", ReadOnly=true,
@@ -52,9 +54,9 @@ internal sealed class WorkflowSuggestions
                 var name=(string)a["name"]!;
                 if (baker.List().Any(x=>string.Equals(x.Name,name,StringComparison.OrdinalIgnoreCase)))
                     throw new ArgumentException("Name already in use");
-                return Task.FromResult<object?>(baker.Save(name,"Reviewed read-only batch",[],steps,product,createOnly:true));
+                return Task.FromResult<object?>(baker.Save(name,"Reviewed read-only batch",[],steps,productProvider(),createOnly:true));
             }
         });
-        Benchmark.Register(server, product);
+        Benchmark.Register(server, productProvider);
     }
 }

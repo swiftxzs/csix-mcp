@@ -14,7 +14,7 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 
 ## Check a static inventory
 
-In v2.6.0, `check_equilibrium` accepts an optional `expected_ids` object alongside the [existing inventory inputs](verification-data/README.md#input-conventions). Take these IDs from a separate load and reaction register. Copying them from the rows being checked would hide omissions. List every group, including empty groups. Each ID must be unique across groups. Pass `from_model: true` when connected to extract live global base reactions and supported static loads (joint forces, frame distributed/point loads, area uniform loads, and frame/area self-weight); any unsupported load sources force `residuals_only`.
+In v2.6.0, `check_equilibrium` accepts an optional `expected_ids` object alongside the [existing inventory inputs](verification-data/README.md#input-conventions). Take these IDs from a separate load and reaction register. Copying them from the rows being checked would hide omissions. List every group, including empty groups. Each ID must be unique across groups. Pass `from_model: true` when connected to run a 6-DOF live force and moment balance about CSI's `BaseReact` origin across joint forces/moments, global/projected/gravity/local frame distributed & point loads, area uniform loads, and frame/area self-weight; any unsupported load sources force `residuals_only`.
 
 `compare_models` and `compare_analysis_results` also accept `before_review_path` and `after_review_path` to diff two `review.json` files produced by `review_model` (reporting step outcome changes, model counts, frame takeoff deltas and base reaction deltas).
 

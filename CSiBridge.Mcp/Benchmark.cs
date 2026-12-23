@@ -45,7 +45,9 @@ internal static class Benchmark
         }
     }
 
-    internal static void Register(McpServer server, string product) => server.AddTool(new McpToolDef
+    internal static void Register(McpServer server, string product) => Register(server, () => product);
+
+    internal static void Register(McpServer server, Func<string> productProvider) => server.AddTool(new McpToolDef
     {
         Name = "benchmark_tools", Toolset = "inspection", ReadOnly = true,
         Description = "Time a permitted read-only tool with fixed inputs, including UTF-8 JSON serialization. No warmup. " +
@@ -107,7 +109,7 @@ internal static class Benchmark
             var repeat = times.Skip(1).ToArray();
             return new
             {
-                product, tool, runs, failures = errors.Count, errors, rows, bytes, elapsed_ms = times,
+                product = productProvider(), tool, runs, failures = errors.Count, errors, rows, bytes, elapsed_ms = times,
                 p50_ms = Percentile(times, .5), p95_ms = Percentile(times, .95), p99_ms = Percentile(times, .99),
                 first_ms = times.Count > 0 ? times[0] : (double?)null, repeat_p50_ms = Percentile(repeat, .5),
                 cache, export_method = method, exported_bytes = exported,

@@ -1315,7 +1315,8 @@ public static class CsiBridgeTools
                 var q = RequireStr(args, "query");
                 var limit = GetInt(args, "limit", 20);
                 var classMap = await com.Sta.RunAsync(() => com.ClassPaths());
-                var hits = await Task.Run(() => docs.Search(q, limit, classMap));
+                var activeDocs = docs.ForProduct(com.InstallDir, com.ProductCfg);
+                var hits = await Task.Run(() => activeDocs.Search(q, limit, classMap));
                 return new Dictionary<string, object?> { ["query"] = q, ["count"] = hits.Count, ["results"] = hits };
             }
         });
@@ -1349,7 +1350,8 @@ public static class CsiBridgeTools
                     typelib = $"not resolved: {ex.Message}";
                 }
 
-                var entry = await Task.Run(() => docs.Lookup(path, iface));
+                var activeDocs = docs.ForProduct(com.InstallDir, com.ProductCfg);
+                var entry = await Task.Run(() => activeDocs.Lookup(path, iface));
                 var doc = new Dictionary<string, object?>
                 {
                     ["path"] = path,
@@ -1385,7 +1387,7 @@ public static class CsiBridgeTools
             }),
             Handler = args => Task.FromResult<object?>(new Dictionary<string, object?>
             {
-                ["manuals"] = docs.ListManuals(GetStrOpt(args, "contains"))
+                ["manuals"] = docs.ForProduct(com.InstallDir, com.ProductCfg).ListManuals(GetStrOpt(args, "contains"))
             })
         });
     }

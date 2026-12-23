@@ -170,7 +170,8 @@ internal static class RevisionTools
     {
         string loadCase = Label(a["case"]);
         double ft = a["force_tolerance"] == null ? 1e-3 : Number(a["force_tolerance"]);
-        if (ft < 0) throw new ArgumentException("Negative tolerance");
+        double mt = a["moment_tolerance"] == null ? 1e-2 : Number(a["moment_tolerance"]);
+        if (ft < 0 || mt < 0) throw new ArgumentException("Negative tolerance");
         if (!com.IsConnected) throw new CsiError("Connect first", CsiErrorCode.CONNECTION_LOST);
         var status = Verification.Cases(com.Checked("Analyze.GetCaseStatus").Outputs);
         if (!status.TryGetValue(loadCase, out int caseStatus)) throw new ArgumentException("Unknown case " + loadCase);
@@ -186,15 +187,33 @@ internal static class RevisionTools
             throw new CsiError($"Case '{loadCase}' has no linear static load assignments.", CsiErrorCode.API_UNSUPPORTED);
 
         using var selection = OutputSelection.Use(com, [loadCase], []);
-        var reactRows = CsiBridgeCom.RowsFromColumns(com.Checked("Results.BaseReact").Outputs, "NumberResults")
+        var baseOut = com.Checked("Results.BaseReact").Outputs;
+        var reactRows = CsiBridgeCom.RowsFromColumns(baseOut, "NumberResults")
             .Where(r => string.Equals(r.GetValueOrDefault("LoadCase")?.ToString(), loadCase, StringComparison.OrdinalIgnoreCase)).ToList();
         if (reactRows.Count == 0) throw new CsiError($"No base reaction rows for '{loadCase}'", CsiErrorCode.VERIFICATION_FAILED);
         if (reactRows.Count > 1) throw new CsiError($"Expected a single linear static base reaction row for '{loadCase}', got {reactRows.Count}", CsiErrorCode.API_UNSUPPORTED);
-        double[] reaction = [
-            Convert.ToDouble(reactRows[0]["FX"]),
-            Convert.ToDouble(reactRows[0]["FY"]),
-            Convert.ToDouble(reactRows[0]["FZ"])
+        double ReactField(string key, string? alias = null) =>
+            Convert.ToDouble(reactRows[0].GetValueOrDefault(key) ?? (alias != null ? reactRows[0].GetValueOrDefault(alias) : null)
+                ?? throw new InvalidDataException($"Missing base reaction field {key}"));
+        double[] reaction = [ReactField("FX"), ReactField("FY"), ReactField("FZ")];
+        double[] reactionMoment = [ReactField("MX"), ReactField("MY", "ParamMy"), ReactField("MZ")];
+        double[] origin = [
+            Convert.ToDouble(baseOut.GetValueOrDefault("gx") ?? baseOut.GetValueOrDefault("GX") ?? 0d),
+            Convert.ToDouble(baseOut.GetValueOrDefault("gy") ?? baseOut.GetValueOrDefault("GY") ?? 0d),
+            Convert.ToDouble(baseOut.GetValueOrDefault("gz") ?? baseOut.GetValueOrDefault("GZ") ?? 0d)
         ];
+
+        static void AddCross(double[] acc, double[] r, double[] f)
+        {
+            acc[0] += r[1] * f[2] - r[2] * f[1];
+            acc[1] += r[2] * f[0] - r[0] * f[2];
+            acc[2] += r[0] * f[1] - r[1] * f[0];
+        }
+        void AddForceAt(double[] fAcc, double[] mAcc, double[] pt, double[] f)
+        {
+            fAcc[0] += f[0]; fAcc[1] += f[1]; fAcc[2] += f[2];
+            AddCross(mAcc, [pt[0] - origin[0], pt[1] - origin[1], pt[2] - origin[2]], f);
+        }
 
         var unverified = new List<string>();
         var supported = new List<string>();
@@ -210,6 +229,7 @@ internal static class RevisionTools
         }
 
         double[] applied = [0, 0, 0];
+        double[] appliedMoment = [0, 0, 0];
         bool hasSelfWeight = false;
         double selfWtScale = 0;
         foreach (var (pat, sf) in patternFactors)
@@ -223,7 +243,16 @@ internal static class RevisionTools
             catch { unverified.Add($"Could not read self-weight multiplier for pattern '{pat}'"); }
         }
 
-        // Joint concentrated forces (global)
+        // Cache joint coordinates for all load & self-weight moment arms
+        var ptPos = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
+        double[] GetPos(string pt)
+        {
+            if (ptPos.TryGetValue(pt, out var p)) return p;
+            var o = com.Checked("PointObj.GetCoordCartesian", new object?[] { pt }).Outputs;
+            return ptPos[pt] = [StructuralTools.Coordinate(o["X"]), StructuralTools.Coordinate(o["Y"]), StructuralTools.Coordinate(o["Z"])];
+        }
+
+        // Joint concentrated forces & moments (global)
         var points = Engineering.Names(com, "PointObj.GetNameList");
         int jointLoadsCount = 0;
         foreach (var pt in points)
@@ -243,9 +272,15 @@ internal static class RevisionTools
                         unverified.Add($"Non-global joint load on {pt} ({csys})");
                         continue;
                     }
-                    applied[0] += sf * Convert.ToDouble(r.GetValueOrDefault("F1") ?? 0);
-                    applied[1] += sf * Convert.ToDouble(r.GetValueOrDefault("F2") ?? 0);
-                    applied[2] += sf * Convert.ToDouble(r.GetValueOrDefault("F3") ?? 0);
+                    double[] jf = [
+                        sf * Convert.ToDouble(r.GetValueOrDefault("F1") ?? 0),
+                        sf * Convert.ToDouble(r.GetValueOrDefault("F2") ?? 0),
+                        sf * Convert.ToDouble(r.GetValueOrDefault("F3") ?? 0)
+                    ];
+                    AddForceAt(applied, appliedMoment, GetPos(pt), jf);
+                    appliedMoment[0] += sf * Convert.ToDouble(r.GetValueOrDefault("M1") ?? 0);
+                    appliedMoment[1] += sf * Convert.ToDouble(r.GetValueOrDefault("M2") ?? 0);
+                    appliedMoment[2] += sf * Convert.ToDouble(r.GetValueOrDefault("M3") ?? 0);
                     jointLoadsCount++;
                 }
             }
@@ -253,23 +288,17 @@ internal static class RevisionTools
         }
         if (jointLoadsCount > 0) supported.Add($"joint_forces ({jointLoadsCount})");
 
-        // Cache joint coordinates for frame/area load integration and self-weight
-        var ptPos = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
-        double[] GetPos(string pt)
-        {
-            if (ptPos.TryGetValue(pt, out var p)) return p;
-            var o = com.Checked("PointObj.GetCoordCartesian", new object?[] { pt }).Outputs;
-            return ptPos[pt] = [StructuralTools.Coordinate(o["X"]), StructuralTools.Coordinate(o["Y"]), StructuralTools.Coordinate(o["Z"])];
-        }
-
-        // Frame distributed and point loads
+        // Frame distributed and point loads (global, projected, gravity, and local 1/2/3 via GetTransformationMatrix)
         var frames = Engineering.Names(com, "FrameObj.GetNameList");
-        int frameDistCount = 0, framePointCount = 0;
+        int frameDistCount = 0, framePointCount = 0, frameLocalCount = 0;
+        var frameGeom = new Dictionary<string, (double[] P1, double[] P2, double Len)>(StringComparer.OrdinalIgnoreCase);
         foreach (var fr in frames)
         {
             StaExecutor.Token.ThrowIfCancellationRequested();
             double[]? p1 = null, p2 = null;
             double len = 0, dx = 0, dy = 0, dz = 0;
+            double[][]? localAxes = null;
+            bool localQueried = false;
             void EnsureGeom()
             {
                 if (p1 != null) return;
@@ -278,6 +307,22 @@ internal static class RevisionTools
                 p2 = GetPos((string)pts["Point2"]!);
                 dx = p2[0] - p1[0]; dy = p2[1] - p1[1]; dz = p2[2] - p1[2];
                 len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                frameGeom[fr] = (p1, p2, len);
+            }
+            double[][]? EnsureLocalAxes()
+            {
+                if (localQueried) return localAxes;
+                localQueried = true;
+                EnsureGeom();
+                if (len <= 1e-12) return null;
+                try
+                {
+                    var o = com.Checked("FrameObj.GetTransformationMatrix", new object?[] { fr, null, true }).Outputs;
+                    if (o.GetValueOrDefault("Value") is List<object?> vals && vals.Count == 9)
+                        localAxes = ResolveLocalFrameAxes(vals.Select(v => Convert.ToDouble(v)).ToArray(), [dx / len, dy / len, dz / len]);
+                }
+                catch { }
+                return localAxes;
             }
             try
             {
@@ -287,10 +332,10 @@ internal static class RevisionTools
                     var pat = r.GetValueOrDefault("LoadPat")?.ToString() ?? "";
                     if (!patternFactors.TryGetValue(pat, out double sf)) continue;
                     int myType = Convert.ToInt32(r.GetValueOrDefault("MyType") ?? 1);
-                    if (myType != 1) continue; // Moments do not contribute to global FX/FY/FZ resultant
                     var csys = r.GetValueOrDefault("CSys")?.ToString() ?? "Global";
                     int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0);
-                    if (!string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
+                    bool isLocal = dir is 1 or 2 or 3 || string.Equals(csys, "Local", StringComparison.OrdinalIgnoreCase);
+                    if (!isLocal && !string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
                     {
                         unverified.Add($"Non-global distributed load on frame {fr} ({csys})");
                         continue;
@@ -301,13 +346,35 @@ internal static class RevisionTools
                     double val1 = Convert.ToDouble(r.GetValueOrDefault("Val1") ?? 0);
                     double val2 = Convert.ToDouble(r.GetValueOrDefault("Val2") ?? 0);
                     double frac = Math.Abs(rd2 - rd1);
-                    double qAvg = 0.5 * (val1 + val2);
-                    if (!AddDirectedForce(applied, dir, sf * qAvg, len * frac,
+                    double[][]? axes = isLocal ? EnsureLocalAxes() : null;
+                    if (!ResolveDirection(dir, axes, len * frac,
                         Math.Sqrt(dy * dy + dz * dz) * frac,
                         Math.Sqrt(dx * dx + dz * dz) * frac,
-                        Math.Sqrt(dx * dx + dy * dy) * frac))
+                        Math.Sqrt(dx * dx + dy * dy) * frac, out var unitDir, out double measure))
+                    {
                         unverified.Add($"Unsupported distributed load direction {dir} on frame {fr}");
-                    else frameDistCount++;
+                        continue;
+                    }
+                    double q1 = sf * val1, q2 = sf * val2;
+                    if (myType == 2)
+                    {
+                        double mTot = 0.5 * (q1 + q2) * measure;
+                        appliedMoment[0] += mTot * unitDir[0];
+                        appliedMoment[1] += mTot * unitDir[1];
+                        appliedMoment[2] += mTot * unitDir[2];
+                    }
+                    else
+                    {
+                        double[] s0 = [p1![0] + rd1 * dx, p1[1] + rd1 * dy, p1[2] + rd1 * dz];
+                        double[] dSeg = [(rd2 - rd1) * dx, (rd2 - rd1) * dy, (rd2 - rd1) * dz];
+                        double fTot = 0.5 * (q1 + q2) * measure;
+                        double[] fVec = [fTot * unitDir[0], fTot * unitDir[1], fTot * unitDir[2]];
+                        AddForceAt(applied, appliedMoment, s0, fVec);
+                        double coupleMag = (q1 + 2.0 * q2) / 6.0 * measure;
+                        AddCross(appliedMoment, dSeg, [coupleMag * unitDir[0], coupleMag * unitDir[1], coupleMag * unitDir[2]]);
+                    }
+                    frameDistCount++;
+                    if (isLocal) frameLocalCount++;
                 }
             }
             catch { unverified.Add($"Frame distributed load query failed on {fr}"); break; }
@@ -319,26 +386,45 @@ internal static class RevisionTools
                     var pat = r.GetValueOrDefault("LoadPat")?.ToString() ?? "";
                     if (!patternFactors.TryGetValue(pat, out double sf)) continue;
                     int myType = Convert.ToInt32(r.GetValueOrDefault("MyType") ?? 1);
-                    if (myType != 1) continue;
                     var csys = r.GetValueOrDefault("CSys")?.ToString() ?? "Global";
                     int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0);
-                    if (!string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
+                    bool isLocal = dir is 1 or 2 or 3 || string.Equals(csys, "Local", StringComparison.OrdinalIgnoreCase);
+                    if (!isLocal && !string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
                     {
                         unverified.Add($"Non-global point load on frame {fr} ({csys})");
                         continue;
                     }
-                    double val = Convert.ToDouble(r.GetValueOrDefault("Val") ?? 0);
-                    if (!AddDirectedForce(applied, dir, sf * val, 1, 1, 1, 1))
+                    EnsureGeom();
+                    double relDist = Convert.ToDouble(r.GetValueOrDefault("RelDist") ?? 0);
+                    double val = sf * Convert.ToDouble(r.GetValueOrDefault("Val") ?? 0);
+                    double[][]? axes = isLocal ? EnsureLocalAxes() : null;
+                    if (!ResolveDirection(dir, axes, 1, 1, 1, 1, out var unitDir, out _))
+                    {
                         unverified.Add($"Unsupported point load direction {dir} on frame {fr}");
-                    else framePointCount++;
+                        continue;
+                    }
+                    if (myType == 2)
+                    {
+                        appliedMoment[0] += val * unitDir[0];
+                        appliedMoment[1] += val * unitDir[1];
+                        appliedMoment[2] += val * unitDir[2];
+                    }
+                    else
+                    {
+                        double[] pt = [p1![0] + relDist * dx, p1[1] + relDist * dy, p1[2] + relDist * dz];
+                        AddForceAt(applied, appliedMoment, pt, [val * unitDir[0], val * unitDir[1], val * unitDir[2]]);
+                    }
+                    framePointCount++;
+                    if (isLocal) frameLocalCount++;
                 }
             }
             catch { unverified.Add($"Frame point load query failed on {fr}"); break; }
         }
         if (frameDistCount > 0) supported.Add($"frame_distributed_loads ({frameDistCount})");
         if (framePointCount > 0) supported.Add($"frame_point_loads ({framePointCount})");
+        if (frameLocalCount > 0) supported.Add($"frame_local_loads ({frameLocalCount})");
 
-        // Area uniform loads and area self-weight
+        // Area uniform loads and area self-weight (with exact 3D polygon centroid for moment arms)
         var areas = Engineering.Names(com, "AreaObj.GetNameList");
         int areaUniformCount = 0, areaSelfWtCount = 0;
         var areaPropCache = new Dictionary<string, (double Thickness, double UnitWeight)?>(StringComparer.OrdinalIgnoreCase);
@@ -350,7 +436,7 @@ internal static class RevisionTools
             catch { }
             if (isOpening) continue;
 
-            double[]? areaVec = null;
+            double[]? areaVec = null, areaCentroid = null;
             double areaMag = 0;
             void EnsureAreaGeom()
             {
@@ -358,7 +444,7 @@ internal static class RevisionTools
                 var ptsOut = com.Checked("AreaObj.GetPoints", new object?[] { ar }).Outputs;
                 var ptNames = (ptsOut["Point"] as List<object?>)?.Select(x => x!.ToString()!).ToArray() ?? [];
                 var coords = ptNames.Select(GetPos).ToArray();
-                (areaVec, areaMag) = PolygonAreaVector(coords);
+                (areaVec, areaMag, areaCentroid) = PolygonAreaAndCentroid(coords);
             }
 
             try
@@ -376,11 +462,16 @@ internal static class RevisionTools
                         continue;
                     }
                     EnsureAreaGeom();
-                    double val = Convert.ToDouble(r.GetValueOrDefault("Value") ?? 0);
-                    if (!AddDirectedForce(applied, dir, sf * val, areaMag,
-                        Math.Abs(areaVec![0]), Math.Abs(areaVec[1]), Math.Abs(areaVec[2])))
+                    double val = sf * Convert.ToDouble(r.GetValueOrDefault("Value") ?? 0);
+                    if (!ResolveDirection(dir, null, areaMag,
+                        Math.Abs(areaVec![0]), Math.Abs(areaVec[1]), Math.Abs(areaVec[2]), out var unitDir, out double measure))
+                    {
                         unverified.Add($"Unsupported uniform load direction {dir} on area {ar}");
-                    else areaUniformCount++;
+                        continue;
+                    }
+                    double mag = val * measure;
+                    AddForceAt(applied, appliedMoment, areaCentroid!, [mag * unitDir[0], mag * unitDir[1], mag * unitDir[2]]);
+                    areaUniformCount++;
                 }
             }
             catch { unverified.Add($"Area uniform load query failed on {ar}"); break; }
@@ -400,7 +491,7 @@ internal static class RevisionTools
                     else
                     {
                         EnsureAreaGeom();
-                        applied[2] -= selfWtScale * areaMag * thk * w;
+                        AddForceAt(applied, appliedMoment, areaCentroid!, [0, 0, -selfWtScale * areaMag * thk * w]);
                         areaSelfWtCount++;
                     }
                 }
@@ -410,7 +501,7 @@ internal static class RevisionTools
         if (areaUniformCount > 0) supported.Add($"area_uniform_loads ({areaUniformCount})");
         if (areaSelfWtCount > 0) supported.Add($"area_self_weight ({areaSelfWtCount} areas, scale {selfWtScale:G6})");
 
-        // Frame self-weight
+        // Frame self-weight (per-frame midpoint moment arm for exact 6-DOF balance)
         if (hasSelfWeight && frames.Count > 0)
         {
             try
@@ -418,10 +509,22 @@ internal static class RevisionTools
                 var takeoffJson = System.Text.Json.JsonSerializer.SerializeToNode(
                     StructuralTools.TakeoffForEquilibrium(com, units))!.AsObject();
                 int missing = (int?)takeoffJson["incomplete"] ?? 0;
-                double weight = (double?)takeoffJson["knownWeight"] ?? 0;
                 if (missing > 0) unverified.Add($"{missing} frames missing material weight density");
                 if ((int?)takeoffJson["overlap_count"] is > 0 and var ov) unverified.Add($"{ov} overlapping frame pairs may double-count gross weight");
-                applied[2] -= selfWtScale * weight;
+                foreach (var row in takeoffJson["rows"]?.AsArray() ?? [])
+                {
+                    if (row?["estimated_weight"] is not JsonValue wv || !wv.TryGetValue<double>(out var fw)) continue;
+                    var fname = row["name"]!.ToString();
+                    if (!frameGeom.TryGetValue(fname, out var g))
+                    {
+                        var pts = com.Checked("FrameObj.GetPoints", new object?[] { fname }).Outputs;
+                        var p1 = GetPos((string)pts["Point1"]!);
+                        var p2 = GetPos((string)pts["Point2"]!);
+                        g = (p1, p2, 0);
+                    }
+                    double[] mid = [0.5 * (g.P1[0] + g.P2[0]), 0.5 * (g.P1[1] + g.P2[1]), 0.5 * (g.P1[2] + g.P2[2])];
+                    AddForceAt(applied, appliedMoment, mid, [0, 0, -selfWtScale * fw]);
+                }
                 supported.Add($"frame_self_weight ({frames.Count} frames, scale {selfWtScale:G6})");
             }
             catch (Exception ex) { unverified.Add($"Self-weight estimate unavailable: {ex.Message}"); }
@@ -440,8 +543,9 @@ internal static class RevisionTools
         }
 
         double[] residual = [applied[0] + reaction[0], applied[1] + reaction[1], applied[2] + reaction[2]];
+        double[] momentResidual = [appliedMoment[0] + reactionMoment[0], appliedMoment[1] + reactionMoment[1], appliedMoment[2] + reactionMoment[2]];
         bool complete = unverified.Count == 0 && supported.Count > 0;
-        bool within = residual.All(v => Math.Abs(v) <= ft);
+        bool within = residual.All(v => Math.Abs(v) <= ft) && momentResidual.All(v => Math.Abs(v) <= mt);
         return new
         {
             status = "provisional",
@@ -450,49 +554,101 @@ internal static class RevisionTools
             units,
             inventory_status = complete ? "supported_sources_complete" : "partial_model_extract",
             assessment = !complete ? "residuals_only" : within ? "balanced" : "unbalanced",
+            moment_origin = origin,
             applied_force = applied,
             base_reaction = reaction,
             force_residual = residual,
             force_tolerance = ft,
+            applied_moment = appliedMoment,
+            base_reaction_moment = reactionMoment,
+            moment_residual = momentResidual,
+            moment_tolerance = mt,
             supported_sources = supported,
             unverified_sources = unverified,
             provenance = com.BuildProvenance(),
-            scope = "Global FX/FY/FZ balance from CSI BaseReact and supported linear static sources (joint forces, frame distributed/point loads, area uniform loads, frame/area self-weight). Unverified load types force residuals_only."
+            scope = "6-DOF global FX/FY/FZ and MX/MY/MZ balance about CSI BaseReact origin from supported linear static sources (joint forces/moments, global/projected/gravity/local frame distributed & point loads, area uniform loads, frame/area self-weight). Unverified load types force residuals_only."
         };
     }
 
-    internal static bool AddDirectedForce(double[] applied, int dir, double intensity, double fullMeasure, double projX, double projY, double projZ)
+    internal static double[][]? ResolveLocalFrameAxes(double[] matrix9, double[] expectedAxis1)
     {
+        if (matrix9.Length != 9 || expectedAxis1.Length != 3 || !matrix9.All(double.IsFinite)) return null;
+        double[][] rows = [[matrix9[0], matrix9[1], matrix9[2]], [matrix9[3], matrix9[4], matrix9[5]], [matrix9[6], matrix9[7], matrix9[8]]];
+        double[][] cols = [[matrix9[0], matrix9[3], matrix9[6]], [matrix9[1], matrix9[4], matrix9[7]], [matrix9[2], matrix9[5], matrix9[8]]];
+        static double Err(double[] a, double[] b) => Math.Sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+        static bool Orthonormal(double[][] m)
+        {
+            static double Dot(double[] x, double[] y) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+            return m.All(v => Math.Abs(Dot(v, v) - 1.0) < 1e-4) &&
+                Math.Abs(Dot(m[0], m[1])) < 1e-4 && Math.Abs(Dot(m[0], m[2])) < 1e-4 && Math.Abs(Dot(m[1], m[2])) < 1e-4;
+        }
+        // Self-verify matrix layout against the known frame chord vector e1 = (p2 - p1)/|p2 - p1|.
+        if (Err(rows[0], expectedAxis1) < 1e-3 && Orthonormal(rows)) return rows;
+        if (Err(cols[0], expectedAxis1) < 1e-3 && Orthonormal(cols)) return cols;
+        return null;
+    }
+
+    internal static bool ResolveDirection(int dir, double[][]? localAxes, double fullMeasure, double projX, double projY, double projZ,
+        out double[] unitDir, out double measure)
+    {
+        unitDir = [0, 0, 0];
+        measure = fullMeasure;
         switch (dir)
         {
-            case 4: applied[0] += intensity * fullMeasure; return true;  // Global X
-            case 5: applied[1] += intensity * fullMeasure; return true;  // Global Y
-            case 6: applied[2] += intensity * fullMeasure; return true;  // Global Z
-            case 7: applied[0] += intensity * projX; return true;        // Projected Global X (YZ projection)
-            case 8: applied[1] += intensity * projY; return true;        // Projected Global Y (XZ projection)
-            case 9: applied[2] += intensity * projZ; return true;        // Projected Global Z (XY projection)
-            case 10: applied[2] -= intensity * fullMeasure; return true; // Gravity (-Z)
-            case 11: applied[2] -= intensity * projZ; return true;       // Projected Gravity (-Z on XY projection)
+            case 1 when localAxes != null: unitDir = localAxes[0]; return true;
+            case 2 when localAxes != null: unitDir = localAxes[1]; return true;
+            case 3 when localAxes != null: unitDir = localAxes[2]; return true;
+            case 4: unitDir = [1, 0, 0]; return true;
+            case 5: unitDir = [0, 1, 0]; return true;
+            case 6: unitDir = [0, 0, 1]; return true;
+            case 7: unitDir = [1, 0, 0]; measure = projX; return true;
+            case 8: unitDir = [0, 1, 0]; measure = projY; return true;
+            case 9: unitDir = [0, 0, 1]; measure = projZ; return true;
+            case 10: unitDir = [0, 0, -1]; return true;
+            case 11: unitDir = [0, 0, -1]; measure = projZ; return true;
             default: return false;
         }
     }
 
+    internal static bool AddDirectedForce(double[] applied, int dir, double intensity, double fullMeasure, double projX, double projY, double projZ)
+    {
+        if (!ResolveDirection(dir, null, fullMeasure, projX, projY, projZ, out var u, out double m)) return false;
+        applied[0] += intensity * m * u[0];
+        applied[1] += intensity * m * u[1];
+        applied[2] += intensity * m * u[2];
+        return true;
+    }
+
     internal static (double[] Vector, double Area) PolygonAreaVector(double[][] pts)
     {
+        var (v, a, _) = PolygonAreaAndCentroid(pts);
+        return (v, a);
+    }
+
+    internal static (double[] Vector, double Area, double[] Centroid) PolygonAreaAndCentroid(double[][] pts)
+    {
         double vx = 0, vy = 0, vz = 0;
-        if (pts.Length >= 3)
+        if (pts.Length < 3) return ([0, 0, 0], 0, pts.Length > 0 ? pts[0] : [0, 0, 0]);
+        var p0 = pts[0];
+        var tris = new (double[] Vec, double[] Cen)[pts.Length - 2];
+        for (int i = 1; i < pts.Length - 1; i++)
         {
-            var p0 = pts[0];
-            for (int i = 1; i < pts.Length - 1; i++)
-            {
-                double ax = pts[i][0] - p0[0], ay = pts[i][1] - p0[1], az = pts[i][2] - p0[2];
-                double bx = pts[i + 1][0] - p0[0], by = pts[i + 1][1] - p0[1], bz = pts[i + 1][2] - p0[2];
-                vx += 0.5 * (ay * bz - az * by);
-                vy += 0.5 * (az * bx - ax * bz);
-                vz += 0.5 * (ax * by - ay * bx);
-            }
+            double ax = pts[i][0] - p0[0], ay = pts[i][1] - p0[1], az = pts[i][2] - p0[2];
+            double bx = pts[i + 1][0] - p0[0], by = pts[i + 1][1] - p0[1], bz = pts[i + 1][2] - p0[2];
+            double tx = 0.5 * (ay * bz - az * by), ty = 0.5 * (az * bx - ax * bz), tz = 0.5 * (ax * by - ay * bx);
+            vx += tx; vy += ty; vz += tz;
+            tris[i - 1] = ([tx, ty, tz], [(p0[0] + pts[i][0] + pts[i + 1][0]) / 3.0, (p0[1] + pts[i][1] + pts[i + 1][1]) / 3.0, (p0[2] + pts[i][2] + pts[i + 1][2]) / 3.0]);
         }
-        return ([vx, vy, vz], Math.Sqrt(vx * vx + vy * vy + vz * vz));
+        double area = Math.Sqrt(vx * vx + vy * vy + vz * vz);
+        if (area <= 1e-12) return ([vx, vy, vz], 0, p0);
+        double nx = vx / area, ny = vy / area, nz = vz / area;
+        double cx = 0, cy = 0, cz = 0, wSum = 0;
+        foreach (var (tv, tc) in tris)
+        {
+            double signedA = tv[0] * nx + tv[1] * ny + tv[2] * nz;
+            cx += signedA * tc[0]; cy += signedA * tc[1]; cz += signedA * tc[2]; wSum += signedA;
+        }
+        return ([vx, vy, vz], area, Math.Abs(wSum) > 1e-12 ? [cx / wSum, cy / wSum, cz / wSum] : p0);
     }
 
     static (double Thickness, double UnitWeight)? ReadAreaSelfWeightProps(CsiBridgeCom com, string propName)

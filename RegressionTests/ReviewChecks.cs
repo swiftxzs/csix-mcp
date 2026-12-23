@@ -59,13 +59,39 @@ internal static class ReviewChecks
         Check(utilSvg.Contains("#c92a2a") && utilSvg.Contains("#2b8a3e"), "Utilization color scale");
         Check(StructuralTools.RenderPng(cross, "XZ", "m", null, null, null, utilOverlay).Length > 500, "Utilization PNG");
 
-        // 3D polygon area vector & projected loads for live equilibrium
-        var (vec, areaMag) = RevisionTools.PolygonAreaVector([[0, 0, 0], [4, 0, 0], [4, 3, 4], [0, 3, 4]]);
-        Check(Near(areaMag, 20) && Near(Math.Abs(vec[2]), 12) && Near(Math.Abs(vec[1]), 16), $"3D polygon area/projections {areaMag}");
+        // 3D polygon area vector, centroid & projected/local loads for 6-DOF live equilibrium
+        var (vec, areaMag, cen) = RevisionTools.PolygonAreaAndCentroid([[0, 0, 0], [4, 0, 0], [4, 3, 4], [0, 3, 4]]);
+        Check(Near(areaMag, 20) && Near(Math.Abs(vec[2]), 12) && Near(Math.Abs(vec[1]), 16) &&
+            Near(cen[0], 2) && Near(cen[1], 1.5) && Near(cen[2], 2), $"3D polygon area/centroid {areaMag}");
         double[] fAcc = [0, 0, 0];
         Check(RevisionTools.AddDirectedForce(fAcc, 10, 5, 4, 0, 0, 4) && Near(fAcc[2], -20), "Gravity load");
         Check(RevisionTools.AddDirectedForce(fAcc, 11, 2, 5, 0, 0, 3) && Near(fAcc[2], -26), "Projected gravity load");
-        Check(!RevisionTools.AddDirectedForce(fAcc, 1, 1, 1, 1, 1, 1), "Reject local direction");
+        Check(!RevisionTools.AddDirectedForce(fAcc, 1, 1, 1, 1, 1, 1), "Reject local direction without axes");
+        // Row-major and column-major transformation matrices for e1 = (0, 1, 0)
+        var rowAxes = RevisionTools.ResolveLocalFrameAxes([0, 1, 0, -1, 0, 0, 0, 0, 1], [0, 1, 0]);
+        var colAxes = RevisionTools.ResolveLocalFrameAxes([0, -1, 0, 1, 0, 0, 0, 0, 1], [0, 1, 0]);
+        Check(rowAxes != null && Near(rowAxes[1][0], -1) && colAxes != null && Near(colAxes[1][0], -1), "Self-verifying local frame axes");
+        Check(RevisionTools.ResolveLocalFrameAxes([1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 1, 0]) == null, "Reject mismatched axis 1");
+
+        // Unified csi-all registration recognized by configuration_doctor
+        var uniHome = Path.Combine(folder, "uni-home");
+        Directory.CreateDirectory(Path.Combine(uniHome, ".codex"));
+        var fakeExe = Environment.ProcessPath!;
+        File.WriteAllText(Path.Combine(uniHome, ".codex", "config.toml"),
+            $"[mcp_servers.csi-all]\ncommand = \"{fakeExe.Replace("\\", "\\\\")}\"\nargs = [\"--product\",\"all\",\"--profile\",\"compact\",\"--tool-timeout-sec\",\"300\"]\ntool_timeout_sec = 600\n");
+        File.WriteAllText(Path.Combine(uniHome, ".claude.json"),
+            JsonSerializer.Serialize(new { mcpServers = new Dictionary<string, object> { ["csi-all"] = new { type = "stdio", command = fakeExe, args = new[] { "--product", "all", "--profile", "compact", "--tool-timeout-sec", "300" } } } }));
+        var uniDoc = JsonSerializer.SerializeToNode(ConfigurationDoctor.Inspect(300, uniHome, Path.Combine(uniHome, "Local")))!;
+        var uniClients = uniDoc["clients"]!.AsArray();
+        Check(uniClients.Count == 2 && uniClients.All(c => (string?)c!["product"] == "all"), "Doctor recognizes unified csi-all clients");
+        Check(!uniDoc["errors"]!.AsArray().Any(e => ((string?)e ?? "").Contains("Codex csibridge:") || ((string?)e ?? "").Contains("Claude Code etabs:")),
+            "Doctor should not require per-product entries when csi-all is present");
+
+        // CsiDocs dynamic product routing
+        var docsA = new CsiDocs("C:\\nonexistent\\a", ProductConfig.CSiBridge, folder);
+        var docsB = docsA.ForProduct("C:\\nonexistent\\b", ProductConfig.ETABS);
+        Check(ReferenceEquals(docsA, docsA.ForProduct("C:\\nonexistent\\a", ProductConfig.CSiBridge)) && !ReferenceEquals(docsA, docsB),
+            "CsiDocs.ForProduct caches and switches per product");
 
         // Story screening checks (ASCE7-22 & EC8)
         Row[] storyList = [
@@ -340,9 +366,16 @@ internal static class ReviewChecks
                 var slab = (string)com.Checked("AreaObj.AddByCoord", new object?[] { 4, new[] { 0d, 4d, 4d, 0d }, new[] { 0d, 0d, 3d, 3d }, new[] { 3d, 3d, 3d, 3d }, null, "SLAB" }).Outputs["Name"]!;
 
                 dead = Engineering.Names(com, "LoadCases.GetNameList").First(n => n.Equals("DEAD", StringComparison.OrdinalIgnoreCase));
-                // Add all 4 live load types to DEAD: joint force (FX=15), frame distributed (gravity 10 kN/m on 4m = -40 kN), frame point (gravity 12 kN), area uniform (gravity 5 kN/m2 on 12 m2 = -60 kN)
-                com.Checked("PointObj.SetLoadForce", new object?[] { topJ1, dead, new[] { 15d, 0d, 0d, 0d, 0d, 0d } });
+                // Exercise all live 6-DOF load types on DEAD:
+                // - joint force (FX=15) + concentrated moment (MY=8)
+                // - frame distributed gravity (10 kN/m on b1)
+                // - frame trapezoidal LOCAL-2 load (6..14 kN/m on b3, testing GetTransformationMatrix + trapezoidal moment integral)
+                // - frame point gravity (12 kN at 0.5 on b2)
+                // - area uniform gravity (5 kN/m2 on 12 m2 slab)
+                // - frame & area self-weight
+                com.Checked("PointObj.SetLoadForce", new object?[] { topJ1, dead, new[] { 15d, 0d, 0d, 0d, 8d, 0d } });
                 com.Checked("FrameObj.SetLoadDistributed", new object?[] { b1, dead, 1, 10, 0d, 1d, 10d, 10d });
+                com.Checked("FrameObj.SetLoadDistributed", new object?[] { b3, dead, 1, 2, 0.25, 0.75, 6d, 14d, "Local" });
                 com.Checked("FrameObj.SetLoadPoint", new object?[] { b2, dead, 1, 10, 0.5, 12d });
                 com.Checked("AreaObj.SetLoadUniform", new object?[] { slab, dead, 5d, 10 });
                 com.Checked("File.Save", new Row { ["FileName"] = model });
@@ -351,11 +384,13 @@ internal static class ReviewChecks
 
             await Call("run_analysis", new { cases = new[] { dead }, confirm_execution = true });
 
-            // 1. Live equilibrium across joint + frame dist + frame point + area uniform + frame & area self-weight
-            var eq = await Call("check_equilibrium", new { @case = dead, from_model = true, force_tolerance = 0.05 });
-            Console.WriteLine("SAP2000 live equilibrium: " + eq.ToJsonString());
-            Check((string?)eq["assessment"] == "balanced" && (string?)eq["inventory_status"] == "supported_sources_complete",
-                $"Expected balanced live equilibrium, got {eq}");
+            // 1. Live 6-DOF equilibrium (forces + moments + local-axis frame load)
+            var eq = await Call("check_equilibrium", new { @case = dead, from_model = true, force_tolerance = 0.05, moment_tolerance = 0.05 });
+            Console.WriteLine("SAP2000 live 6-DOF equilibrium: " + eq.ToJsonString());
+            Check((string?)eq["assessment"] == "balanced" && (string?)eq["inventory_status"] == "supported_sources_complete" &&
+                eq["supported_sources"]!.AsArray().Any(s => ((string?)s ?? "").StartsWith("frame_local_loads")) &&
+                eq["moment_residual"]!.AsArray().All(v => Math.Abs((double)v!) < 0.05),
+                $"Expected balanced 6-DOF live equilibrium, got {eq}");
 
             // 2. render_frame_view with areas, supports, PNG MCP image, and deformed / M3 / V2 overlays
             var richBase = await CallRich("render_frame_view", new { plane = "XZ", include_areas = true, include_supports = true, include_image = true });

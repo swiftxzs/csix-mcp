@@ -17,71 +17,107 @@ internal static class ConfigurationDoctor
 
     static string Limit(double? seconds) => seconds switch { null => "unknown", 0 => "disabled", _ => "limited" };
 
-    internal static object Inspect(int activeGateway)
+    internal static object Inspect(int activeGateway, string? userProfile = null, string? localAppData = null)
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var home = userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var local = localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var clients = new List<object>();
         var plugins = new List<object>();
         var activePlugins = new List<object>();
         var running = new List<object>();
         var errors = new List<string>();
         var warnings = new List<string>();
+
+        bool TryInspectClientEntry(string client, string key, bool optional)
+        {
+            try
+            {
+                bool anti = client == "Antigravity";
+                var name = (anti ? "csix-" : "csi-") + key;
+                double? clientLimit = null;
+                string? command;
+                string[] args;
+                bool enabled;
+                if (client == "Codex")
+                {
+                    var path = Path.Combine(home, ".codex", "config.toml");
+                    if (optional && !File.Exists(path)) return false;
+                    var config = Toml.ToModel(File.ReadAllText(path));
+                    if (!config.TryGetValue("mcp_servers", out var srvObj) || srvObj is not TomlTable servers)
+                    {
+                        if (optional) return false;
+                        throw new InvalidDataException();
+                    }
+                    var legacy = "csix-" + key;
+                    if (!servers.ContainsKey(name) && !servers.ContainsKey(legacy))
+                    {
+                        if (optional) return false;
+                        throw new KeyNotFoundException();
+                    }
+                    var entry = (TomlTable)servers[servers.ContainsKey(name) ? name : legacy];
+                    if (entry.TryGetValue("tool_timeout_sec", out var limit) && limit is long or double)
+                        clientLimit = Convert.ToDouble(limit);
+                    command = (string)entry["command"];
+                    args = ((TomlArray)entry["args"]).Cast<string>().ToArray();
+                    enabled = !entry.TryGetValue("enabled", out var on) || on is true;
+                    if (servers.ContainsKey(name) && servers.ContainsKey(legacy)) errors.Add($"{client} duplicate alias for {key}");
+                }
+                else
+                {
+                    var path = anti ? Path.Combine(home, ".gemini", "config", "mcp_config.json") : Path.Combine(home, ".claude.json");
+                    if ((anti || optional) && !File.Exists(path)) return false;
+                    var servers = JsonNode.Parse(File.ReadAllText(path))?["mcpServers"];
+                    if (servers == null)
+                    {
+                        if (optional) return false;
+                        throw new InvalidDataException();
+                    }
+                    var alias = (anti ? "csi-" : "csix-") + key;
+                    var entry = servers[name] ?? servers[alias];
+                    if ((anti || optional) && entry == null) return false;
+                    if (entry == null) throw new InvalidDataException();
+                    if (anti) clientLimit = (double?)entry["timeoutSeconds"];
+                    command = (string?)entry["command"];
+                    args = entry["args"]!.AsArray().Select(n => (string)n!).ToArray();
+                    enabled = (bool?)entry["disabled"] != true;
+                    if (servers[name] != null && servers[alias] != null) errors.Add($"{client} duplicate alias for {key}");
+                }
+                string? Option(string opt) => Array.LastIndexOf(args, opt) is >= 0 and var i ? args.ElementAtOrDefault(i + 1) : null;
+                var profile = Option("--profile") ?? "full";
+                var version = VersionOf(command);
+                var prodOpt = Option("--product");
+                bool prodOk = key == "all" ? prodOpt is "all" or "auto" : prodOpt == key;
+                bool ok = enabled && version == Program.AppVersion && prodOk &&
+                    string.Equals(Path.GetFileName(command), "csix.exe", StringComparison.OrdinalIgnoreCase);
+                var gateway = args.Contains("--tool-timeout-sec") ? int.Parse(Option("--tool-timeout-sec")!) : 300;
+                if (gateway < 0 || clientLimit < 0 || clientLimit is double value && !double.IsFinite(value))
+                    throw new InvalidDataException();
+                if (Warning(gateway, clientLimit) is string warning) warnings.Add($"{client} {key}: {warning}");
+                clients.Add(new { client, product = key, enabled, version, profile,
+                    gateway_timeout_sec = gateway, gateway_limit = Limit(gateway),
+                    client_timeout_sec = clientLimit, client_limit = Limit(clientLimit), read_only = args.Contains("--read-only"), ok });
+                if (!ok) errors.Add($"{client} {key}: check executable, version, enabled state and product");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (optional) return false;
+                errors.Add($"{client} {key}: missing or invalid registration ({ex.GetType().Name})");
+                return false;
+            }
+        }
+
+        var unifiedClients = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var client in new[] { "Codex", "Claude Code", "Antigravity" })
+            if (TryInspectClientEntry(client, "all", optional: true))
+                unifiedClients.Add(client);
+
         foreach (var app in ProductConfig.All)
         {
             foreach (var client in new[] { "Codex", "Claude Code", "Antigravity" })
             {
-                try
-                {
-                    bool anti = client == "Antigravity";
-                    var name = (anti ? "csix-" : "csi-") + app.Key;
-                    double? clientLimit = null;
-                    string? command;
-                    string[] args;
-                    bool enabled;
-                    if (client == "Codex")
-                    {
-                        var config = Toml.ToModel(File.ReadAllText(Path.Combine(home, ".codex", "config.toml")));
-                        var servers = (TomlTable)config["mcp_servers"];
-                        var legacy = "csix-" + app.Key;
-                        var entry = (TomlTable)servers[servers.ContainsKey(name) ? name : legacy];
-                        if (entry.TryGetValue("tool_timeout_sec", out var limit) && limit is long or double)
-                            clientLimit = Convert.ToDouble(limit);
-                        command = (string)entry["command"];
-                        args = ((TomlArray)entry["args"]).Cast<string>().ToArray();
-                        enabled = !entry.TryGetValue("enabled", out var on) || on is true;
-                        if (servers.ContainsKey(name) && servers.ContainsKey(legacy)) errors.Add($"{client} duplicate alias for {app.Key}");
-                    }
-                    else
-                    {
-                        var path = anti ? Path.Combine(home, ".gemini", "config", "mcp_config.json") : Path.Combine(home, ".claude.json");
-                        if (anti && !File.Exists(path)) continue;
-                        var servers = JsonNode.Parse(File.ReadAllText(path))!["mcpServers"]!;
-                        var alias = (anti ? "csi-" : "csix-") + app.Key;
-                        var entry = servers[name] ?? servers[alias];
-                        if (anti && entry == null) continue;
-                        if (entry == null) throw new InvalidDataException();
-                        if (anti) clientLimit = (double?)entry["timeoutSeconds"];
-                        command = (string?)entry["command"];
-                        args = entry["args"]!.AsArray().Select(n => (string)n!).ToArray();
-                        enabled = (bool?)entry["disabled"] != true;
-                        if (servers[name] != null && servers[alias] != null) errors.Add($"{client} duplicate alias for {app.Key}");
-                    }
-                    string? Option(string key) => Array.LastIndexOf(args, key) is >= 0 and var i ? args.ElementAtOrDefault(i + 1) : null;
-                    var profile = Option("--profile") ?? "full";
-                    var version = VersionOf(command);
-                    bool ok = enabled && version == Program.AppVersion && Option("--product") == app.Key &&
-                        string.Equals(Path.GetFileName(command), "csix.exe", StringComparison.OrdinalIgnoreCase);
-                    var gateway = args.Contains("--tool-timeout-sec") ? int.Parse(Option("--tool-timeout-sec")!) : 300;
-                    if (gateway < 0 || clientLimit < 0 || clientLimit is double value && !double.IsFinite(value))
-                        throw new InvalidDataException();
-                    if (Warning(gateway, clientLimit) is string warning) warnings.Add($"{client} {app.Key}: {warning}");
-                    clients.Add(new { client, product = app.Key, enabled, version, profile,
-                        gateway_timeout_sec = gateway, gateway_limit = Limit(gateway),
-                        client_timeout_sec = clientLimit, client_limit = Limit(clientLimit), read_only = args.Contains("--read-only"), ok });
-                    if (!ok) errors.Add($"{client} {app.Key}: check executable, version, enabled state and product");
-                }
-                catch (Exception ex) { errors.Add($"{client} {app.Key}: missing or invalid registration ({ex.GetType().Name})"); }
+                if (unifiedClients.Contains(client)) continue;
+                TryInspectClientEntry(client, app.Key, optional: client == "Antigravity");
             }
             try
             {

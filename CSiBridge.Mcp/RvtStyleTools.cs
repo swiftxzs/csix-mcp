@@ -666,7 +666,7 @@ public static class RvtStyleTools
 
         // --- Batch Execution ---
         var suggestions = new WorkflowSuggestions();
-        suggestions.Register(server, baker, com.ProductCfg.Key);
+        suggestions.Register(server, baker, () => com.ProductCfg.Key);
         server.AddTool(new McpToolDef
         {
             Name = "batch_execute",
