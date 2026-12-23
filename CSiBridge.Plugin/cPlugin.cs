@@ -66,6 +66,7 @@ internal sealed class PluginHostForm : Form
     private readonly NotifyIcon _trayIcon;
     private static readonly string PluginVersion = typeof(cPlugin).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     private int _callCount;
+    private int _connectedClients;
 
     public PluginHostForm(cSapModel sapModel, cPluginCallback callback)
     {
@@ -152,9 +153,11 @@ internal sealed class PluginHostForm : Form
         Activate();
     }
 
-    private void UpdateStatus(string state)
+    private void UpdateStatus(string? overrideState = null)
     {
         if (IsDisposed) return;
+        int n = Volatile.Read(ref _connectedClients);
+        var state = overrideState ?? (n > 0 ? $"Connected ({n})" : "Waiting for gateway connection");
         var text = $"Status: {state} | Calls: {Volatile.Read(ref _callCount)}";
         if (InvokeRequired) BeginInvoke(() => { if (!IsDisposed) _statusLabel.Text = text; });
         else _statusLabel.Text = text;
@@ -204,14 +207,20 @@ internal sealed class PluginHostForm : Form
         pipeSecurity.AddAccessRule(new PipeAccessRule(currentUser,
             PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
 
+        const int maxClients = 4;
+        using var slots = new SemaphoreSlim(maxClients, maxClients);
+        var active = new List<Task>();
+
         while (!ct.IsCancellationRequested)
         {
+            await slots.WaitAsync(ct);
+            NamedPipeServerStream? server = null;
             try
             {
-                using var server = NamedPipeServerStreamAcl.Create(
+                server = NamedPipeServerStreamAcl.Create(
                     _pipeName,
                     PipeDirection.InOut,
-                    1,
+                    maxClients,
                     PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous,
                     inBufferSize: 65536,
@@ -220,36 +229,67 @@ internal sealed class PluginHostForm : Form
 
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 wait.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, (_expires - DateTimeOffset.UtcNow).TotalMilliseconds)));
-                UpdateStatus("Waiting for gateway connection");
+                UpdateStatus();
                 await server.WaitForConnectionAsync(wait.Token);
-                UpdateStatus("Connected");
-                Log("Gateway connected");
 
-                var reader = new PipeFrames(server);
-                using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-
-                // Keep persistent pipe connection alive across multiple requests
-                while (!ct.IsCancellationRequested && server.IsConnected)
+                var connectedPipe = server;
+                server = null; // Ownership transferred to client task
+                var clientTask = Task.Run(async () =>
                 {
-                    using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    read.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, (_expires - DateTimeOffset.UtcNow).TotalMilliseconds)));
-                    var line = await reader.ReadAsync(PipeFrames.RequestLimit, read.Token);
-                    if (line is null) break;
-                    var resp = HandleRequest(line);
-                    var response = resp.ToJsonString();
-                    if (Encoding.UTF8.GetByteCount(response) + 1 > PipeFrames.ResponseLimit)
-                        response = """{"ok":false,"error":"Response exceeds 64 MiB. Inspect state before retrying."}""";
-                    await writer.WriteLineAsync(response.AsMemory(), ct);
-                    if (DateTimeOffset.UtcNow >= _expires) break;
-                }
-                Log("Gateway disconnected");
+                    int current = Interlocked.Increment(ref _connectedClients);
+                    UpdateStatus();
+                    Log($"Gateway connected ({current} active)");
+                    try
+                    {
+                        using (connectedPipe)
+                        {
+                            var reader = new PipeFrames(connectedPipe);
+                            using var writer = new StreamWriter(connectedPipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+                            while (!ct.IsCancellationRequested && connectedPipe.IsConnected)
+                            {
+                                using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                                read.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, (_expires - DateTimeOffset.UtcNow).TotalMilliseconds)));
+                                var line = await reader.ReadAsync(PipeFrames.RequestLimit, read.Token);
+                                if (line is null) break;
+                                var resp = HandleRequest(line);
+                                var response = resp.ToJsonString();
+                                if (Encoding.UTF8.GetByteCount(response) + 1 > PipeFrames.ResponseLimit)
+                                    response = """{"ok":false,"error":"Response exceeds 64 MiB. Inspect state before retrying."}""";
+                                await writer.WriteLineAsync(response.AsMemory(), ct);
+                                if (DateTimeOffset.UtcNow >= _expires) break;
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex) { Log($"Client pipe error: {ex.Message}"); }
+                    finally
+                    {
+                        int left = Interlocked.Decrement(ref _connectedClients);
+                        UpdateStatus();
+                        Log($"Gateway disconnected ({left} active)");
+                        slots.Release();
+                    }
+                }, ct);
+                active.Add(clientTask);
+                active.RemoveAll(t => t.IsCompleted);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                server?.Dispose();
+                slots.Release();
+                break;
+            }
+            catch (OperationCanceledException)
+            {
+                server?.Dispose();
+                slots.Release();
+            }
             catch (Exception ex)
             {
+                server?.Dispose();
+                slots.Release();
                 Log($"Pipe error: {ex.Message}");
-                await Task.Delay(100);
+                await Task.Delay(100, ct);
             }
             if (!ct.IsCancellationRequested && DateTimeOffset.UtcNow >= _expires)
             {
@@ -285,7 +325,7 @@ internal sealed class PluginHostForm : Form
             result["requestId"] = req["requestId"]?.DeepClone();
             result["product"] = HostProduct.Key;
             int count = Interlocked.Increment(ref _callCount);
-            UpdateStatus("Connected");
+            UpdateStatus();
             Log($"#{count} {path}");
             return result;
         }

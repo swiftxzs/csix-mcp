@@ -34,7 +34,8 @@ public sealed class CsiBridgeCom : IDisposable
 {
     public const string CsiBaseDir = @"C:\Program Files\Computers and Structures";
 
-    public ProductConfig ProductCfg { get; }
+    public ProductConfig ProductCfg { get; private set; }
+    public bool UnifiedMode { get; }
     public string Product => ProductCfg.DisplayName;
     public string ProgId => ProductCfg.ProgId;
     public string FileExt => ProductCfg.FileExt;
@@ -65,15 +66,19 @@ public sealed class CsiBridgeCom : IDisposable
     };
 
     public StaExecutor Sta { get; } = new();
-    public string InstallDir { get; } = "";
-    public string? InitError { get; }
+    public string InstallDir { get; private set; } = "";
+    public string? InitError { get; private set; }
     public bool IsAvailable => InitError is null && ApiAssembly is not null;
 
-    public Assembly? ApiAssembly { get; }
-    public Type? SapModelType { get; }
-    public Type? OapiType { get; }
-    public Type? HelperClassType { get; }
-    public Type? HelperIfaceType { get; }
+    public Assembly? ApiAssembly { get; private set; }
+    public Type? SapModelType { get; private set; }
+    public Type? OapiType { get; private set; }
+    public Type? HelperClassType { get; private set; }
+    public Type? HelperIfaceType { get; private set; }
+
+    private sealed record RuntimeBundle(string InstallDir, string? InitError, Assembly? ApiAssembly,
+        Type? SapModelType, Type? OapiType, Type? HelperClassType, Type? HelperIfaceType);
+    private readonly Dictionary<string, RuntimeBundle> _runtimes = new(StringComparer.OrdinalIgnoreCase);
 
     internal CsiBridgeCom(ProductConfig product, object offlineModel)
     {
@@ -102,32 +107,74 @@ public sealed class CsiBridgeCom : IDisposable
         PropertyNameCaseInsensitive = true
     };
 
-    public CsiBridgeCom(ProductConfig? product = null)
+    public CsiBridgeCom(ProductConfig? product = null, bool unifiedMode = false)
     {
+        UnifiedMode = unifiedMode;
         ProductCfg = product ?? ProductConfig.CSiBridge;
-        try
-        {
-            InstallDir = FindInstallDir(ProductCfg);
-            var dllPath = Path.Combine(InstallDir, ProductCfg.DllName);
-            if (!File.Exists(dllPath))
-                throw new CsiError($"{ProductCfg.DllName} not found in {InstallDir}");
+        LoadRuntime(ProductCfg);
+    }
 
-            ApiAssembly = Assembly.LoadFrom(dllPath);
-            var ns = ProductCfg.Namespace;
-            SapModelType = ApiAssembly.GetType($"{ns}.cSapModel")
-                ?? throw new CsiError($"{ns}.cSapModel type not found");
-            OapiType = ApiAssembly.GetType($"{ns}.cOAPI")
-                ?? throw new CsiError($"{ns}.cOAPI type not found");
-            HelperClassType = ApiAssembly.GetType($"{ns}.Helper")
-                ?? throw new CsiError($"{ns}.Helper type not found");
-            HelperIfaceType = ApiAssembly.GetType($"{ns}.cHelper")
-                ?? throw new CsiError($"{ns}.cHelper type not found");
-        }
-        catch (Exception ex)
+    private void LoadRuntime(ProductConfig cfg)
+    {
+        if (!_runtimes.TryGetValue(cfg.Key, out var bundle))
         {
-            InitError = ex.Message;
-            Console.Error.WriteLine($"[warn] {ProductCfg.DisplayName} initialization deferred: {ex.Message}");
+            string dir = "";
+            string? err = null;
+            Assembly? asm = null;
+            Type? sapModel = null, oapi = null, helperCls = null, helperIf = null;
+            try
+            {
+                dir = FindInstallDir(cfg);
+                var dllPath = Path.Combine(dir, cfg.DllName);
+                if (!File.Exists(dllPath))
+                    throw new CsiError($"{cfg.DllName} not found in {dir}");
+
+                asm = Assembly.LoadFrom(dllPath);
+                var ns = cfg.Namespace;
+                sapModel = asm.GetType($"{ns}.cSapModel")
+                    ?? throw new CsiError($"{ns}.cSapModel type not found");
+                oapi = asm.GetType($"{ns}.cOAPI")
+                    ?? throw new CsiError($"{ns}.cOAPI type not found");
+                helperCls = asm.GetType($"{ns}.Helper")
+                    ?? throw new CsiError($"{ns}.Helper type not found");
+                helperIf = asm.GetType($"{ns}.cHelper")
+                    ?? throw new CsiError($"{ns}.cHelper type not found");
+            }
+            catch (Exception ex)
+            {
+                err = ex.Message;
+                Console.Error.WriteLine($"[warn] {cfg.DisplayName} initialization deferred: {ex.Message}");
+            }
+            bundle = new RuntimeBundle(dir, err, asm, sapModel, oapi, helperCls, helperIf);
+            _runtimes[cfg.Key] = bundle;
         }
+        ProductCfg = cfg;
+        InstallDir = bundle.InstallDir;
+        InitError = bundle.InitError;
+        ApiAssembly = bundle.ApiAssembly;
+        SapModelType = bundle.SapModelType;
+        OapiType = bundle.OapiType;
+        HelperClassType = bundle.HelperClassType;
+        HelperIfaceType = bundle.HelperIfaceType;
+        _productBuild = null;
+        _classPaths = null;
+        _tableFieldsCache.Clear();
+    }
+
+    internal void SwitchProduct(ProductConfig target, bool disconnectIfConnected = false)
+    {
+        if (target.Key == ProductCfg.Key) return;
+        if (!UnifiedMode)
+            throw new CsiError($"This gateway is pinned to {Product}; start with --product all to switch products.");
+        if (IsConnected)
+        {
+            if (!disconnectIfConnected)
+                throw new CsiError($"Disconnect from {Product} before switching to {target.DisplayName} (or pass rebind=true).");
+            Disconnect(false);
+        }
+        ReleaseComObjectSafe(ref _helper);
+        LoadRuntime(target);
+        ResetModelSession();
     }
 
     private void EnsureAvailable()
@@ -878,7 +925,7 @@ public sealed class CsiBridgeCom : IDisposable
         if (!Units.TryGetValue(units, out var unitCode))
             throw new CsiError($"Unknown units {units}");
 
-        var registration = visible ? null : RegistrationGuard.Capture(ProductCfg);
+        var registration = RegistrationGuard.Capture(ProductCfg);
         var h = GetHelper();
         object? obj;
         if (!string.IsNullOrWhiteSpace(programPath))

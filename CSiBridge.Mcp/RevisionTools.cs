@@ -253,11 +253,166 @@ internal static class RevisionTools
         }
         if (jointLoadsCount > 0) supported.Add($"joint_forces ({jointLoadsCount})");
 
-        // Self-weight from straight frames only; flag areas/links/incomplete weights honestly.
-        if (hasSelfWeight)
+        // Cache joint coordinates for frame/area load integration and self-weight
+        var ptPos = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
+        double[] GetPos(string pt)
         {
-            if (Engineering.Names(com, "AreaObj.GetNameList").Count > 0)
-                unverified.Add("Area/shell objects present; frame-only self-weight excludes area self-weight");
+            if (ptPos.TryGetValue(pt, out var p)) return p;
+            var o = com.Checked("PointObj.GetCoordCartesian", new object?[] { pt }).Outputs;
+            return ptPos[pt] = [StructuralTools.Coordinate(o["X"]), StructuralTools.Coordinate(o["Y"]), StructuralTools.Coordinate(o["Z"])];
+        }
+
+        // Frame distributed and point loads
+        var frames = Engineering.Names(com, "FrameObj.GetNameList");
+        int frameDistCount = 0, framePointCount = 0;
+        foreach (var fr in frames)
+        {
+            StaExecutor.Token.ThrowIfCancellationRequested();
+            double[]? p1 = null, p2 = null;
+            double len = 0, dx = 0, dy = 0, dz = 0;
+            void EnsureGeom()
+            {
+                if (p1 != null) return;
+                var pts = com.Checked("FrameObj.GetPoints", new object?[] { fr }).Outputs;
+                p1 = GetPos((string)pts["Point1"]!);
+                p2 = GetPos((string)pts["Point2"]!);
+                dx = p2[0] - p1[0]; dy = p2[1] - p1[1]; dz = p2[2] - p1[2];
+                len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            }
+            try
+            {
+                var dOut = com.Checked("FrameObj.GetLoadDistributed", new object?[] { fr }).Outputs;
+                foreach (var r in CsiBridgeCom.RowsFromColumns(dOut, "NumberItems"))
+                {
+                    var pat = r.GetValueOrDefault("LoadPat")?.ToString() ?? "";
+                    if (!patternFactors.TryGetValue(pat, out double sf)) continue;
+                    int myType = Convert.ToInt32(r.GetValueOrDefault("MyType") ?? 1);
+                    if (myType != 1) continue; // Moments do not contribute to global FX/FY/FZ resultant
+                    var csys = r.GetValueOrDefault("CSys")?.ToString() ?? "Global";
+                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0);
+                    if (!string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
+                    {
+                        unverified.Add($"Non-global distributed load on frame {fr} ({csys})");
+                        continue;
+                    }
+                    EnsureGeom();
+                    double rd1 = Convert.ToDouble(r.GetValueOrDefault("RD1") ?? 0);
+                    double rd2 = Convert.ToDouble(r.GetValueOrDefault("RD2") ?? 1);
+                    double val1 = Convert.ToDouble(r.GetValueOrDefault("Val1") ?? 0);
+                    double val2 = Convert.ToDouble(r.GetValueOrDefault("Val2") ?? 0);
+                    double frac = Math.Abs(rd2 - rd1);
+                    double qAvg = 0.5 * (val1 + val2);
+                    if (!AddDirectedForce(applied, dir, sf * qAvg, len * frac,
+                        Math.Sqrt(dy * dy + dz * dz) * frac,
+                        Math.Sqrt(dx * dx + dz * dz) * frac,
+                        Math.Sqrt(dx * dx + dy * dy) * frac))
+                        unverified.Add($"Unsupported distributed load direction {dir} on frame {fr}");
+                    else frameDistCount++;
+                }
+            }
+            catch { unverified.Add($"Frame distributed load query failed on {fr}"); break; }
+            try
+            {
+                var pOut = com.Checked("FrameObj.GetLoadPoint", new object?[] { fr }).Outputs;
+                foreach (var r in CsiBridgeCom.RowsFromColumns(pOut, "NumberItems"))
+                {
+                    var pat = r.GetValueOrDefault("LoadPat")?.ToString() ?? "";
+                    if (!patternFactors.TryGetValue(pat, out double sf)) continue;
+                    int myType = Convert.ToInt32(r.GetValueOrDefault("MyType") ?? 1);
+                    if (myType != 1) continue;
+                    var csys = r.GetValueOrDefault("CSys")?.ToString() ?? "Global";
+                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0);
+                    if (!string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
+                    {
+                        unverified.Add($"Non-global point load on frame {fr} ({csys})");
+                        continue;
+                    }
+                    double val = Convert.ToDouble(r.GetValueOrDefault("Val") ?? 0);
+                    if (!AddDirectedForce(applied, dir, sf * val, 1, 1, 1, 1))
+                        unverified.Add($"Unsupported point load direction {dir} on frame {fr}");
+                    else framePointCount++;
+                }
+            }
+            catch { unverified.Add($"Frame point load query failed on {fr}"); break; }
+        }
+        if (frameDistCount > 0) supported.Add($"frame_distributed_loads ({frameDistCount})");
+        if (framePointCount > 0) supported.Add($"frame_point_loads ({framePointCount})");
+
+        // Area uniform loads and area self-weight
+        var areas = Engineering.Names(com, "AreaObj.GetNameList");
+        int areaUniformCount = 0, areaSelfWtCount = 0;
+        var areaPropCache = new Dictionary<string, (double Thickness, double UnitWeight)?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ar in areas)
+        {
+            StaExecutor.Token.ThrowIfCancellationRequested();
+            bool isOpening = false;
+            try { isOpening = com.Checked("AreaObj.GetOpening", new object?[] { ar }).Outputs.GetValueOrDefault("IsOpening") is true; }
+            catch { }
+            if (isOpening) continue;
+
+            double[]? areaVec = null;
+            double areaMag = 0;
+            void EnsureAreaGeom()
+            {
+                if (areaVec != null) return;
+                var ptsOut = com.Checked("AreaObj.GetPoints", new object?[] { ar }).Outputs;
+                var ptNames = (ptsOut["Point"] as List<object?>)?.Select(x => x!.ToString()!).ToArray() ?? [];
+                var coords = ptNames.Select(GetPos).ToArray();
+                (areaVec, areaMag) = PolygonAreaVector(coords);
+            }
+
+            try
+            {
+                var uOut = com.Checked("AreaObj.GetLoadUniform", new object?[] { ar }).Outputs;
+                foreach (var r in CsiBridgeCom.RowsFromColumns(uOut, "NumberItems"))
+                {
+                    var pat = r.GetValueOrDefault("LoadPat")?.ToString() ?? "";
+                    if (!patternFactors.TryGetValue(pat, out double sf)) continue;
+                    var csys = r.GetValueOrDefault("CSys")?.ToString() ?? "Global";
+                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0);
+                    if (!string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
+                    {
+                        unverified.Add($"Non-global uniform load on area {ar} ({csys})");
+                        continue;
+                    }
+                    EnsureAreaGeom();
+                    double val = Convert.ToDouble(r.GetValueOrDefault("Value") ?? 0);
+                    if (!AddDirectedForce(applied, dir, sf * val, areaMag,
+                        Math.Abs(areaVec![0]), Math.Abs(areaVec[1]), Math.Abs(areaVec[2])))
+                        unverified.Add($"Unsupported uniform load direction {dir} on area {ar}");
+                    else areaUniformCount++;
+                }
+            }
+            catch { unverified.Add($"Area uniform load query failed on {ar}"); break; }
+
+            if (hasSelfWeight)
+            {
+                try
+                {
+                    var propName = com.Checked("AreaObj.GetProperty", new object?[] { ar }).Outputs["PropName"]?.ToString() ?? "";
+                    if (!areaPropCache.TryGetValue(propName, out var propInfo))
+                    {
+                        propInfo = ReadAreaSelfWeightProps(com, propName);
+                        areaPropCache[propName] = propInfo;
+                    }
+                    if (propInfo is not var (thk, w))
+                        unverified.Add($"Unavailable thickness or unit weight for area property '{propName}'");
+                    else
+                    {
+                        EnsureAreaGeom();
+                        applied[2] -= selfWtScale * areaMag * thk * w;
+                        areaSelfWtCount++;
+                    }
+                }
+                catch (Exception ex) { unverified.Add($"Area self-weight unavailable on {ar}: {ex.Message}"); }
+            }
+        }
+        if (areaUniformCount > 0) supported.Add($"area_uniform_loads ({areaUniformCount})");
+        if (areaSelfWtCount > 0) supported.Add($"area_self_weight ({areaSelfWtCount} areas, scale {selfWtScale:G6})");
+
+        // Frame self-weight
+        if (hasSelfWeight && frames.Count > 0)
+        {
             try
             {
                 var takeoffJson = System.Text.Json.JsonSerializer.SerializeToNode(
@@ -267,13 +422,13 @@ internal static class RevisionTools
                 if (missing > 0) unverified.Add($"{missing} frames missing material weight density");
                 if ((int?)takeoffJson["overlap_count"] is > 0 and var ov) unverified.Add($"{ov} overlapping frame pairs may double-count gross weight");
                 applied[2] -= selfWtScale * weight;
-                supported.Add($"frame_self_weight (scale {selfWtScale:G6})");
+                supported.Add($"frame_self_weight ({frames.Count} frames, scale {selfWtScale:G6})");
             }
             catch (Exception ex) { unverified.Add($"Self-weight estimate unavailable: {ex.Message}"); }
         }
 
-        // Flag any frame/area/tendon loads present for the active patterns so we never overclaim balance.
-        foreach (var table in new[] { "Frame Loads - Distributed", "Frame Loads - Point", "Area Loads - Uniform", "Area Loads - Surface Pressure", "Tendon Loads - Gravity", "Frame Loads - Temperature" })
+        // Flag remaining unsupported load tables if present for active patterns.
+        foreach (var table in new[] { "Area Loads - Surface Pressure", "Area Loads - Uniform To Frame", "Tendon Loads - Gravity", "Frame Loads - Temperature", "Area Loads - Temperature" })
         {
             try
             {
@@ -302,8 +457,64 @@ internal static class RevisionTools
             supported_sources = supported,
             unverified_sources = unverified,
             provenance = com.BuildProvenance(),
-            scope = "Global FX/FY/FZ balance from CSI BaseReact and supported linear static sources. Unverified load types force residuals_only."
+            scope = "Global FX/FY/FZ balance from CSI BaseReact and supported linear static sources (joint forces, frame distributed/point loads, area uniform loads, frame/area self-weight). Unverified load types force residuals_only."
         };
+    }
+
+    internal static bool AddDirectedForce(double[] applied, int dir, double intensity, double fullMeasure, double projX, double projY, double projZ)
+    {
+        switch (dir)
+        {
+            case 4: applied[0] += intensity * fullMeasure; return true;  // Global X
+            case 5: applied[1] += intensity * fullMeasure; return true;  // Global Y
+            case 6: applied[2] += intensity * fullMeasure; return true;  // Global Z
+            case 7: applied[0] += intensity * projX; return true;        // Projected Global X (YZ projection)
+            case 8: applied[1] += intensity * projY; return true;        // Projected Global Y (XZ projection)
+            case 9: applied[2] += intensity * projZ; return true;        // Projected Global Z (XY projection)
+            case 10: applied[2] -= intensity * fullMeasure; return true; // Gravity (-Z)
+            case 11: applied[2] -= intensity * projZ; return true;       // Projected Gravity (-Z on XY projection)
+            default: return false;
+        }
+    }
+
+    internal static (double[] Vector, double Area) PolygonAreaVector(double[][] pts)
+    {
+        double vx = 0, vy = 0, vz = 0;
+        if (pts.Length >= 3)
+        {
+            var p0 = pts[0];
+            for (int i = 1; i < pts.Length - 1; i++)
+            {
+                double ax = pts[i][0] - p0[0], ay = pts[i][1] - p0[1], az = pts[i][2] - p0[2];
+                double bx = pts[i + 1][0] - p0[0], by = pts[i + 1][1] - p0[1], bz = pts[i + 1][2] - p0[2];
+                vx += 0.5 * (ay * bz - az * by);
+                vy += 0.5 * (az * bx - ax * bz);
+                vz += 0.5 * (ax * by - ay * bx);
+            }
+        }
+        return ([vx, vy, vz], Math.Sqrt(vx * vx + vy * vy + vz * vz));
+    }
+
+    static (double Thickness, double UnitWeight)? ReadAreaSelfWeightProps(CsiBridgeCom com, string propName)
+    {
+        if (string.IsNullOrWhiteSpace(propName)) return null;
+        string? mat = null;
+        double thk = 0;
+        foreach (var method in new[] { "PropArea.GetShell_1", "PropArea.GetSlab", "PropArea.GetWall" })
+        {
+            try
+            {
+                var o = com.Checked(method, new object?[] { propName }).Outputs;
+                mat = o.GetValueOrDefault("MatProp")?.ToString();
+                if (o.GetValueOrDefault("Thickness") is object t) thk = Convert.ToDouble(t);
+                if (!string.IsNullOrWhiteSpace(mat) && thk > 0) break;
+            }
+            catch { }
+        }
+        if (string.IsNullOrWhiteSpace(mat) || thk <= 0) return null;
+        var wObj = com.Checked("PropMaterial.GetWeightAndMass", new object?[] { mat }).Outputs.GetValueOrDefault("W");
+        double w = StructuralTools.Coordinate(wObj);
+        return w > 0 ? (thk, w) : null;
     }
 
     internal static object Compare(JsonObject a, bool results)
@@ -433,7 +644,8 @@ internal static class RevisionTools
         static Dictionary<string, JsonObject> Reactions(JsonNode? verifyData)
         {
             var dict = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
-            foreach (var r in verifyData?["base_reactions"]?.AsArray() ?? [])
+            var list = (verifyData?["rows"] ?? verifyData?["base_reactions"])?.AsArray() ?? [];
+            foreach (var r in list)
                 if (r is JsonObject o && o["LoadCase"]?.ToString() is string lc)
                     dict[$"{lc}|{o["StepType"]}|{o["StepNum"]}"] = o;
             return dict;

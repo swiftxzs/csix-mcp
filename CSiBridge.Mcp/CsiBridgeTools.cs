@@ -32,14 +32,19 @@ public static class CsiBridgeTools
     public static void RegisterAll(McpServer server, CsiBridgeCom com, CsiDocs docs)
     {
         var prod = com.ProductCfg;
+        bool unified = com.UnifiedMode;
         StructuralTools.Register(server, com);
         NativeEvidence.Register(server, com);
         ResultControls.Register(server, com);
         RevisionTools.Register(server, com);
-        EngineeringReport.Register(server, com.ProductCfg.Key);
-        var designKinds = prod.DesignKinds;
+        EngineeringReport.Register(server, () => com.ProductCfg.Key);
+        var designKinds = unified
+            ? ProductConfig.All.SelectMany(p => p.DesignKinds).GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Value, StringComparer.OrdinalIgnoreCase)
+            : prod.DesignKinds;
         var resultAliases = new Dictionary<string, string>(CommonResultAliases, StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in prod.ExtraResultAliases) resultAliases[kv.Key] = kv.Value;
+        foreach (var cfg in unified ? ProductConfig.All : [prod])
+            foreach (var kv in cfg.ExtraResultAliases) resultAliases[kv.Key] = kv.Value;
 
         var outDir = Environment.GetEnvironmentVariable("CSI_MCP_OUT")
             ?? Path.Combine(Path.GetTempPath(), $"{prod.Key}-mcp");
@@ -70,27 +75,35 @@ public static class CsiBridgeTools
         }
 
         // 1. Connection & Lifecycle
+        var connectProps = new Dictionary<string, JsonObject>
+        {
+            ["mode"] = Str("attach or start", ["attach", "start"], "attach"),
+            ["pid"] = Int("Optional process ID for attach"),
+            ["program_path"] = Str($"Optional path to {(unified ? "CSI product" : com.ProductCfg.ProcessName)}.exe for start"),
+            ["visible"] = Bool($"Whether the {(unified ? "CSI application" : com.Product)} window is visible on start", true),
+            ["units"] = Str("Initial units when starting (e.g. kN_m_C, kip_ft_F)", null, "kN_m_C")
+        };
+        if (unified)
+            connectProps["product"] = Str("CSI product to connect to (csibridge, sap2000, etabs)", ["csibridge", "sap2000", "etabs"]);
         server.AddTool(new McpToolDef
         {
             Name = "connect",
             Toolset = "core",
             ReadOnly = true,
-            Description = $"Connect to {com.Product}. Mode 'attach' prefers its active plugin, with COM fallback. " +
+            Description = $"Connect to {(unified ? "CSiBridge, SAP2000 or ETABS" : com.Product)}. Mode 'attach' prefers its active plugin, with COM fallback. " +
                           "Specify pid to choose an instance. Mode 'start' launches a new instance via COM. Returns status.",
-            InputSchema = SchemaBuilder.Object(new()
+            InputSchema = SchemaBuilder.Object(connectProps),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
             {
-                ["mode"] = Str("attach or start", ["attach", "start"], "attach"),
-                ["pid"] = Int("Optional process ID for attach"),
-                ["program_path"] = Str($"Optional path to {com.ProductCfg.ProcessName}.exe for start"),
-                ["visible"] = Bool("Whether the CSiBridge window is visible on start", true),
-                ["units"] = Str("Initial units when starting (e.g. kN_m_C, kip_ft_F)", null, "kN_m_C")
-            }),
-            Handler = args => com.Sta.RunAsync<object?>(() => com.Connect(
-                GetStr(args, "mode", "attach"),
-                GetIntOpt(args, "pid"),
-                GetStrOpt(args, "program_path"),
-                GetBool(args, "visible", true),
-                GetStr(args, "units", "kN_m_C")))
+                if (GetStrOpt(args, "product") is string pName)
+                    com.SwitchProduct(ProductConfig.Resolve(pName));
+                return com.Connect(
+                    GetStr(args, "mode", "attach"),
+                    GetIntOpt(args, "pid"),
+                    GetStrOpt(args, "program_path"),
+                    GetBool(args, "visible", true),
+                    GetStr(args, "units", "kN_m_C"));
+            })
         });
 
         server.AddTool(new McpToolDef
@@ -128,7 +141,7 @@ public static class CsiBridgeTools
                 // A brand-new ETABS process can still have its default imperial database
                 // despite metric display units. Initialize only on confirmed replacement
                 // of an unsaved, gateway-started session, never on an attached model.
-                if (prod.IsEtabs && com.Status() is var current && current["started_here"] is true &&
+                if (com.ProductCfg.IsEtabs && com.Status() is var current && current["started_here"] is true &&
                     string.IsNullOrWhiteSpace((string?)current["model_file"]))
                 {
                     var units = (string?)current["present_units"] ?? throw new CsiError("Unknown startup units");
@@ -142,7 +155,7 @@ public static class CsiBridgeTools
         });
 
         var blankSchema = SchemaBuilder.Object(new() { ["units"] = Str("Units code", null, "kN_m_C") });
-        if (prod.IsEtabs) blankSchema["properties"]!["grid"] = SchemaBuilder.Object(new()
+        if (prod.IsEtabs || unified) blankSchema["properties"]!["grid"] = SchemaBuilder.Object(new()
         {
             ["NumberStorys"] = Int("Story count"), ["TypicalStoryHeight"] = Num("Typical story height"),
             ["BottomStoryHeight"] = Num("Bottom story height"), ["NumberLinesX"] = Int("X grid lines"),
@@ -166,7 +179,7 @@ public static class CsiBridgeTools
             })
         });
 
-        if (prod.IsBridge)
+        if (prod.IsBridge || unified)
         server.AddTool(new McpToolDef
         {
             Name = "new_bridge_model",
@@ -222,7 +235,7 @@ public static class CsiBridgeTools
                 com.Checked("File.Save", new Dictionary<string, object?> { ["FileName"] = path });
                 var saved = new Dictionary<string, object?> { ["saved"] = path };
                 com.SavedAnalysis = null;
-                if (prod.IsBridge && com.AnalyzedRevision == com.ModelRevision)
+                if (com.ProductCfg.IsBridge && com.AnalyzedRevision == com.ModelRevision)
                 {
                     try { com.SavedAnalysis = new(path, BridgeEvidence.Inventory(path)); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CsiError)
@@ -264,7 +277,7 @@ public static class CsiBridgeTools
         });
 
         // 2. CSiBridge Parametric Bridge Modeler Tools (CSiBridge only)
-        if (prod.IsBridge)
+        if (prod.IsBridge || unified)
         {
         server.AddTool(new McpToolDef
         {
@@ -521,7 +534,7 @@ public static class CsiBridgeTools
         } // end IsBridge
 
         // ETABS-specific Stories Tool
-        if (prod.IsEtabs)
+        if (prod.IsEtabs || unified)
         {
             server.AddTool(new McpToolDef
             {
@@ -638,7 +651,9 @@ public static class CsiBridgeTools
 
                 var sw = Stopwatch.StartNew();
                 com.SavedAnalysis = null;
+                McpServer.ReportProgress(1, 2, $"Running {com.Product} analysis ({selected.Count} cases)...");
                 com.Checked("Analyze.RunAnalysis");
+                McpServer.ReportProgress(2, 2, $"Analysis finished in {sw.Elapsed.TotalSeconds:F1}s");
                 sw.Stop();
                 com.InvalidateMetadataCache();
 
@@ -679,8 +694,8 @@ public static class CsiBridgeTools
             Handler = args => com.Sta.RunAsync<object?>(() =>
             {
                 var kind = RequireStr(args, "kind");
-                if (!designKinds.TryGetValue(kind, out var spec))
-                    throw new CsiError($"Unknown design kind {kind}, use one of [{string.Join(", ", designKinds.Keys)}]");
+                if (!com.ProductCfg.DesignKinds.TryGetValue(kind, out var spec))
+                    throw new CsiError($"Unknown design kind '{kind}' for {com.Product}, use one of [{string.Join(", ", com.ProductCfg.DesignKinds.Keys)}]");
 
                 com.Checked($"{spec.Obj}.{spec.StartMethod}");
                 var outDict = com.Invoke("DatabaseTables.GetAvailableTables").Outputs;
@@ -690,7 +705,7 @@ public static class CsiBridgeTools
             })
         });
 
-        if (prod.IsBridge)
+        if (prod.IsBridge || unified)
         server.AddTool(new McpToolDef
         {
             Name = "bridge_design_codes",
@@ -1131,7 +1146,7 @@ public static class CsiBridgeTools
             })
         });
 
-        if (prod.IsBridge)
+        if (prod.IsBridge || unified)
         server.AddTool(new McpToolDef
         {
             Name = "get_bridge_super_cut_results",
@@ -1217,7 +1232,7 @@ public static class CsiBridgeTools
             })
         });
 
-        if (prod.IsBridge)
+        if (prod.IsBridge || unified)
         server.AddTool(new McpToolDef
         {
             Name = "get_bridge_substructure_results",

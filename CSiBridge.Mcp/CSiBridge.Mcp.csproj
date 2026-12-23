@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>csix</AssemblyName>
     <RootNamespace>CSiBridge.Mcp</RootNamespace>
-    <Version>3.1.0</Version>
+    <Version>3.2.0</Version>
     <Description>csix — Unified C# (.NET 10) MCP &amp; CLI gateway for CSiBridge, SAP2000, and ETABS (CSI OAPI)</Description>
     <!-- Reflection & COM interop require trimming to stay disabled; enable ReadyToRun on publish -->
     <PublishTrimmed>false</PublishTrimmed>

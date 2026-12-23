@@ -98,6 +98,13 @@ if (args is ["--review" or "--capture", var reviewProduct])
     return;
 }
 
+if (args is ["--live-v32", var target])
+{
+    await ReviewChecks.LiveV32(target);
+    Console.WriteLine($"--live-v32 {target} passed.");
+    return;
+}
+
 if (args is ["--bridge-stations", var designed])
 {
     await BridgeScopeChecks.Inspect(designed);

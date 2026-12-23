@@ -49,6 +49,7 @@ internal sealed class PipeFrames(Stream stream)
 
 internal sealed class PipeSession(string product, string token)
 {
+    private readonly object gate = new();
     private readonly HashSet<string> ids = new();
     private readonly Queue<string> recent = new();
     internal bool Accept(System.Text.Json.Nodes.JsonObject request)
@@ -58,9 +59,13 @@ internal sealed class PipeSession(string product, string token)
             (string?)request["op"] != "invoke" || id == null || !Guid.TryParseExact(id, "N", out _) ||
             !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
                 System.Text.Encoding.UTF8.GetBytes((string?)request["token"] ?? ""),
-                System.Text.Encoding.UTF8.GetBytes(token)) || !ids.Add(id)) return false;
-        recent.Enqueue(id);
-        if (recent.Count > 4096) ids.Remove(recent.Dequeue());
-        return true;
+                System.Text.Encoding.UTF8.GetBytes(token))) return false;
+        lock (gate)
+        {
+            if (!ids.Add(id)) return false;
+            recent.Enqueue(id);
+            if (recent.Count > 4096) ids.Remove(recent.Dequeue());
+            return true;
+        }
     }
 }

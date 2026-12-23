@@ -165,6 +165,17 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v3.2.0 Overlays, ETABS GPU capture, full live equilibrium, multi-sheet reports and unified mode
+
+[Review the changes since v3.1.0](https://github.com/swiftxzs/csix-mcp/compare/v3.1.0...v3.2.0).
+
+- **ETABS GPU viewport capture.** `capture_model_view` now falls back to Windows Graphics Capture (`WindowsGraphicsCapture`) without reading desktop pixels, capturing ETABS 22.7's hardware-accelerated 3D/plan views cleanly (`1200x651` verified live).
+- **Post-processing overlays in `render_frame_view`.** Pass `overlay` (`deformed`, `M3`, `V2`, `P`, or `utilization`) with `case` and optional `scale` to render deformed shapes, bending/shear/axial diagrams or utilization heatmaps in both SVG and PNG (`include_image: true`).
+- **Complete live equilibrium.** `check_equilibrium` with `from_model: true` now integrates joint forces, frame distributed/point loads, area uniform loads, and frame + area self-weight (verified to `< 10⁻¹¹ kN` residual live on SAP2000 27 and ETABS 22.7).
+- **Rich multi-sheet Excel & HTML reports.** `review_model` now writes genuine numeric Excel cells (`t="n"`), splits workbooks into `Summary`, `Quantities`, `Reactions` and `Extremes` tabs, and embeds an inline SVG model preview with outcome badges in `review.html`.
+- **Unified single-server mode (`--product all` / `install.ps1 -Unified`).** Run one gateway process across CSiBridge, SAP2000 and ETABS (`127` full / `18` compact tools) without duplicating shared schemas.
+- **Multi-client plugin pipe & visible-session recovery.** In-process plugins now serve up to 4 concurrent local pipe clients simultaneously (verified live on CSiBridge 27), `RegistrationGuard` now protects plugin registrations on both visible and hidden gateway-started CSI sessions (verified live on SAP2000 27 and ETABS 22.7), `configuration_doctor` inspects all discovered CSI major versions, and MCP progress notifications now stream during `run_analysis`, `run_bridge_design_batches`, `audit_structural_model` and `material_takeoff`.
+
 ## v3.1.0 Compact profile, MCP images, live screening and dynamic CSI discovery
 
 [Review the changes since v3.0.1](https://github.com/swiftxzs/csix-mcp/compare/v3.0.1...v3.1.0).
@@ -382,7 +393,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `3.1.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `3.2.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop a plugin entry. From v3.0.1 the gateway also restores it when CSI cleared the `m_found` flag on an earlier exit. The doctor ignores that flag because the plugin still loads. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 

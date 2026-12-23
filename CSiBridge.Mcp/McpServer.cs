@@ -81,6 +81,12 @@ public sealed class McpServer
         return sink is null ? Task.CompletedTask : sink(progress, total, message);
     }
 
+    internal static void ReportProgress(double progress, double? total = null, string? message = null)
+    {
+        var sink = CurrentProgress.Value;
+        if (sink is not null) _ = sink(progress, total, message);
+    }
+
     internal void SetNotificationSink(Func<string, Task>? sink) => _notificationSink = sink;
 
     private static readonly JsonSerializerOptions JsonOpts = new()

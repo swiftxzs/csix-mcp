@@ -22,6 +22,7 @@ Save your work and close the clients and CSI applications you want to update. Op
 | `-NoToast` | Hide activity notifications. |
 | `-BridgeLongRun` | Increase CSiBridge deadlines for long batch jobs. See [long-running designs](#long-running-csibridge-designs). |
 | `-SkipPlugins` | Configure the clients without changing CSI plugin registrations. Existing registrations remain in place. |
+| `-Unified` | Configure a single `csi-all` server (`--product all`) instead of separate per-product entries, cutting duplicate schemas and running processes. |
 | `-PruneOldVersions` | Remove older `v*` sibling folders that are not referenced by any client config, CSI plugin settings or running `csix.exe`. Honors `-WhatIf`. |
 | `-WhatIf` | Preview target paths and products without writing any files. |
 

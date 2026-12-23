@@ -19,7 +19,7 @@ internal static class NativeEvidence
                 Handler=a=>c.Sta.RunAsync<object?>(()=>Read(c,terms,a))
             });
         }
-        if (c.ProductCfg.IsBridge)
+        if (c.ProductCfg.IsBridge || c.UnifiedMode)
         {
             foreach(var tool in new[]{"get_bridge_design_status","get_bridge_design_diagnostics"})
                 server.AddTool(new McpToolDef {
@@ -61,7 +61,7 @@ internal static class NativeEvidence
             Tables("inspect_moving_loads","Moving Load","Vehicle","Lane Definition","Lane Centerline");
             Tables("inspect_prestress","Tendon","Prestress");
         }
-        else if(c.ProductCfg.IsEtabs)
+        if (c.ProductCfg.IsEtabs || c.UnifiedMode)
         {
             StoryAudit.Register(server,c);
             Tables("get_story_drifts","Story Drifts","Story Max Over Avg Drifts");
@@ -72,7 +72,7 @@ internal static class NativeEvidence
             Tables("get_pier_spandrel_results","Pier Design","Spandrel Design");
             Tables("get_modal_mass_participation","Modal Participating Mass Ratios");
         }
-        else
+        if (c.ProductCfg.IsSap2000 || c.UnifiedMode)
         {
             StructuralTools.RegisterGeneration(server,c);
             SapDiagnostics.Register(server,c);

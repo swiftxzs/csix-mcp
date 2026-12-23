@@ -28,7 +28,7 @@ public static class RvtStyleTools
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["detail"] = Str("Summary bypasses the STA for watchdog checks", ["summary", "full"], "full"),
-                ["check_updates"] = Bool("Check GitHub Releases for a newer version of csibridge-mcp (read-only, cached 12h)", false)
+                ["check_updates"] = Bool("Check GitHub Releases for a newer version of csix-mcp (read-only, cached 12h)", false)
             }),
             Handler = async args =>
             {
@@ -68,7 +68,7 @@ public static class RvtStyleTools
             Toolset = "meta",
             ReadOnly = true,
             Idempotent = true,
-            Description = "List running CSiBridge Windows instances with target_id, PID, window title, start time, and executable path.",
+            Description = "List running CSI Windows instances (CSiBridge, SAP2000, ETABS) with target_id, PID, window title, start time, and executable path.",
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => Task.FromResult<object?>(new Dictionary<string, object?>
             {
@@ -76,26 +76,44 @@ public static class RvtStyleTools
             })
         });
 
+        var switchProps = new Dictionary<string, JsonObject>
+        {
+            ["pid"] = Int($"Target {(com.UnifiedMode ? "CSI" : com.Product)} process ID (omit to attach to active instance)"),
+            ["expected_model"] = Str($"Optional expected full {(com.UnifiedMode ? "model" : com.FileExt)} path; fails if active model differs"),
+            ["verify"] = Bool("False restricts the target to inspection until verified with switch_target", true),
+            ["rebind"] = Bool("Explicitly accept switching from an already-pinned instance or model", false)
+        };
+        if (com.UnifiedMode)
+            switchProps["product"] = Str("Optional CSI product (auto-detected from PID if omitted)", ["csibridge", "sap2000", "etabs"]);
         server.AddTool(new McpToolDef
         {
             Name = "switch_target",
             Toolset = "meta",
             ReadOnly = true,
-            Description = "Bind this MCP server to a specific running CSiBridge instance by PID and pin its active model path. " +
+            Description = $"Bind this MCP server to a specific running {(com.UnifiedMode ? "CSI" : com.Product)} instance by PID and pin its active model path. " +
                           "Changing from an already-pinned instance or model requires rebind=true.",
-            InputSchema = SchemaBuilder.Object(new()
+            InputSchema = SchemaBuilder.Object(switchProps),
+            Handler = args => com.Sta.RunAsync<object?>(() =>
             {
-                ["pid"] = Int("Target CSiBridge process ID (omit to attach to active instance)"),
-                ["expected_model"] = Str("Optional expected full .bdb model path; fails if active model differs"),
-                ["verify"] = Bool("False restricts the target to inspection until verified with switch_target", true),
-                ["rebind"] = Bool("Explicitly accept switching from an already-pinned instance or model", false)
-            }),
-            Handler = args => com.Sta.RunAsync<object?>(() => safety.SwitchTarget(
-                com,
-                GetIntOpt(args, "pid"),
-                GetStrOpt(args, "expected_model"),
-                GetBool(args, "verify", true),
-                GetBool(args, "rebind", false)))
+                var pid = GetIntOpt(args, "pid");
+                var rebind = GetBool(args, "rebind", false);
+                if (com.UnifiedMode)
+                {
+                    ProductConfig? wanted = GetStrOpt(args, "product") is string pName ? ProductConfig.Resolve(pName) : null;
+                    if (wanted is null && pid.HasValue)
+                    {
+                        var match = TargetSafety.ListAvailableTargets().FirstOrDefault(t => t.GetValueOrDefault("pid") is int id && id == pid.Value);
+                        if (match?.GetValueOrDefault("product")?.ToString() is string disp) wanted = ProductConfig.Resolve(disp);
+                    }
+                    if (wanted is not null) com.SwitchProduct(wanted, disconnectIfConnected: rebind);
+                }
+                return safety.SwitchTarget(
+                    com,
+                    pid,
+                    GetStrOpt(args, "expected_model"),
+                    GetBool(args, "verify", true),
+                    rebind);
+            })
         });
 
         server.AddTool(new McpToolDef
@@ -104,7 +122,7 @@ public static class RvtStyleTools
             Toolset = "meta",
             ReadOnly = true,
             Idempotent = true,
-            Description = "Inspect the current pinned CSiBridge PID, pinned model path, active model path, and whether the pin still matches.",
+            Description = $"Inspect the current pinned {com.Product} PID, pinned model path, active model path, and whether the pin still matches.",
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => com.Sta.RunAsync<object?>(() => safety.GetCurrentTarget(com))
         });
@@ -115,7 +133,7 @@ public static class RvtStyleTools
             Name = "save_checkpoint",
             Toolset = "checkpoints",
             ReadOnly = false,
-            Description = "Save a timestamped local .bdb checkpoint snapshot of the active CSiBridge model before major edits.",
+            Description = $"Save a timestamped local {com.FileExt} checkpoint snapshot of the active {com.Product} model before major edits.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["label"] = Str("Short checkpoint label (e.g. 'before-girder-resize')", null, "checkpoint"),
@@ -132,7 +150,7 @@ public static class RvtStyleTools
             Name = "manage_checkpoints",
             Toolset = "checkpoints",
             ReadOnly = false,
-            Description = "List, restore, delete, or prune local .bdb checkpoints for the active CSiBridge model.",
+            Description = $"List, restore, delete, or prune local {com.FileExt} checkpoints for the active {com.Product} model.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["action"] = Str("Checkpoint action", ["list", "restore", "delete", "prune"], "list"),
@@ -286,7 +304,7 @@ public static class RvtStyleTools
             {
                 var st = com.Status();
                 if (st["connected"] is not true)
-                    throw new CsiError("Not connected to CSiBridge : call connect first", CsiErrorCode.CONNECTION_LOST);
+                    throw new CsiError($"Not connected to {com.Product} : call connect first", CsiErrorCode.CONNECTION_LOST);
 
                 var statusOut = com.Checked("Analyze.GetCaseStatus").Outputs;
                 Verification.Cases(statusOut);
@@ -374,7 +392,7 @@ public static class RvtStyleTools
             Toolset = "audit",
             ReadOnly = true,
             Idempotent = true,
-            Description = "Capture a lightweight structural fingerprint of the current CSiBridge model before edits so diff_model_state can report exact before/after changes.",
+            Description = $"Capture a lightweight structural fingerprint of the current {com.Product} model before edits so diff_model_state can report exact before/after changes.",
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => com.Sta.RunAsync<object?>(() =>
             {
@@ -390,7 +408,7 @@ public static class RvtStyleTools
             Toolset = "audit",
             ReadOnly = true,
             Idempotent = true,
-            Description = "Compare current CSiBridge model state against the last snapshot_model_state and return exact added/removed/changed components and revalidation requirements.",
+            Description = $"Compare current {com.Product} model state against the last snapshot_model_state and return exact added/removed/changed components and revalidation requirements.",
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => com.Sta.RunAsync<object?>(() =>
             {
@@ -448,14 +466,14 @@ public static class RvtStyleTools
             Toolset = "audit",
             ReadOnly = true,
             Idempotent = true,
-            Description = "Comprehensive CSiBridge model health audit: lock state, bridge objects with pending updates, locked bridge objects, " +
-                          "unanalyzed/failed load cases, active bridge design codes, and element/component counts.",
+            Description = $"Comprehensive {com.Product} model health audit: lock state, pending updates, " +
+                          "unanalyzed/failed load cases, active design codes, and element/component counts.",
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => com.Sta.RunAsync<object?>(() =>
             {
                 var status = com.Status();
                 if (status["connected"] is not true)
-                    throw new CsiError("Not connected to CSiBridge : call connect first");
+                    throw new CsiError($"Not connected to {com.Product} : call connect first");
 
                 var warnings = new List<string>();
                 var pending = com.ProductCfg.IsBridge ? Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges") : [];
@@ -601,7 +619,7 @@ public static class RvtStyleTools
             Name = "record_change",
             Toolset = "audit",
             ReadOnly = false,
-            Description = "Append an explicit entry to the local CSiBridge MCP change ledger (changes.jsonl) for traceability.",
+            Description = $"Append an explicit entry to the local {com.Product} MCP change ledger (changes.jsonl) for traceability.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["category"] = Str("Change category (e.g. 'geometry', 'loads', 'sections', 'design')"),
@@ -660,7 +678,7 @@ public static class RvtStyleTools
                 ["plan_only"] = Bool("Validate all steps without execution"),
                 ["steps"] = ArrayOf("object", "Ordered list of {tool: string, args: object} steps"),
                 ["stop_on_error"] = Bool("False permits independent reads after read errors. Failed prerequisites and writes always stop.", true),
-                ["checkpoint_before"] = Bool("Save a local .bdb checkpoint before running the batch", false),
+                ["checkpoint_before"] = Bool($"Save a local {com.FileExt} checkpoint before running the batch", false),
                 ["checkpoint_label"] = Str("Optional checkpoint label", null, "before_batch")
             }, ["steps"]),
             Handler = async args =>
@@ -696,7 +714,7 @@ public static class RvtStyleTools
             Name = "report_task_result",
             Toolset = "reports",
             ReadOnly = true,
-            Description = "Save a structured Markdown engineering report for a completed, failed, or cancelled CSiBridge job. Local file only; never modifies any model.",
+            Description = $"Save a structured Markdown engineering report for a completed, failed, or cancelled {com.Product} job. Local file only; never modifies any model.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["task_id"] = Str("Unique job identifier (resending replaces that report)"),
@@ -722,7 +740,7 @@ public static class RvtStyleTools
             Toolset = "reports",
             ReadOnly = true,
             Idempotent = true,
-            Description = "List previously saved CSiBridge task reports.",
+            Description = $"List previously saved {com.Product} task reports.",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["limit"] = Int("Maximum reports to return", 20)
@@ -739,7 +757,7 @@ public static class RvtStyleTools
             Name = "save_baked_tool",
             Toolset = "toolbaker",
             ReadOnly = false,
-            Description = "Save a reusable parameterized CSiBridge workflow (steps of {tool, args, continue_on_error} with {{param}} placeholders).",
+            Description = $"Save a reusable parameterized {com.Product} workflow (steps of {{tool, args, continue_on_error}} with {{{{param}}}} placeholders).",
             InputSchema = SchemaBuilder.Object(new()
             {
                 ["name"] = Str("Unique baked tool name (letters, digits, - or _)"),
@@ -776,7 +794,7 @@ public static class RvtStyleTools
             Toolset = "toolbaker",
             ReadOnly = true,
             Idempotent = true,
-            Description = "List all saved personal CSiBridge baked tools.",
+            Description = $"List all saved personal {com.Product} baked tools.",
             InputSchema = SchemaBuilder.Object(),
             Handler = _ => Task.FromResult<object?>(new Dictionary<string, object?>
             {
