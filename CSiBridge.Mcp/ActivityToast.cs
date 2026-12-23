@@ -45,12 +45,29 @@ public sealed class ActivityToast : IDisposable
         _ready.Wait(TimeSpan.FromSeconds(2));
     }
 
+    private long _lastProgressTick;
+
     public void NotifyStart(string toolName, string? detail = null)
     {
         if (!_enabled || _form is null || _form.IsDisposed) return;
+        Interlocked.Exchange(ref _lastProgressTick, 0);
         try
         {
             _form.BeginInvoke(() => _form.ShowActivity(toolName, detail ?? "Executing...", ToastState.Running));
+        }
+        catch { }
+    }
+
+    public void NotifyProgress(string toolName, string detail)
+    {
+        if (!_enabled || _form is null || _form.IsDisposed || string.IsNullOrWhiteSpace(detail)) return;
+        long now = Environment.TickCount64;
+        long prev = Interlocked.Read(ref _lastProgressTick);
+        if (now - prev < 150) return;
+        Interlocked.Exchange(ref _lastProgressTick, now);
+        try
+        {
+            _form.BeginInvoke(() => _form.ShowActivity(toolName, detail, ToastState.Running));
         }
         catch { }
     }
@@ -134,7 +151,7 @@ public sealed class ActivityToast : IDisposable
                 Size = new Size(328, 18),
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(148, 163, 184),
-                Text = "CSiBridge MCP"
+                Text = $"{productName} MCP"
             };
 
             _toolLabel = new Label

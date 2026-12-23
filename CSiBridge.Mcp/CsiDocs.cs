@@ -29,11 +29,13 @@ public sealed class CsiDocs
 {
     private readonly string _installDir;
     private readonly ProductConfig _product;
+    private readonly string _cacheRoot;
     private readonly string _cacheDir;
     private readonly string _docsDir;
     private readonly string _indexPath;
     private Dictionary<string, DocEntry>? _index;
     private readonly object _lock = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CsiDocs> _siblings = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -48,9 +50,17 @@ public sealed class CsiDocs
     {
         _installDir = installDir;
         _product = product;
+        _cacheRoot = cacheRoot;
         _cacheDir = System.IO.Path.Combine(cacheRoot, $"{_product.Key}-mcp-cs");
         _docsDir = System.IO.Path.Combine(_cacheDir, "docs");
         _indexPath = System.IO.Path.Combine(_cacheDir, "index.json");
+    }
+
+    internal CsiDocs ForProduct(string installDir, ProductConfig product)
+    {
+        if (product.Key == _product.Key && string.Equals(installDir, _installDir, StringComparison.OrdinalIgnoreCase))
+            return this;
+        return _siblings.GetOrAdd($"{product.Key}|{installDir}", _ => new CsiDocs(installDir, product, _cacheRoot));
     }
 
     private sealed class ChmMeta

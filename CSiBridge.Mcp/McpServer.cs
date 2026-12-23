@@ -475,11 +475,16 @@ public sealed class McpServer
             var result = await StaExecutor.WithDeadlineAsync(async () =>
             {
                 if (tracking != null) BridgeJob.Current.Value = tracking;
-                if (progressToken is not null && _notificationSink is not null)
+                if ((progressToken is not null && _notificationSink is not null) || _toast is not null)
                 {
                     var sink = _notificationSink;
+                    var toast = _toast;
+                    var activeTool = toolName;
                     CurrentProgress.Value = (progress, total, message) =>
                     {
+                        if (!string.IsNullOrEmpty(message))
+                            toast?.NotifyProgress(activeTool, total is > 0 ? $"[{progress:G4}/{total.Value:G4}] {message}" : message);
+                        if (progressToken is null || sink is null) return Task.CompletedTask;
                         var p = new JsonObject { ["progressToken"] = progressToken.DeepClone(), ["progress"] = progress };
                         if (total.HasValue) p["total"] = total.Value;
                         if (!string.IsNullOrEmpty(message)) p["message"] = message;
