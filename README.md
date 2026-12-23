@@ -165,6 +165,16 @@ When you are ready, open a **copy** of a model in the matching CSI application. 
 
 If the client cannot see the tools, [check the server entries](docs/setup.md#verify-without-starting-csi). If you move the extracted folder, rerun the installer from its new location.
 
+## v3.1.0 Compact profile, MCP images, live screening and dynamic CSI discovery
+
+[Review the changes since v3.0.1](https://github.com/swiftxzs/csix-mcp/compare/v3.0.1...v3.1.0).
+
+- **Compact profile (`--profile compact`).** Exposes 18 daily-driver tools (~76–81% fewer schema characters than `full`) for lower prompt overhead in Codex and Claude Code.
+- **MCP progress, cancellation and native image blocks.** Honors `notifications/cancelled`, emits `notifications/progress` during `review_model`, uses product-specific error hints and returns base64 PNG MCP `image` blocks when `include_image: true` is passed to `render_frame_view` or `capture_model_view`.
+- **Scaled-up `render_frame_view`.** Supports up to 2,000 frames, `story`/`group`/`elevation` filters, optional area outlines (`include_areas: true`) and support symbols (`include_supports: true`).
+- **Engineering workflows.** `audit_story_results` adds opt-in `standard` (`ASCE7-22`, `EC8`) and `allowable_drift` screening with clause citations; `compare_models` / `compare_analysis_results` can diff two `review.json` files directly; `check_equilibrium` adds `from_model: true` for live global force checks.
+- **Dynamic CSI discovery & plugin tray UI.** `install.ps1`, `configuration_doctor` and `RegistrationGuard` now discover CSI major versions dynamically instead of hardcoding 27/22. Running plugins report `pluginVersion` and minimize to the system tray. `install.ps1 -PruneOldVersions` safely removes unused older version folders.
+
 ## v3.0.1 Plugin registration fix
 
 `configuration_doctor` no longer reports SAP2000 and ETABS plugins as unregistered after those programs close normally. The gateway also restores plugin entries that a hidden session removes after such an exit. [Review the changes since v3.0.0](https://github.com/swiftxzs/csix-mcp/compare/v3.0.0...v3.0.1).
@@ -228,7 +238,7 @@ For example, ask your client to find the minimum and maximum local U1 displaceme
 {"case":"HISTORY","joint":"2","component":"U1"}
 ```
 
-Replace the example names with your model?s case and joint IDs. Concurrent U3 values come from the same saved rows as the U1 extrema.
+Replace the example names with your model’s case and joint IDs. Concurrent U3 values come from the same saved rows as the U1 extrema.
 
 After analysis, use `get_buckling_factors` for signed factors by mode, `get_pushover_steps` for saved joint translations paired with global base reactions, or `get_time_history_envelope` for signed extrema and concurrent joint components. Each tool checks the case type and solver status. Save multiple steps for nonlinear static curves.
 
@@ -273,10 +283,10 @@ These audits run before analysis. They do not calculate effective prestress or v
 
 ## v2.6.1 staged construction checks
 
-Use `validate_staged_construction` before analysis to check visible construction stages and one bridge?s design dependencies. This read-only tool is available in the CSiBridge full, modeling, analysis and results profiles.
+Use `validate_staged_construction` before analysis to check visible construction stages and one bridge’s design dependencies. This read-only tool is available in the CSiBridge full, modeling, analysis and results profiles.
 
 1. Open the updated model and call `validate_staged_construction` with `{"name":"BOBJ1"}`. Replace `BOBJ1` with the exact bridge object name.
-2. Review `issues` and `warnings` alongside `checks_passed`. The tool checks stage order, inherited cases, group activation and removal, load pattern references and scale factors across the visible model. It also traces the selected bridge?s steel Mdnc and Mdc combinations to staged cases.
+2. Review `issues` and `warnings` alongside `checks_passed`. The tool checks stage order, inherited cases, group activation and removal, load pattern references and scale factors across the visible model. It also traces the selected bridge’s steel Mdnc and Mdc combinations to staged cases.
 3. Use `inspect_construction_stages` to review the referenced definitions and operation rows. Empty CSI placeholder rows now count as zero stages and zero operations in the validator.
 
 | Temporary CSiBridge model | Stages | Operations | Validation result |
@@ -372,7 +382,7 @@ The [live precast test](docs/verification.md#v242-live-batch-validation) reached
 2. Run `audit_bridge_demands` with `{"name":"BOBJ1"}`, substituting your bridge name. Review `issues` and `combination_cases`. Check existing assignments before regenerating defaults.
 3. After a successful analysis, run `validate_bridge_design` with the same name. If `can_proceed` is false, resolve the reported issues first. This check can stop a saved workflow. It does not run design or certify capacity.
 
-**Release checks.** The source projects for the gateway and all three plugins target `3.0.1`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
+**Release checks.** The source projects for the gateway and all three plugins target `3.1.0`. GitHub Actions now checks their versions and commit, then exercises the packaged installer and plugin settings in temporary profiles on both Windows PowerShell and PowerShell 7.
 
 **Plugin recovery.** Some hidden sessions can drop a plugin entry. From v3.0.1 the gateway also restores it when CSI cleared the `m_found` flag on an earlier exit. The doctor ignores that flag because the plugin still loads. After closing CSI, check `configuration_doctor` and use `.\install.ps1 -PluginsOnly -Product all` from the extracted release if needed. Add `-UnhidePlugins` to show hidden csix entries.
 
@@ -461,7 +471,7 @@ These are the versions used in earlier model tests. Other releases may expose di
 | ETABS 22 | `ETABS.Plugin.dll` | Tools → csix MCP |
 
 > [!IMPORTANT]
-> The v2.4.4 ZIP includes all three plugins built at v2.4.4. Registration adds a menu entry. To use it, launch the plugin from that menu and leave its host window open before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
+> Each release ZIP includes all three plugins built at the matching version. Registration adds a menu entry for any installed CSI major version with user settings. Launch the plugin from that menu (you can minimize its host window to the system tray) before attaching. See [live verification](docs/verification.md#live-checks-for-this-release) for the tested workflows.
 
 When you attach, csix tries the selected product’s active plugins until one responds, then falls back to COM if none respond. If several models are open, specify `pid` to restrict both routes to the same instance. Starting a new application always uses COM.
 
@@ -474,7 +484,7 @@ Check `transport` in the connection response for `in-process-pipe` or `out-of-pr
 | Gateway | `csix.exe` runs on Windows x64 using C# and .NET 10. One installation serves all three products. |
 | Client connection | Each configured entry starts a local process. MCP requests and replies use JSON-RPC over standard input and output (stdio). No server port is needed. |
 | CSI connection | Each optional .NET 8 plugin communicates with the gateway over a local, token-authenticated named pipe specific to the product and process ID. |
-| Access | Six [profiles](docs/setup.md#choose-a-profile) select tools. `-ReadOnly` filters out write-capable tools. `-NoToast` hides desktop notifications. |
+| Access | Seven [profiles](docs/setup.md#choose-a-profile) (including low-token `compact`) select tools. `-ReadOnly` filters out write-capable tools. `-NoToast` hides desktop notifications. |
 | Limits | The gateway defaults to 300 seconds per tool and a response budget of 120,000 characters. Use table filters or CSV export for large datasets. |
 | Results | Check the current model units. Modal periods are in seconds, frequencies in hertz and cumulative mass ratios are fractions. |
 | Privacy | The gateway checks GitHub for release updates. Your chat client determines which model data reaches its AI provider. Review its settings before using confidential files. |

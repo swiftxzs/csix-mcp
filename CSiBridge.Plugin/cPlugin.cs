@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -61,6 +62,9 @@ internal sealed class PluginHostForm : Form
     private readonly string _discoveryPath;
     private readonly CancellationTokenSource _cts = new();
     private readonly ListBox _logList;
+    private readonly Label _statusLabel;
+    private readonly NotifyIcon _trayIcon;
+    private static readonly string PluginVersion = typeof(cPlugin).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     private int _callCount;
 
     public PluginHostForm(cSapModel sapModel, cPluginCallback callback)
@@ -78,18 +82,26 @@ internal sealed class PluginHostForm : Form
         Directory.CreateDirectory(instancesDir);
         _discoveryPath = Path.Combine(instancesDir, PluginEndpoint.FileName(HostProduct.Key, pid));
 
-        Text = $"{HostProduct.Name} MCP Host (PID {pid})";
-        Width = 520;
-        Height = 320;
+        Text = $"{HostProduct.Name} MCP Host v{PluginVersion} (PID {pid})";
+        Width = 540;
+        Height = 330;
         StartPosition = FormStartPosition.CenterScreen;
         TopMost = false;
 
         var header = new Label
         {
             Dock = DockStyle.Top,
-            Height = 42,
+            Height = 44,
             Padding = new Padding(8, 6, 8, 4),
-            Text = $"Listening on \\\\.\\pipe\\{_pipeName} (token-authenticated, local only)\nClose this window to stop the in-process MCP host."
+            Text = $"Listening on \\\\.\\pipe\\{_pipeName} (token-authenticated, local only)\nMinimize to hide in the system tray. Close this window to stop the host."
+        };
+
+        _statusLabel = new Label
+        {
+            Dock = DockStyle.Bottom,
+            Height = 24,
+            Padding = new Padding(8, 3, 8, 3),
+            Text = "Status: Waiting for gateway connection | Calls: 0"
         };
 
         _logList = new ListBox
@@ -99,13 +111,53 @@ internal sealed class PluginHostForm : Form
         };
 
         Controls.Add(_logList);
+        Controls.Add(_statusLabel);
         Controls.Add(header);
+
+        var trayMenu = new ContextMenuStrip();
+        trayMenu.Items.Add("Show window", null, (_, _) => RestoreFromTray());
+        trayMenu.Items.Add("Stop MCP host", null, (_, _) => Close());
+        _trayIcon = new NotifyIcon
+        {
+            Icon = SystemIcons.Application,
+            Text = $"{HostProduct.Name} MCP Host (PID {pid})",
+            ContextMenuStrip = trayMenu,
+            Visible = false
+        };
+        _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+        Resize += (_, _) =>
+        {
+            if (WindowState == FormWindowState.Minimized && Visible)
+            {
+                _trayIcon.Visible = true;
+                ShowInTaskbar = false;
+                Hide();
+            }
+        };
 
         // Ensure Invoke can marshal calls even when a client attaches immediately.
         _ = Handle;
         WriteDiscoveryFile(pid);
-        Log($"Started in-process Named Pipe host on {_pipeName}");
+        Log($"Started in-process Named Pipe host v{PluginVersion} on {_pipeName}");
         _ = Task.Run(() => ServePipeLoopAsync(_cts.Token));
+    }
+
+    private void RestoreFromTray()
+    {
+        if (IsDisposed) return;
+        _trayIcon.Visible = false;
+        ShowInTaskbar = true;
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private void UpdateStatus(string state)
+    {
+        if (IsDisposed) return;
+        var text = $"Status: {state} | Calls: {Volatile.Read(ref _callCount)}";
+        if (InvokeRequired) BeginInvoke(() => { if (!IsDisposed) _statusLabel.Text = text; });
+        else _statusLabel.Text = text;
     }
 
     private void WriteDiscoveryFile(int pid)
@@ -118,6 +170,7 @@ internal sealed class PluginHostForm : Form
             token = _token,
             expiresUtc = _expires,
             protocolVersion = "1.0",
+            pluginVersion = PluginVersion,
             startedAtUtc = DateTimeOffset.UtcNow.ToString("O")
         };
         File.WriteAllText(_discoveryPath, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
@@ -167,7 +220,10 @@ internal sealed class PluginHostForm : Form
 
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 wait.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, (_expires - DateTimeOffset.UtcNow).TotalMilliseconds)));
+                UpdateStatus("Waiting for gateway connection");
                 await server.WaitForConnectionAsync(wait.Token);
+                UpdateStatus("Connected");
+                Log("Gateway connected");
 
                 var reader = new PipeFrames(server);
                 using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
@@ -178,13 +234,15 @@ internal sealed class PluginHostForm : Form
                     using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     read.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, (_expires - DateTimeOffset.UtcNow).TotalMilliseconds)));
                     var line = await reader.ReadAsync(PipeFrames.RequestLimit, read.Token);
-                    if (line is null || DateTimeOffset.UtcNow >= _expires) break;
+                    if (line is null) break;
                     var resp = HandleRequest(line);
                     var response = resp.ToJsonString();
                     if (Encoding.UTF8.GetByteCount(response) + 1 > PipeFrames.ResponseLimit)
                         response = """{"ok":false,"error":"Response exceeds 64 MiB. Inspect state before retrying."}""";
                     await writer.WriteLineAsync(response.AsMemory(), ct);
+                    if (DateTimeOffset.UtcNow >= _expires) break;
                 }
+                Log("Gateway disconnected");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (OperationCanceledException) { }
@@ -227,6 +285,7 @@ internal sealed class PluginHostForm : Form
             result["requestId"] = req["requestId"]?.DeepClone();
             result["product"] = HostProduct.Key;
             int count = Interlocked.Increment(ref _callCount);
+            UpdateStatus("Connected");
             Log($"#{count} {path}");
             return result;
         }
@@ -240,6 +299,7 @@ internal sealed class PluginHostForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _cts.Cancel();
+        try { _trayIcon.Visible = false; _trayIcon.Dispose(); } catch { }
         try { if (File.Exists(_discoveryPath)) File.Delete(_discoveryPath); } catch { }
         try { _callback.Finish(0); } catch { }
         base.OnFormClosed(e);

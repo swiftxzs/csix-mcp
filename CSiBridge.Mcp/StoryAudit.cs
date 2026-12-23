@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using static CSiBridge.Mcp.SchemaBuilder;
 using Row = System.Collections.Generic.Dictionary<string,object?>;
@@ -9,11 +10,13 @@ internal static class StoryAudit
     internal static void Register(McpServer server,CsiBridgeCom c) => server.AddTool(new McpToolDef
     {
         Name="audit_story_results",Toolset="inspection",ReadOnly=true,Idempotent=true,
-        Description="Check ETABS floor coverage for one finished case and direction under current display filters. Raw evidence only. No irregularity verdict.",
+        Description="Check ETABS floor coverage for one finished case and direction under current display filters. Raw evidence by default; pass standard (ASCE7-22 or EC8) and/or allowable_drift for opt-in screening with clause citations.",
         InputSchema=SchemaBuilder.Object(new() {
             ["case"]=Str("Exact analysis case"),["direction"]=Str("Global direction",["X","Y"]),
             ["story"]=Str("Optional story name to restrict the returned detail"),
-            ["modal_case"]=Str("Optional modal case for participating mass rows")
+            ["modal_case"]=Str("Optional modal case for participating mass rows"),
+            ["standard"]=Str("Optional screening standard for irregularity checks",["ASCE7-22","EC8"]),
+            ["allowable_drift"]=Num("Optional allowable interstory drift ratio limit (e.g. 0.020)")
         },["case","direction"]),
         Handler=a=>c.Sta.RunAsync<object?>(()=>Read(c,a))
     });
@@ -27,8 +30,12 @@ internal static class StoryAudit
     static object Read(CsiBridgeCom c,JsonObject a)
     {
         string name=(string)a["case"]!,axis=(string)a["direction"]!;
-        string? floor=(string?)a["story"],modal=(string?)a["modal_case"];
+        string? floor=(string?)a["story"],modal=(string?)a["modal_case"],standard=(string?)a["standard"];
+        double? allowableDrift=(double?)a["allowable_drift"];
         if(axis is not ("X" or "Y")) throw new ArgumentException("Expected X or Y");
+        if(standard!=null && standard is not ("ASCE7-22" or "EC8")) throw new ArgumentException("Supported standards: ASCE7-22, EC8");
+        if(allowableDrift.HasValue && (!double.IsFinite(allowableDrift.Value) || allowableDrift.Value<=0))
+            throw new ArgumentException("Specify positive allowable_drift");
         var status=Verification.Cases(c.Checked("Analyze.GetCaseStatus").Outputs);
         int Status(string id)=>status.TryGetValue(id,out int value) ? value : throw new ArgumentException("Unknown case "+id);
         var report=new Row {["case"]=name,["native_status"]=Status(name),["direction"]=axis,
@@ -81,7 +88,124 @@ internal static class StoryAudit
             if(modes.Length==0) issues.Add("No visible modal participation rows");
         }
         report["issues"]=issues;
+        if(standard!=null || allowableDrift.HasValue)
+            report["screening"]=Screen(standard,axis,stories,data,allowableDrift);
         return report;
+    }
+
+    static double? ParseDouble(object? value)
+    {
+        if(value is double d && double.IsFinite(d)) return d;
+        if(value is int i) return i;
+        if(value is long l) return l;
+        var text=value?.ToString()?.Trim();
+        if(string.IsNullOrEmpty(text)) return null;
+        if(double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out var parsed) && double.IsFinite(parsed))
+            return parsed;
+        if(text.Contains(',') && !text.Contains('.') &&
+            double.TryParse(text.Replace(',','.'),NumberStyles.Float,CultureInfo.InvariantCulture,out var comma) && double.IsFinite(comma))
+            return comma;
+        return null;
+    }
+
+    internal static object Screen(string? standard,string axis,IReadOnlyList<Row> stories,IReadOnlyList<Evidence> rows,double? allowableDrift)
+    {
+        var findings=new List<object>();
+        var checks=new List<string>();
+        var incomplete=new List<string>();
+        var ordered=stories.Select(s=>(Name:Field(s,"StoryNames"),Elev:ParseDouble(s.GetValueOrDefault("StoryElevs"))))
+            .Where(s=>s.Name!="")
+            .OrderBy(s=>s.Elev ?? double.MaxValue)
+            .ToList();
+        var byStory=rows.Where(r=>r.Table!=Modal).ToLookup(r=>Field(r.Values,"Story"));
+
+        if(standard is "ASCE7-22" or "EC8")
+        {
+            checks.Add("torsional_irregularity");
+            string clause=standard=="ASCE7-22" ? "ASCE 7-22 Table 12.3-1 (1a/1b)" : "EN 1998-1 §4.2.3.2 (advisory max/avg drift ratio)";
+            foreach(var s in ordered)
+            {
+                var ratios=byStory[s.Name].Where(r=>r.Table==Ratio)
+                    .Select(r=>(Row:r.SourceRow,Val:ParseDouble(r.Values.GetValueOrDefault("Ratio"))))
+                    .Where(x=>x.Val.HasValue).ToList();
+                if(ratios.Count==0) { incomplete.Add($"{s.Name}: missing {Ratio}"); continue; }
+                var peak=ratios.MaxBy(x=>x.Val!.Value);
+                double v=peak.Val!.Value;
+                if(standard=="ASCE7-22" && v>1.4)
+                    findings.Add(new { story=s.Name,check="torsional_irregularity",severity="extreme",clause,ratio=v,threshold=1.4,source_row=peak.Row });
+                else if(v>1.2)
+                    findings.Add(new { story=s.Name,check="torsional_irregularity",severity=standard=="ASCE7-22"?"irregular":"advisory",clause,ratio=v,threshold=1.2,source_row=peak.Row });
+            }
+
+            checks.Add("soft_story_stiffness");
+            string stiffCol="Stiff"+axis;
+            string sClause=standard=="ASCE7-22" ? "ASCE 7-22 Table 12.3-2 (1a/1b)" : "EN 1998-1 §4.2.3.3 (advisory vertical stiffness)";
+            var stiffByStory=new List<(string Name,double? K,int? Row)>();
+            foreach(var s in ordered)
+            {
+                var vals=byStory[s.Name].Where(r=>r.Table==Stiffness)
+                    .Select(r=>(Row:r.SourceRow,Val:ParseDouble(r.Values.GetValueOrDefault(stiffCol))))
+                    .Where(x=>x.Val is > 0).ToList();
+                if(vals.Count==0) { stiffByStory.Add((s.Name,null,null)); incomplete.Add($"{s.Name}: missing {stiffCol}"); }
+                else
+                {
+                    var min=vals.MinBy(x=>x.Val!.Value);
+                    stiffByStory.Add((s.Name,min.Val,min.Row));
+                }
+            }
+            for(int i=0;i<stiffByStory.Count-1;i++)
+            {
+                var cur=stiffByStory[i]; var above=stiffByStory[i+1];
+                if(!cur.K.HasValue || !above.K.HasValue) continue;
+                double ratioAbove=cur.K.Value/above.K.Value;
+                double? avg3=i+3<stiffByStory.Count && stiffByStory[i+1].K.HasValue && stiffByStory[i+2].K.HasValue && stiffByStory[i+3].K.HasValue
+                    ? (stiffByStory[i+1].K!.Value+stiffByStory[i+2].K!.Value+stiffByStory[i+3].K!.Value)/3.0 : null;
+                double? ratioAvg3=avg3 is > 0 ? cur.K.Value/avg3.Value : null;
+                if(standard=="ASCE7-22")
+                {
+                    if(ratioAbove<0.60 || ratioAvg3 is < 0.70)
+                        findings.Add(new { story=cur.Name,check="soft_story_stiffness",severity="extreme",clause=sClause,
+                            stiffness=cur.K.Value,ratio_to_above=Math.Round(ratioAbove,4),ratio_to_3_above_avg=ratioAvg3 is double r3?Math.Round(r3,4):(double?)null,source_row=cur.Row });
+                    else if(ratioAbove<0.70 || ratioAvg3 is < 0.80)
+                        findings.Add(new { story=cur.Name,check="soft_story_stiffness",severity="irregular",clause=sClause,
+                            stiffness=cur.K.Value,ratio_to_above=Math.Round(ratioAbove,4),ratio_to_3_above_avg=ratioAvg3 is double r3?Math.Round(r3,4):(double?)null,source_row=cur.Row });
+                }
+                else if(ratioAbove<0.70)
+                {
+                    findings.Add(new { story=cur.Name,check="soft_story_stiffness",severity="advisory",clause=sClause,
+                        stiffness=cur.K.Value,ratio_to_above=Math.Round(ratioAbove,4),source_row=cur.Row });
+                }
+            }
+        }
+
+        if(allowableDrift.HasValue)
+        {
+            checks.Add("allowable_drift");
+            foreach(var s in ordered)
+            {
+                var drifts=byStory[s.Name].Where(r=>r.Table==Drift)
+                    .Select(r=>(Row:r.SourceRow,Val:ParseDouble(r.Values.GetValueOrDefault("Drift"))))
+                    .Where(x=>x.Val.HasValue).ToList();
+                if(drifts.Count==0) { incomplete.Add($"{s.Name}: missing {Drift}"); continue; }
+                var peak=drifts.MaxBy(x=>Math.Abs(x.Val!.Value));
+                double absVal=Math.Abs(peak.Val!.Value);
+                if(absVal>allowableDrift.Value)
+                    findings.Add(new { story=s.Name,check="allowable_drift",severity="exceeds_limit",
+                        drift=peak.Val.Value,allowable_drift=allowableDrift.Value,utilization=Math.Round(absVal/allowableDrift.Value,4),source_row=peak.Row });
+            }
+        }
+
+        return new
+        {
+            standard=standard??"custom_drift",
+            axis,
+            allowable_drift=allowableDrift,
+            checks_performed=checks,
+            finding_count=findings.Count,
+            findings,
+            incomplete_stories=incomplete.Distinct().ToArray(),
+            disclaimer="Screening only from visible CSI tables. Confirm diaphragm classification, Cd/Ax amplification, torsional radius and full code provisions before design decisions."
+        };
     }
 
     internal static bool Matches(string table,Row row,string name,string axis,string? modal) => table switch

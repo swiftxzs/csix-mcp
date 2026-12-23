@@ -89,6 +89,8 @@ jobs:
               if ($profile -in 'minimal','results' -and ($list -match '\] RW ')) { throw "Writable inspection profile" }
               if (($profile -eq 'advanced') -ne [bool]($list -match '^call_api ')) { throw "Reflection profile mismatch" }
             }
+            $compact = & $exe --product $product --profile compact cli list
+            if ($LASTEXITCODE -or !($compact -match '^review_model .*\] RO ') -or !($compact -match '^call_api .*\] RW ')) { throw "$product compact profile failed" }
             $preview = & $exe --product $product --no-toast cli batch_execute '{"plan_only":true,"steps":[{"tool":"run_analysis"}]}'
             if ($LASTEXITCODE -or ($preview | ConvertFrom-Json).plan[0].risk -ne 3) { throw "Unexpected preview" }
             $out = .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product $product --selftest

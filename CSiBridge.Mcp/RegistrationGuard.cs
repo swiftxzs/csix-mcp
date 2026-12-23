@@ -30,10 +30,8 @@ internal sealed class RegistrationGuard
     {
         try
         {
-            int v = app.IsEtabs ? 22 : 27;
-            var path = settings ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Computers and Structures", $"{app.DisplayName} {v}", $"{app.DisplayName}v{v}.settings");
-            if (!File.Exists(path)) return null;
+            var path = settings ?? ConfigurationDoctor.FindSettingsFile(app);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
             var blocks = Block.Matches(File.ReadAllText(path));
             if (blocks.Count != 1) return null;
             var guard = new RegistrationGuard(app, path, blocks[0].Value, isRunning ?? (() => Running(app)));

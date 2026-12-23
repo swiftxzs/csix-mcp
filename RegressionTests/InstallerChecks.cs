@@ -555,6 +555,15 @@ internal static class InstallerChecks
                 Run([]);
                 Check(files.All(kv => File.ReadAllBytes(kv.Value).SequenceEqual(original[kv.Key])), "Corrupted settings were overwritten");
 
+                // Dynamic CSI major version discovery (e.g. ETABS 23)
+                allowInvalid = false;
+                var etabs23 = Path.Combine(home, "Local", "Computers and Structures", "ETABS 23", "ETABSv23.settings");
+                Directory.CreateDirectory(Path.GetDirectoryName(etabs23)!);
+                File.WriteAllBytes(etabs23, MakeSettingsFixture());
+                File.Delete(files["ETABS"]);
+                Run(["-PluginsOnly"], product: "etabs");
+                Check(ReadPluginRecords(etabs23).Count == 1, "Dynamic ETABS 23 plugin not registered");
+
                 Console.WriteLine($"Plugin registration checks passed with {shell}");
             }
             finally

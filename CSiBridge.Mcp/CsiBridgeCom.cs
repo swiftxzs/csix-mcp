@@ -22,6 +22,7 @@ public sealed class PluginInstanceInfo
     public string Token { get; set; } = "";
     public DateTimeOffset? ExpiresUtc { get; set; }
     public string? ProtocolVersion { get; set; }
+    public string? PluginVersion { get; set; }
     public string StartedAtUtc { get; set; } = "";
 }
 
@@ -1027,6 +1028,7 @@ public sealed class CsiBridgeCom : IDisposable
 
         info["started_here"] = _startedHere;
         info["pid"] = _pid;
+        if (_activePlugin is not null) info["plugin_version"] = _activePlugin.PluginVersion ?? "unknown";
         info["program_version"] = verOut.GetValueOrDefault("Version");
         info["model_file"] = fileRet;
         info["present_units"] = UnitsByCode.GetValueOrDefault(presUnits);

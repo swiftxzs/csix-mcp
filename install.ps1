@@ -7,14 +7,15 @@ param(
     [switch]$PluginsOnly,
     [switch]$UnhidePlugins,
     [string[]]$Product = @('csibridge'),
-    [ValidateSet('minimal', 'modeling', 'analysis', 'results', 'advanced', 'full')]
+    [ValidateSet('minimal', 'compact', 'modeling', 'analysis', 'results', 'advanced', 'full')]
     [string]$Profile = 'minimal',
     [switch]$ReadOnly,
     [switch]$NoToast,
     [Parameter(ParameterSetName = 'Clients')]
     [switch]$SkipPlugins,
     [Parameter(ParameterSetName = 'Clients')]
-    [switch]$BridgeLongRun
+    [switch]$BridgeLongRun,
+    [switch]$PruneOldVersions
 )
 
 $ErrorActionPreference = 'Stop'
@@ -241,26 +242,45 @@ function Update-PluginList([string]$Text, [string]$Name, [string]$Dll) {
     return $Text.Remove($block.Index, $block.Length).Insert($block.Index, $nodes[0].OuterXml)
 }
 
-function Get-PluginChange([string]$App, [int]$Major) {
+function Get-PluginSettingsFiles([string]$App) {
+    $root = Join-Path $env:LOCALAPPDATA 'Computers and Structures'
+    if (!(Test-Path -LiteralPath $root -PathType Container)) { return @() }
+    $pattern = "^$([regex]::Escape($App)) (\d+)$"
+    $found = foreach ($dir in Get-ChildItem -LiteralPath $root -Directory) {
+        if ($dir.Name -match $pattern) {
+            $major = [int]$Matches[1]
+            $file = Join-Path $dir.FullName "${App}v$major.settings"
+            if ([IO.File]::Exists($file)) {
+                [pscustomobject]@{ Major = $major; Path = $file }
+            }
+        }
+    }
+    return @($found | Sort-Object Major -Descending)
+}
+
+function Get-PluginChange([string]$App) {
     $name = "$App.Plugin"
     $dll = Join-Path $PSScriptRoot "$name\$name.dll"
     if (![IO.File]::Exists($dll)) {
         $dll = Join-Path $PSScriptRoot "$name\bin\Release\net8.0-windows\$name.dll"
     }
-    $file = Join-Path $env:LOCALAPPDATA "Computers and Structures\$App $Major\${App}v$Major.settings"
-    if (![IO.File]::Exists($file)) {
-        Write-Host "Skipped $App $Major plugin (no user settings). Open and close the application once, then rerun setup."
+    $targets = @(Get-PluginSettingsFiles $App)
+    if (!$targets.Count) {
+        Write-Host "Skipped $App plugin (no user settings). Open and close the application once, then rerun setup."
         return
     }
     if (![IO.File]::Exists($dll)) { throw "Missing $name.dll. Extract the full ZIP or build $name." }
     if ([Reflection.AssemblyName]::GetAssemblyName($dll).Name -cne $name) { throw "Unexpected assembly in $dll." }
     if (Get-Process -Name $App -ErrorAction SilentlyContinue) { throw "Close $App before registering its plugin." }
-    $bytes = [IO.File]::ReadAllBytes($file)
-    $text = $utf8.GetString($bytes)
-    $updated = Update-PluginList $text $name $dll
-    if ($text -ceq $updated) { Write-Host "Already registered: $name"; return }
-    if ((Update-PluginList $updated $name $dll) -cne $updated) { throw "Cannot validate $name registration." }
-    [pscustomobject]@{ Path = $file; Original = $bytes; New = $updated; App = $App; Action = "Register $dll" }
+    foreach ($target in $targets) {
+        $file = $target.Path
+        $bytes = [IO.File]::ReadAllBytes($file)
+        $text = $utf8.GetString($bytes)
+        $updated = Update-PluginList $text $name $dll
+        if ($text -ceq $updated) { Write-Host "Already registered: $name ($($target.Major))"; continue }
+        if ((Update-PluginList $updated $name $dll) -cne $updated) { throw "Cannot validate $name registration." }
+        [pscustomobject]@{ Path = $file; Original = $bytes; New = $updated; App = $App; Action = "Register $dll" }
+    }
 }
 
 function Test-FileContent([string]$Path, [byte[]]$Expected) {
@@ -286,9 +306,9 @@ $plugins = if (!$SkipPlugins) {
     foreach ($p in $products) {
         try {
             switch ($p) {
-                'csibridge' { Get-PluginChange CSiBridge 27 }
-                'sap2000'   { Get-PluginChange SAP2000 27 }
-                'etabs'     { Get-PluginChange ETABS 22 }
+                'csibridge' { Get-PluginChange CSiBridge }
+                'sap2000'   { Get-PluginChange SAP2000 }
+                'etabs'     { Get-PluginChange ETABS }
             }
         } catch {
             if ($PluginsOnly) { throw }
@@ -349,5 +369,38 @@ try {
         }
     }
     throw $failure
+}
+if ($PruneOldVersions) {
+    $currentName = Split-Path -Leaf $PSScriptRoot
+    $parentDir = Split-Path -Parent $PSScriptRoot
+    if ($currentName -match '^v\d+\.\d+\.\d+$' -and $parentDir -and (Test-Path -LiteralPath $parentDir -PathType Container)) {
+        $inUse = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($cfgPath in $paths.Values) {
+            if ([IO.File]::Exists($cfgPath)) {
+                $raw = [IO.File]::ReadAllText($cfgPath, $utf8)
+                foreach ($m in [regex]::Matches($raw, 'v\d+\.\d+\.\d+')) { $null = $inUse.Add($m.Value) }
+            }
+        }
+        foreach ($app in 'CSiBridge','SAP2000','ETABS') {
+            foreach ($sf in Get-PluginSettingsFiles $app) {
+                $raw = [IO.File]::ReadAllText($sf.Path, $utf8)
+                foreach ($m in [regex]::Matches($raw, 'v\d+\.\d+\.\d+')) { $null = $inUse.Add($m.Value) }
+            }
+        }
+        foreach ($proc in Get-Process -Name 'csix' -ErrorAction SilentlyContinue) {
+            try {
+                $procPath = $proc.MainModule.FileName
+                if ($procPath -match '(v\d+\.\d+\.\d+)[\\/]') { $null = $inUse.Add($Matches[1]) }
+            } catch {}
+        }
+        foreach ($dir in Get-ChildItem -LiteralPath $parentDir -Directory) {
+            if ($dir.Name -notmatch '^v\d+\.\d+\.\d+$') { continue }
+            if ($dir.Name -ieq $currentName -or $inUse.Contains($dir.Name)) { continue }
+            if ($PSCmdlet.ShouldProcess($dir.FullName, 'Remove unused older csix version')) {
+                Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+                Write-Host "Pruned old version: $($dir.FullName)"
+            }
+        }
+    }
 }
 if (!$WhatIfPreference) { Write-Host 'Restart the configured clients. Launch csix MCP from the CSI Tools menu to use a registered plugin.' }

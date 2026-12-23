@@ -32,6 +32,56 @@ internal static class ReviewChecks
         string svg = StructuralTools.Draw(cross, "XZ", "m", ["A"]);
         Check(svg.Split("#d9480f").Length == 2 && svg.IndexOf("<title>B") < svg.IndexOf("<title>A"), "Highlighted member on top");
         Check(!StructuralTools.Draw(cross, "XZ", "m").Contains("#d9480f"), "No highlight by default");
+        var area = new StructuralTools.AreaPoly("S1", [[0, 0, 0], [3, 0, 0], [3, 0, 3], [0, 0, 3]]);
+        string richSvg = StructuralTools.Draw(cross, "XZ", "m", ["A"], [area], [[0, 0, 0], [3, 0, 0]]);
+        Check(richSvg.Contains("<polygon") && richSvg.Contains("#2b8a3e") && richSvg.Contains("1 areas") && richSvg.Contains("2 supports"), "Areas and supports in SVG");
+        byte[] png = StructuralTools.RenderPng(cross, "XZ", "m", ["A"], [area], [[0, 0, 0]]);
+        Check(png.Length > 500 && png[0] == 0x89 && png[1] == 0x50 && png[2] == 0x4E && png[3] == 0x47, "Valid PNG raster render");
+
+        // Story screening checks (ASCE7-22 & EC8)
+        Row[] storyList = [
+            new() { ["StoryNames"] = "S1", ["StoryElevs"] = 3.0 },
+            new() { ["StoryNames"] = "S2", ["StoryElevs"] = 6.0 },
+            new() { ["StoryNames"] = "S3", ["StoryElevs"] = 9.0 }
+        ];
+        StoryAudit.Evidence[] storyEvidence = [
+            new("Story Max Over Avg Drifts", 1, new() { ["Story"] = "S1", ["Ratio"] = "1.45" }),
+            new("Story Max Over Avg Drifts", 2, new() { ["Story"] = "S2", ["Ratio"] = "1.25" }),
+            new("Story Max Over Avg Drifts", 3, new() { ["Story"] = "S3", ["Ratio"] = "1.05" }),
+            new("Story Stiffness", 4, new() { ["Story"] = "S1", ["StiffX"] = "550" }),
+            new("Story Stiffness", 5, new() { ["Story"] = "S2", ["StiffX"] = "1000" }),
+            new("Story Stiffness", 6, new() { ["Story"] = "S3", ["StiffX"] = "1000" }),
+            new("Story Drifts", 7, new() { ["Story"] = "S1", ["Drift"] = "0.025" }),
+            new("Story Drifts", 8, new() { ["Story"] = "S2", ["Drift"] = "0.015" }),
+            new("Story Drifts", 9, new() { ["Story"] = "S3", ["Drift"] = "0.010" })
+        ];
+        var asce = JsonSerializer.SerializeToNode(StoryAudit.Screen("ASCE7-22", "X", storyList, storyEvidence, 0.020))!;
+        var findings = asce["findings"]!.AsArray();
+        Check(findings.Any(f => (string?)f!["story"] == "S1" && (string?)f["check"] == "torsional_irregularity" && (string?)f["severity"] == "extreme"), "ASCE extreme torsion");
+        Check(findings.Any(f => (string?)f!["story"] == "S2" && (string?)f["check"] == "torsional_irregularity" && (string?)f["severity"] == "irregular"), "ASCE torsion");
+        Check(findings.Any(f => (string?)f!["story"] == "S1" && (string?)f["check"] == "soft_story_stiffness" && (string?)f["severity"] == "extreme"), "ASCE extreme soft story");
+        Check(findings.Any(f => (string?)f!["story"] == "S1" && (string?)f["check"] == "allowable_drift"), "Allowable drift exceeded");
+        Check(!findings.Any(f => (string?)f!["story"] == "S3"), "Clean story S3 should have no findings");
+        var ec8 = JsonSerializer.SerializeToNode(StoryAudit.Screen("EC8", "X", storyList, storyEvidence, null))!;
+        Check(ec8["findings"]!.AsArray().Count >= 3, "EC8 screening findings");
+
+        // Dynamic CSI settings discovery
+        var fakeLocal = Path.Combine(folder, "fake-local");
+        var et22 = Path.Combine(fakeLocal, "Computers and Structures", "ETABS 22", "ETABSv22.settings");
+        var et23 = Path.Combine(fakeLocal, "Computers and Structures", "ETABS 23", "ETABSv23.settings");
+        Directory.CreateDirectory(Path.GetDirectoryName(et22)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(et23)!);
+        File.WriteAllText(et22, "<Settings/>");
+        File.WriteAllText(et23, "<Settings/>");
+        Check(ConfigurationDoctor.FindSettingsFile(ProductConfig.ETABS, fakeLocal) == et23, "Dynamic settings picks newest major version");
+
+        // Direct review.json comparison
+        string r1 = Path.Combine(folder, "rev1.json"), r2 = Path.Combine(folder, "rev2.json");
+        File.WriteAllText(r1, """{"schema_version":1,"product":"etabs","identity":{"model_file":"a.edb","present_units":"kN_m_C"},"steps":[{"Tool":"get_model_profile","Subject":"","Outcome":"ok","Data":{"points":10,"frames":12,"areas":2,"load_cases":3}},{"Tool":"material_takeoff","Subject":"","Outcome":"ok","Data":{"totalLength":36.0,"net_frame_length":36.0,"knownWeight":100.0,"overlap_count":0,"incomplete":0}},{"Tool":"verify_analysis","Subject":"","Outcome":"ok","Data":{"base_reactions":[{"LoadCase":"DEAD","StepType":"","StepNum":1,"FX":0,"FY":0,"FZ":100.0,"MX":0,"MY":0,"MZ":0}]}}]}""");
+        File.WriteAllText(r2, """{"schema_version":1,"product":"etabs","identity":{"model_file":"b.edb","present_units":"kN_m_C"},"steps":[{"Tool":"get_model_profile","Subject":"","Outcome":"ok","Data":{"points":10,"frames":14,"areas":2,"load_cases":3}},{"Tool":"material_takeoff","Subject":"","Outcome":"attention","Data":{"totalLength":42.0,"net_frame_length":42.0,"knownWeight":120.0,"overlap_count":0,"incomplete":0}},{"Tool":"verify_analysis","Subject":"","Outcome":"ok","Data":{"base_reactions":[{"LoadCase":"DEAD","StepType":"","StepNum":1,"FX":0,"FY":0,"FZ":120.0,"MX":0,"MY":0,"MZ":0}]}}]}""");
+        var cmp = JsonSerializer.SerializeToNode(RevisionTools.CompareReviews(r1, r2, 1e-6, 0))!;
+        Check(cmp["step_outcome_changes"]!.AsArray().Count == 1, "Review outcome change detected");
+        Check(cmp["numeric_changes"]!.AsArray().Any(n => (string?)n!["metric"] == "DEAD||1.FZ" && Math.Abs((double)n["percent_change"]! - 20.0) < 1e-6), "Review base reaction delta");
 
         ViewCapture.Candidate one = new(1, "SAP2000 v27 - tower"), two = new(2, "SAP2000 v27 - (Untitled)");
         Check(ViewCapture.Pick([one, two], null, "C:/m/tower.sdb") == 1 && ViewCapture.Pick([one, two], 2, null) == 2, "Matching window");

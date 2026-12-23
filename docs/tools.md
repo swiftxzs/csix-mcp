@@ -14,7 +14,9 @@ Use full Windows paths for `open_model` and `save_model`. Save into an existing 
 
 ## Check a static inventory
 
-In v2.6.0, `check_equilibrium` accepts an optional `expected_ids` object alongside the [existing inventory inputs](verification-data/README.md#input-conventions). Take these IDs from a separate load and reaction register. Copying them from the rows being checked would hide omissions. List every group, including empty groups. Each ID must be unique across groups.
+In v2.6.0, `check_equilibrium` accepts an optional `expected_ids` object alongside the [existing inventory inputs](verification-data/README.md#input-conventions). Take these IDs from a separate load and reaction register. Copying them from the rows being checked would hide omissions. List every group, including empty groups. Each ID must be unique across groups. Pass `from_model: true` when connected to extract live global base reactions and supported static loads directly; any unsupported load sources force `residuals_only`.
+
+`compare_models` and `compare_analysis_results` also accept `before_review_path` and `after_review_path` to diff two `review.json` files produced by `review_model` (reporting step outcome changes, model counts, frame takeoff deltas and base reaction deltas).
 
 ```json
 {
@@ -110,13 +112,13 @@ For `inspect_sap_member`, pass `name` and `kind` (frame or cable). Axial behavio
 
 ### ETABS story results
 
-`audit_story_results` takes an exact `case` and `direction` (X or Y) with optional `story` and `modal_case`. Use the analysis or results profile. The case must be finished and the model locked. Read `issues` on the response and each floor. A visible result sets `available` without guaranteeing full coverage.
+`audit_story_results` takes an exact `case` and `direction` (X or Y) with optional `story`, `modal_case`, `standard` (`ASCE7-22` or `EC8`) and `allowable_drift`. Use the analysis or results profile. The case must be finished and the model locked. Read `issues` on the response and each floor. A visible result sets `available` without guaranteeing full coverage. When `standard` or `allowable_drift` is supplied, the response includes a `screening` block with clause references and raw values (screening only, not a code compliance verdict).
 
 Drift and maximum-to-average ratios use the selected direction. Force rows retain both axes, locations and steps. Review VX and MY for X or VY and MX for Y. Table values preserve native display precision and decimal separators. References use one-based source rows under current display filters. Each floor includes at most 20 rows per table. The optional modal preview includes up to 100 rows. Use the individual table tools to page through all rows. Diaphragm IDs are compared across visible assignment and center rows. No stiffness or torsional threshold is assumed.
 
 ## Shared tools
 
-`render_frame_view` returns SVG for 1 to 200 exact frame names in `frames`. Omit the list for a model with at most 200 frames. Choose XY, XZ (default) or YZ for `plane`. Dots indicate projected joints. Members may overlap in projection. Views with more than 40 frames use titles instead of visible ID labels. Pass frame IDs in `highlight` to draw them thicker and in orange with labels. This coordinate drawing excludes shells, offsets, loads and deformed shapes.
+`render_frame_view` returns SVG (and an optional MCP PNG image block when `include_image: true`) for 1 to 2,000 exact frame names in `frames`, with optional `story` (ETABS), `group` and `elevation`/`elevation_tolerance` filters. Choose XY, XZ (default) or YZ for `plane`. Dots indicate projected joints. Members may overlap in projection. Views with more than 40 frames use titles instead of visible ID labels. Pass frame IDs in `highlight` to draw them thicker and in orange with labels. Set `include_areas: true` to draw up to 500 area outlines behind frames, and `include_supports: true` to draw restraint triangles at supported joints.
 
 `material_takeoff` reports gross frame chords, `by_section` subtotals and missing value counts. `same_endpoints_as` identifies a prior frame using the same joint IDs in either order. Gross totals and weights count overlapping members separately. `overlaps` lists up to 100 collinear pairs that share length, including partial overlaps with different joints. `overlap_excess_length` is the repeated length and `net_frame_length` counts it once. Weights have no overlap deduction because sections can differ. End offsets are informational. Set `inspect_openings` to true to read native area opening flags. All areas remain excluded from frame totals. Weight uses the section material's weight per volume in current display units. Zero or unavailable weight density produces a missing estimate.
 
@@ -154,7 +156,7 @@ Each step reports `ok`, `attention`, `unsupported`, `skipped` or `failed`. An `o
 
 ## Capture the application window
 
-`capture_model_view` saves a PNG of the connected application's own window, including its title and menus. It asks that window to draw itself and never reads the screen. Restore the window first. Hidden and minimized sessions return `API_UNSUPPORTED`, as does any case where one window cannot be matched to the connected model. It also applies when the model views come back empty, which happened in the ETABS 22.7 test. Use `render_frame_view` in those cases. The CSI API offers refresh methods only, so the gateway cannot zoom to objects or restore a camera.
+`capture_model_view` saves a PNG of the connected application's own window, including its title and menus. Pass `include_image: true` to also return the PNG as an MCP `image` content block. It asks that window to draw itself and never reads the screen. Restore the window first. Hidden and minimized sessions return `API_UNSUPPORTED`, as does any case where one window cannot be matched to the connected model. It also applies when the model views come back empty, which happened in the ETABS 22.7 test. Use `render_frame_view` (with `include_image: true`) in those cases. The CSI API offers refresh methods only, so the gateway cannot zoom to objects or restore a camera.
 
 ## Export large tables
 

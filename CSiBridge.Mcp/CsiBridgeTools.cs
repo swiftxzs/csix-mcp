@@ -35,7 +35,7 @@ public static class CsiBridgeTools
         StructuralTools.Register(server, com);
         NativeEvidence.Register(server, com);
         ResultControls.Register(server, com);
-        RevisionTools.Register(server);
+        RevisionTools.Register(server, com);
         EngineeringReport.Register(server, com.ProductCfg.Key);
         var designKinds = prod.DesignKinds;
         var resultAliases = new Dictionary<string, string>(CommonResultAliases, StringComparer.OrdinalIgnoreCase);
