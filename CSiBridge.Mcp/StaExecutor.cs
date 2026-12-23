@@ -72,13 +72,15 @@ public sealed class StaExecutor : IDisposable
     internal static Budget? Deadline => ActiveBudget.Value;
 
     internal static async Task<T> WithDeadlineAsync<T>(Func<Task<T>> action, TimeSpan timeout,
-        Action<Task>? onTimeout = null, TimeProvider? clock = null)
+        Action<Task>? onTimeout = null, TimeProvider? clock = null, CancellationToken external = default)
     {
-        if (timeout <= TimeSpan.Zero) return await action();
+        if (timeout <= TimeSpan.Zero && !external.CanBeCanceled) return await action();
         clock ??= TimeProvider.System;
-        var budget = new Budget(clock, clock.GetTimestamp(), timeout);
-        using var timer = new CancellationTokenSource(timeout, clock);
-        var source = CancellationTokenSource.CreateLinkedTokenSource(Token, timer.Token);
+        var budget = timeout > TimeSpan.Zero ? new Budget(clock, clock.GetTimestamp(), timeout) : null;
+        using var timer = timeout > TimeSpan.Zero ? new CancellationTokenSource(timeout, clock) : new CancellationTokenSource();
+        var source = external.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(Token, timer.Token, external)
+            : CancellationTokenSource.CreateLinkedTokenSource(Token, timer.Token);
         var token = source.Token;
         var task = Task.Run(async () =>
         {
@@ -90,6 +92,11 @@ public sealed class StaExecutor : IDisposable
         try
         {
             return await task.WaitAsync(token);
+        }
+        catch (Exception) when (external.IsCancellationRequested)
+        {
+            onTimeout?.Invoke(task);
+            throw new OperationCanceledException("Operation cancelled by client.", external);
         }
         catch (Exception) when (token.IsCancellationRequested)
         {

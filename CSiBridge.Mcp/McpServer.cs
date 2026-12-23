@@ -32,6 +32,10 @@ public sealed class McpPromptDef
     public required Func<JsonObject, string> Render { get; init; }
 }
 
+public sealed record McpImageContent(string Base64Data, string MimeType = "image/png");
+
+public sealed record McpRichResult(object? Data, IReadOnlyList<McpImageContent> Images);
+
 public sealed class McpServerOptions
 {
     public int MaxRisk { get; init; } = 5;
@@ -40,6 +44,7 @@ public sealed class McpServerOptions
     public HashSet<string>? AllowedToolNames { get; init; } = null; // optional profile allowlist
     public int MaxResponseChars { get; init; } = 120_000;
     public int ToolTimeoutSeconds { get; init; } = 300;
+    public string? ProductDisplayName { get; init; } = null;
 }
 
 /// <summary>
@@ -63,6 +68,20 @@ public sealed class McpServer
     private readonly HashSet<string> _inFlight = new(StringComparer.Ordinal);
     private readonly Queue<string> _operationOrder = new();
     private readonly object _opLock = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> _activeRequests = new(StringComparer.Ordinal);
+    private Func<string, Task>? _notificationSink;
+    private static readonly AsyncLocal<Func<double, double?, string?, Task>?> CurrentProgress = new();
+
+    private string ProductLabel => _options.ProductDisplayName ?? (_name.Contains("sap2000", StringComparison.OrdinalIgnoreCase)
+        ? "SAP2000" : _name.Contains("etabs", StringComparison.OrdinalIgnoreCase) ? "ETABS" : "CSiBridge");
+
+    internal static Task ReportProgressAsync(double progress, double? total = null, string? message = null)
+    {
+        var sink = CurrentProgress.Value;
+        return sink is null ? Task.CompletedTask : sink(progress, total, message);
+    }
+
+    internal void SetNotificationSink(Func<string, Task>? sink) => _notificationSink = sink;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -176,19 +195,54 @@ public sealed class McpServer
     {
         using var reader = new StreamReader(inputStream ?? Console.OpenStandardInput(), new UTF8Encoding(false), leaveOpen: inputStream is not null);
         using var writer = new StreamWriter(outputStream ?? Console.OpenStandardOutput(), new UTF8Encoding(false), leaveOpen: outputStream is not null) { AutoFlush = true };
+        using var writeLock = new SemaphoreSlim(1, 1);
 
-        while (true)
+        async Task WriteLineSafeAsync(string text)
         {
-            var line = await reader.ReadLineAsync();
-            if (line is null)
-                break;
+            await writeLock.WaitAsync();
+            try { await writer.WriteLineAsync(text); }
+            finally { writeLock.Release(); }
+        }
 
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
+        _notificationSink = WriteLineSafeAsync;
+        var pending = new List<Task>();
+        try
+        {
+            while (true)
+            {
+                var line = await reader.ReadLineAsync();
+                if (line is null)
+                    break;
 
-            var responseLine = await HandleLineAsync(line);
-            if (responseLine is not null)
-                await writer.WriteLineAsync(responseLine);
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+
+                // Keep notifications/cancelled and lightweight calls responsive while a long tool runs.
+                var task = Task.Run(async () =>
+                {
+                    var responseLine = await HandleLineAsync(line);
+                    if (responseLine is not null)
+                        await WriteLineSafeAsync(responseLine);
+                });
+                pending.Add(task);
+                pending.RemoveAll(t => t.IsCompleted);
+            }
+            if (pending.Count > 0)
+                await Task.WhenAll(pending);
+        }
+        finally
+        {
+            _notificationSink = null;
+        }
+    }
+
+    private static string RequestKey(JsonNode id) => id.ToJsonString();
+
+    private void CancelRequest(JsonObject @params)
+    {
+        if (@params["requestId"] is JsonNode rid && _activeRequests.TryGetValue(RequestKey(rid), out var cts))
+        {
+            try { cts.Cancel(); } catch { }
         }
     }
 
@@ -215,7 +269,11 @@ public sealed class McpServer
             return BuildErrorJson(null, -32600, "Invalid JSON-RPC request");
 
         if (!req.ContainsKey("id"))
+        {
+            if (method == "notifications/cancelled" && req["params"] is JsonObject cancelParams)
+                CancelRequest(cancelParams);
             return null;
+        }
 
         var id = req["id"]?.DeepClone();
         if (req.ContainsKey("params") && req["params"] is not JsonObject)
@@ -227,6 +285,15 @@ public sealed class McpServer
              (@params.ContainsKey("arguments") && @params["arguments"] is not JsonObject)))
             return BuildErrorJson(id, -32602, "Expected a string name and optional arguments object");
 
+        CancellationTokenSource? reqCts = null;
+        string? reqKey = null;
+        if (method == "tools/call" && id is not null)
+        {
+            reqCts = new CancellationTokenSource();
+            reqKey = RequestKey(id);
+            _activeRequests[reqKey] = reqCts;
+        }
+
         try
         {
             object? result = method switch
@@ -234,7 +301,7 @@ public sealed class McpServer
                 "initialize" => HandleInitialize(@params),
                 "ping" => new JsonObject(),
                 "tools/list" => HandleToolsList(),
-                "tools/call" => await HandleToolsCallAsync(@params),
+                "tools/call" => await HandleToolsCallAsync(@params, externalToken: reqCts?.Token ?? default),
                 "prompts/list" => HandlePromptsList(),
                 "prompts/get" => HandlePromptsGet(@params),
                 "resources/list" => new { resources = Array.Empty<object>() },
@@ -251,6 +318,11 @@ public sealed class McpServer
         catch (Exception ex)
         {
             return BuildErrorJson(id, -32603, SafeMessage(ex));
+        }
+        finally
+        {
+            if (reqKey is not null) _activeRequests.TryRemove(reqKey, out _);
+            reqCts?.Dispose();
         }
     }
 
@@ -340,7 +412,7 @@ public sealed class McpServer
         };
     }
 
-    internal async Task<object> HandleToolsCallAsync(JsonObject @params, Func<Task>? before = null)
+    internal async Task<object> HandleToolsCallAsync(JsonObject @params, Func<Task>? before = null, CancellationToken externalToken = default)
     {
         var toolName = @params["name"]?.GetValue<string>()
             ?? throw new ArgumentException("Missing tool name");
@@ -349,6 +421,7 @@ public sealed class McpServer
             throw new McpMethodNotFoundException($"Unknown tool: {toolName}");
 
         var args = @params["arguments"] as JsonObject ?? new JsonObject();
+        var progressToken = (@params["_meta"] as JsonObject)?["progressToken"]?.DeepClone();
 
         bool mutation = !tool.ReadOnly || toolName is "connect" or "disconnect" or "switch_target";
         var opId = mutation && args["operation_id"]?.GetValueKind() == JsonValueKind.String ? (string?)args["operation_id"] : null;
@@ -396,6 +469,18 @@ public sealed class McpServer
             var result = await StaExecutor.WithDeadlineAsync(async () =>
             {
                 if (tracking != null) BridgeJob.Current.Value = tracking;
+                if (progressToken is not null && _notificationSink is not null)
+                {
+                    var sink = _notificationSink;
+                    CurrentProgress.Value = (progress, total, message) =>
+                    {
+                        var p = new JsonObject { ["progressToken"] = progressToken.DeepClone(), ["progress"] = progress };
+                        if (total.HasValue) p["total"] = total.Value;
+                        if (!string.IsNullOrEmpty(message)) p["message"] = message;
+                        var note = new JsonObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/progress", ["params"] = p };
+                        return sink(note.ToJsonString(JsonOpts));
+                    };
+                }
                 if (before != null)
                 {
                     Validate(tool, args);
@@ -408,25 +493,34 @@ public sealed class McpServer
                 {
                     timedOutWorker = worker;
                     tracking?.Job?.GatewayExpired();
-                });
-            bool failed = result is Dictionary<string, object?> map && map.GetValueOrDefault("ok") is false;
-            var text = await SpillIfNeededAsync(toolName, JsonSerializer.Serialize(result, PrettyJsonOpts));
+                }, external: externalToken);
+            object? payloadData = result is McpRichResult rich ? rich.Data : result;
+            bool failed = payloadData is Dictionary<string, object?> map && map.GetValueOrDefault("ok") is false;
+            var text = await SpillIfNeededAsync(toolName, JsonSerializer.Serialize(payloadData, PrettyJsonOpts));
             if (acquired) _state = failed ? "failed" : "completed";
             _toast?.NotifyComplete(toolName, ok: !failed, sw.ElapsedMilliseconds);
             if (reserved) CompleteOperation(opId!, new(toolName, digest, text, failed));
+            if (result is McpRichResult richResult && richResult.Images.Count > 0)
+            {
+                var content = new List<object>(1 + richResult.Images.Count) { new { type = "text", text } };
+                foreach (var img in richResult.Images)
+                    content.Add(new { type = "image", data = img.Base64Data, mimeType = img.MimeType });
+                return new { content, isError = failed };
+            }
             return new { content = new[] { new { type = "text", text } }, isError = failed };
         }
         catch (Exception ex)
         {
-            if (acquired) _state = ex is TimeoutException ? "timeout_unknown" : "failed";
+            if (acquired) _state = ex is TimeoutException or OperationCanceledException ? "timeout_unknown" : "failed";
             sw.Stop();
             var (code, hint) = ex switch
             {
                 CsiError ce => (ce.Code.ToString(), ce.RecoveryHint),
-                TimeoutException => (CsiErrorCode.OPERATION_TIMEOUT.ToString(), "Inspect CSiBridge for modal dialogs or long-running analysis before retrying."),
+                OperationCanceledException => ("CANCELLED", $"Operation was cancelled. Inspect {ProductLabel} model state before retrying."),
+                TimeoutException => (CsiErrorCode.OPERATION_TIMEOUT.ToString(), $"Inspect {ProductLabel} for modal dialogs or long-running analysis before retrying."),
                 ArgumentException or FormatException or OverflowException => (CsiErrorCode.INVALID_ARGUMENT.ToString(), "Check required parameters and types in tools/list or api_doc."),
                 IOException or System.Runtime.InteropServices.COMException => (CsiErrorCode.CONNECTION_LOST.ToString(), "Reconnect and verify model state."),
-                _ => (CsiErrorCode.INTERNAL_ERROR.ToString(), "Inspect health() and CSiBridge connection state.")
+                _ => (CsiErrorCode.INTERNAL_ERROR.ToString(), $"Inspect health() and {ProductLabel} connection state.")
             };
             _toast?.NotifyComplete(toolName, ok: false, sw.ElapsedMilliseconds, $"{code}: {ex.Message}");
             var errPayload = JsonSerializer.Serialize(new
@@ -458,7 +552,7 @@ public sealed class McpServer
         }
     }
 
-    internal static string SafeMessage(Exception ex) => ex is ArgumentException or CsiError or TimeoutException
+    internal static string SafeMessage(Exception ex) => ex is ArgumentException or CsiError or TimeoutException or OperationCanceledException
         ? System.Text.RegularExpressions.Regex.Replace(ex.Message, @"(?:[A-Za-z]:\\|\\\\)[^'""\r\n]*", "[local path]")
         : "Operation failed. Inspect local diagnostics and verify state before retrying.";
 

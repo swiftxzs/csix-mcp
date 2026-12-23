@@ -22,6 +22,7 @@ Save your work and close the clients and CSI applications you want to update. Op
 | `-NoToast` | Hide activity notifications. |
 | `-BridgeLongRun` | Increase CSiBridge deadlines for long batch jobs. See [long-running designs](#long-running-csibridge-designs). |
 | `-SkipPlugins` | Configure the clients without changing CSI plugin registrations. Existing registrations remain in place. |
+| `-PruneOldVersions` | Remove older `v*` sibling folders that are not referenced by any client config, CSI plugin settings or running `csix.exe`. Honors `-WhatIf`. |
 | `-WhatIf` | Preview target paths and products without writing any files. |
 
 The installer updates the command and argument list for each selected product. It reuses existing `csi-` or `csix-` entries and leaves other products alone. If both names exist for one product, consolidate them before installing. Existing Codex settings such as `enabled = false` are preserved. The examples assume standard user configuration paths. For custom client homes or project-specific settings, use the manual entries below.
@@ -154,6 +155,7 @@ foreach ($product in 'csibridge','sap2000','etabs') {
 | `--profile` | Scope |
 | --- | --- |
 | `minimal` | Read-only connection, model context, tables, results and API lookup |
+| `compact` | Low-token daily-driver set (18 tools): connect, profile, audit, tables, results, `review_model`, `render_frame_view`, `run_analysis`, `save_model` and `call_api` |
 | `modeling` | Model editing, checkpoints and change review |
 | `analysis` | Analysis, design and result retrieval. CSiBridge also includes `save_model` and [bridge job management](verification.md#bridge-job-recovery). |
 | `results` | Results, tables, reports and model inspection |

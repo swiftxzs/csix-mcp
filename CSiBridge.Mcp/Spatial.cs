@@ -11,10 +11,17 @@ internal static partial class StructuralTools
             server.AddTool(new McpToolDef { Name=name, Description=description, InputSchema=schema,
                 ReadOnly=true, Idempotent=true, Toolset="inspection", Handler=a=>c.Sta.RunAsync<object?>(()=>run(a)) });
         string Units() => c.GetPresentUnitsName() ?? throw new InvalidDataException("Unknown display units");
-        Read("render_frame_view","Orthographic SVG of frame centerlines from model coordinates. Leaves the desktop and selection unchanged.",
+        Read("render_frame_view","Orthographic SVG (and optional PNG image) of frame centerlines from model coordinates. Supports story, group, elevation filters, areas and supports. Leaves the desktop and selection unchanged.",
             SchemaBuilder.Object(new() { ["plane"]=Str("Projection",["XY","XZ","YZ"],"XZ"),
-                ["frames"]=ArrayOf("string","Up to 200 exact frame IDs. Omit for all within the limit."),
-                ["highlight"]=ArrayOf("string","Frame IDs to emphasize in the drawing. The desktop selection is unchanged.") }),
+                ["frames"]=ArrayOf("string","Up to 2000 exact frame IDs. Omit for all within the limit."),
+                ["highlight"]=ArrayOf("string","Frame IDs to emphasize in the drawing. The desktop selection is unchanged."),
+                ["story"]=Str("ETABS story filter"),
+                ["group"]=Str("CSI group filter"),
+                ["elevation"]=Num("Filter frames with at least one end near this global Z elevation"),
+                ["elevation_tolerance"]=Num("Z tolerance for elevation filter in present units",0.01),
+                ["include_supports"]=Bool("Draw restraint markers on displayed joints",false),
+                ["include_areas"]=Bool("Draw area/slab/wall outlines behind frames (up to 500 areas)",false),
+                ["include_image"]=Bool("Also return a raster PNG as an MCP image content block",false) }),
             a=>FrameView(c,a,Units()));
         Read("get_selection","Current desktop COM selection with native type IDs and names.",SchemaBuilder.Object(),
             _=>new { selection=Selection(c),provenance=c.BuildProvenance() });
@@ -166,6 +173,8 @@ internal static partial class StructuralTools
 
     internal static (string,string) EndpointKey(string a,string b) =>
         string.CompareOrdinal(a,b)<=0 ? (a,b) : (b,a);
+
+    internal static object TakeoffForEquilibrium(CsiBridgeCom c, string units) => Takeoff(c, units, false);
 
     static object Takeoff(CsiBridgeCom c,string units,bool inspectOpenings)
     {

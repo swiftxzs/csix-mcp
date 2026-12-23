@@ -22,6 +22,7 @@ public sealed class UpdateChecker
     private const string RepoApiUrl = "https://api.github.com/repos/swiftxzs/csix-mcp/releases/latest";
     private readonly string _currentVersion;
     private readonly string _cachePath;
+    private readonly string _legacyCachePath;
 
     private static readonly HttpClient Http = new()
     {
@@ -38,7 +39,8 @@ public sealed class UpdateChecker
     {
         _currentVersion = currentVersion.TrimStart('v', 'V');
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        _cachePath = Path.Combine(localApp, "csi-mcp", "update_check.json");
+        _cachePath = Path.Combine(localApp, "csix", "update_check.json");
+        _legacyCachePath = Path.Combine(localApp, "csi-mcp", "update_check.json");
     }
 
     public async Task<UpdateCheckResult> CheckAsync(bool forceRefresh = false)
@@ -108,12 +110,13 @@ public sealed class UpdateChecker
     private bool TryReadFreshCache(out UpdateCheckResult cached)
     {
         cached = null!;
-        if (!File.Exists(_cachePath)) return false;
+        var path = File.Exists(_cachePath) ? _cachePath : (File.Exists(_legacyCachePath) ? _legacyCachePath : null);
+        if (path is null) return false;
         try
         {
-            var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(_cachePath);
+            var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(path);
             if (age > TimeSpan.FromHours(12)) return false;
-            var loaded = JsonSerializer.Deserialize<UpdateCheckResult>(File.ReadAllText(_cachePath));
+            var loaded = JsonSerializer.Deserialize<UpdateCheckResult>(File.ReadAllText(path));
             if (loaded is null) return false;
             cached = loaded;
             return true;

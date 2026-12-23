@@ -33,9 +33,12 @@ internal static class ModelReview
             throw new ArgumentException("Specify cases and units with references");
         var before = await Identity(com);
         var steps = new List<Step>();
+        int completed = 0;
+        const double totalStages = 7;
         async Task Add(string stage, string tool, JsonObject args, Func<JsonNode, IEnumerable<string>> notes, string subject = "")
         {
             StaExecutor.Token.ThrowIfCancellationRequested();
+            await McpServer.ReportProgressAsync(++completed, totalStages, $"{stage}: {tool}" + (string.IsNullOrEmpty(subject) ? "" : $" ({subject})"));
             if (!server.TryGetTool(tool, out _))
             {
                 steps.Add(new(stage, tool, subject, "unsupported", ["Not available in this product or profile"], null));

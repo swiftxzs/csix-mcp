@@ -321,7 +321,39 @@ static async Task TestRequests()
         retry = await mcp.HandleLineAsync(request);
     }
     Check(calls == 1 && retry!.Contains("duplicate_operation") && retry.Contains("\"isError\":true"), "timeout replay");
-    Console.WriteLine("Concurrent operation checks passed.");
+
+    // Progress notifications, client cancellation, product-aware hints and MCP image blocks
+    var notes = new List<string>();
+    var cancelServer = new McpServer("csix-etabs", "1", new() { ToolTimeoutSeconds = 30, ProductDisplayName = "ETABS" });
+    cancelServer.SetNotificationSink(n => { lock (notes) notes.Add(n); return Task.CompletedTask; });
+    var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    cancelServer.AddTool(new()
+    {
+        Name = "long_read", Description = "test", ReadOnly = true, InputSchema = SchemaBuilder.Object(),
+        Handler = async _ =>
+        {
+            await McpServer.ReportProgressAsync(1, 2, "halfway");
+            running.TrySetResult();
+            await Task.Delay(10000, StaExecutor.Token);
+            return new { ok = true };
+        }
+    });
+    cancelServer.AddTool(new()
+    {
+        Name = "img_tool", Description = "test", ReadOnly = true, InputSchema = SchemaBuilder.Object(),
+        Handler = _ => Task.FromResult<object?>(new McpRichResult(new { ok = true }, [new McpImageContent("AAAA")]))
+    });
+    var inFlight = cancelServer.HandleLineAsync("""{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{"name":"long_read","arguments":{},"_meta":{"progressToken":"tok-1"}}}""");
+    await running.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    Check(await cancelServer.HandleLineAsync("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":77}}""") is null, "cancel notification");
+    var cancelReply = (await inFlight)!;
+    Check(cancelReply.Contains("CANCELLED") && cancelReply.Contains("ETABS") && !cancelReply.Contains("CSiBridge"), "client cancellation and product hint");
+    Check(notes.Any(n => n.Contains("notifications/progress") && n.Contains("tok-1") && n.Contains("halfway")), "progress notification delivered");
+    var imgReply = JsonNode.Parse((await cancelServer.HandleLineAsync("""{"jsonrpc":"2.0","id":78,"method":"tools/call","params":{"name":"img_tool","arguments":{}}}"""))!)!;
+    var imgContent = imgReply["result"]!["content"]!.AsArray();
+    Check(imgContent.Count == 2 && (string?)imgContent[1]!["type"] == "image" && (string?)imgContent[1]!["data"] == "AAAA", "MCP image block");
+
+    Console.WriteLine("Concurrent operation, progress, cancellation and image checks passed.");
 }
 
 static async Task TestPipe()

@@ -23,6 +23,7 @@ internal static class ConfigurationDoctor
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var clients = new List<object>();
         var plugins = new List<object>();
+        var activePlugins = new List<object>();
         var running = new List<object>();
         var errors = new List<string>();
         var warnings = new List<string>();
@@ -84,13 +85,18 @@ internal static class ConfigurationDoctor
             }
             try
             {
-                int major = app.IsEtabs ? 22 : 27;
-                var file = Path.Combine(local, "Computers and Structures", $"{app.DisplayName} {major}", $"{app.DisplayName}v{major}.settings");
+                var file = FindSettingsFile(app, local) ?? throw new FileNotFoundException("No CSI settings file found");
                 var plugin = CheckPlugin(file, app);
                 plugins.Add(plugin);
                 if (!plugin.ok) errors.Add($"{app.Key}: check plugin version, registration and visibility");
             }
             catch (Exception ex) { errors.Add($"{app.Key}: missing or invalid plugin registration ({ex.GetType().Name})"); }
+            foreach (var live in CsiBridgeCom.DiscoverPluginInstances(app))
+            {
+                bool match = live.PluginVersion is null || live.PluginVersion == Program.AppVersion;
+                activePlugins.Add(new { product = app.Key, pid = live.Pid, version = live.PluginVersion ?? "unknown", ok = match });
+                if (!match) errors.Add($"Restart {app.DisplayName} (PID {live.Pid}): loaded plugin v{live.PluginVersion} differs from gateway v{Program.AppVersion}");
+            }
         }
         foreach (var process in Process.GetProcessesByName("csix"))
             using (process)
@@ -111,10 +117,34 @@ internal static class ConfigurationDoctor
             warnings,
             clients,
             plugins,
+            active_plugins = activePlugins,
             running,
             errors,
             scope = "User configurations only. Check project overrides separately. Process list includes this gateway. No live connection or plugin invocation."
         };
+    }
+
+    internal static string? FindSettingsFile(ProductConfig app, string? localAppData = null)
+    {
+        var local = localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var root = Path.Combine(local, "Computers and Structures");
+        if (Directory.Exists(root))
+        {
+            var pattern = new System.Text.RegularExpressions.Regex($"^{System.Text.RegularExpressions.Regex.Escape(app.DisplayName)} (\\d+)$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var match = Directory.EnumerateDirectories(root, app.DisplayName + " *")
+                .Select(d => (Dir: d, Match: pattern.Match(Path.GetFileName(d))))
+                .Where(x => x.Match.Success && int.TryParse(x.Match.Groups[1].Value, out _))
+                .Select(x => (Major: int.Parse(x.Match.Groups[1].Value),
+                    File: Path.Combine(x.Dir, $"{app.DisplayName}v{x.Match.Groups[1].Value}.settings")))
+                .Where(x => File.Exists(x.File))
+                .OrderByDescending(x => x.Major)
+                .FirstOrDefault();
+            if (match.File is not null) return match.File;
+        }
+        int fallback = app.IsEtabs ? 22 : 27;
+        var legacy = Path.Combine(root, $"{app.DisplayName} {fallback}", $"{app.DisplayName}v{fallback}.settings");
+        return File.Exists(legacy) ? legacy : null;
     }
 
     internal sealed record PluginStatus(string product, string? version, bool visible, bool registered, bool ok);
