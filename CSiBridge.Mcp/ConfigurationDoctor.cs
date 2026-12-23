@@ -85,10 +85,18 @@ internal static class ConfigurationDoctor
             }
             try
             {
-                var file = FindSettingsFile(app, local) ?? throw new FileNotFoundException("No CSI settings file found");
-                var plugin = CheckPlugin(file, app);
-                plugins.Add(plugin);
-                if (!plugin.ok) errors.Add($"{app.Key}: check plugin version, registration and visibility");
+                var files = FindAllSettingsFiles(app, local);
+                if (files.Length == 0) throw new FileNotFoundException("No CSI settings file found");
+                foreach (var (major, file) in files)
+                {
+                    try
+                    {
+                        var plugin = CheckPlugin(file, app, major);
+                        plugins.Add(plugin);
+                        if (!plugin.ok) errors.Add($"{app.Key} v{major}: check plugin version, registration and visibility");
+                    }
+                    catch (Exception ex) { errors.Add($"{app.Key} v{major}: missing or invalid plugin registration ({ex.GetType().Name})"); }
+                }
             }
             catch (Exception ex) { errors.Add($"{app.Key}: missing or invalid plugin registration ({ex.GetType().Name})"); }
             foreach (var live in CsiBridgeCom.DiscoverPluginInstances(app))
@@ -124,7 +132,7 @@ internal static class ConfigurationDoctor
         };
     }
 
-    internal static string? FindSettingsFile(ProductConfig app, string? localAppData = null)
+    internal static (int Major, string Path)[] FindAllSettingsFiles(ProductConfig app, string? localAppData = null)
     {
         var local = localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var root = Path.Combine(local, "Computers and Structures");
@@ -132,24 +140,30 @@ internal static class ConfigurationDoctor
         {
             var pattern = new System.Text.RegularExpressions.Regex($"^{System.Text.RegularExpressions.Regex.Escape(app.DisplayName)} (\\d+)$",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            var match = Directory.EnumerateDirectories(root, app.DisplayName + " *")
+            var matches = Directory.EnumerateDirectories(root, app.DisplayName + " *")
                 .Select(d => (Dir: d, Match: pattern.Match(Path.GetFileName(d))))
                 .Where(x => x.Match.Success && int.TryParse(x.Match.Groups[1].Value, out _))
                 .Select(x => (Major: int.Parse(x.Match.Groups[1].Value),
-                    File: Path.Combine(x.Dir, $"{app.DisplayName}v{x.Match.Groups[1].Value}.settings")))
-                .Where(x => File.Exists(x.File))
+                    Path: Path.Combine(x.Dir, $"{app.DisplayName}v{x.Match.Groups[1].Value}.settings")))
+                .Where(x => File.Exists(x.Path))
                 .OrderByDescending(x => x.Major)
-                .FirstOrDefault();
-            if (match.File is not null) return match.File;
+                .ToArray();
+            if (matches.Length > 0) return matches;
         }
         int fallback = app.IsEtabs ? 22 : 27;
         var legacy = Path.Combine(root, $"{app.DisplayName} {fallback}", $"{app.DisplayName}v{fallback}.settings");
-        return File.Exists(legacy) ? legacy : null;
+        return File.Exists(legacy) ? [(fallback, legacy)] : [];
     }
 
-    internal sealed record PluginStatus(string product, string? version, bool visible, bool registered, bool ok);
+    internal static string? FindSettingsFile(ProductConfig app, string? localAppData = null)
+    {
+        var all = FindAllSettingsFiles(app, localAppData);
+        return all.Length > 0 ? all[0].Path : null;
+    }
 
-    internal static PluginStatus CheckPlugin(string file, ProductConfig app)
+    internal sealed record PluginStatus(string product, string? version, bool visible, bool registered, bool ok, int? csi_major = null);
+
+    internal static PluginStatus CheckPlugin(string file, ProductConfig app, int? csiMajor = null)
     {
         var outer = XElement.Load(file);
         var list = XElement.Parse(outer.Elements("PlugIn").Single().Value.TrimStart('\uFEFF'));
@@ -162,6 +176,6 @@ internal static class ConfigurationDoctor
         bool registered = File.Exists(path) &&
             entry.Element("ClassVersion")?.Value == (app.IsEtabs ? "1" : "2") &&
             string.Equals(Path.GetFileName(path), app.DisplayName + ".Plugin.dll", StringComparison.OrdinalIgnoreCase);
-        return new(app.Key, version, visible, registered, registered && visible && version == Program.AppVersion);
+        return new(app.Key, version, visible, registered, registered && visible && version == Program.AppVersion, csiMajor);
     }
 }

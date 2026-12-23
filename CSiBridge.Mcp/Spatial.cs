@@ -11,7 +11,7 @@ internal static partial class StructuralTools
             server.AddTool(new McpToolDef { Name=name, Description=description, InputSchema=schema,
                 ReadOnly=true, Idempotent=true, Toolset="inspection", Handler=a=>c.Sta.RunAsync<object?>(()=>run(a)) });
         string Units() => c.GetPresentUnitsName() ?? throw new InvalidDataException("Unknown display units");
-        Read("render_frame_view","Orthographic SVG (and optional PNG image) of frame centerlines from model coordinates. Supports story, group, elevation filters, areas and supports. Leaves the desktop and selection unchanged.",
+        Read("render_frame_view","Orthographic SVG (and optional PNG image) of frame centerlines from model coordinates. Supports story, group, elevation filters, areas, supports, and deformed/force/utilization overlays. Leaves the desktop and selection unchanged.",
             SchemaBuilder.Object(new() { ["plane"]=Str("Projection",["XY","XZ","YZ"],"XZ"),
                 ["frames"]=ArrayOf("string","Up to 2000 exact frame IDs. Omit for all within the limit."),
                 ["highlight"]=ArrayOf("string","Frame IDs to emphasize in the drawing. The desktop selection is unchanged."),
@@ -21,6 +21,9 @@ internal static partial class StructuralTools
                 ["elevation_tolerance"]=Num("Z tolerance for elevation filter in present units",0.01),
                 ["include_supports"]=Bool("Draw restraint markers on displayed joints",false),
                 ["include_areas"]=Bool("Draw area/slab/wall outlines behind frames (up to 500 areas)",false),
+                ["overlay"]=Str("Optional post-processing overlay",["deformed","M3","V2","P","utilization"]),
+                ["case"]=Str("Load case or combination name (required for deformed, M3, V2 or P overlay)"),
+                ["scale"]=Num("Optional visual scale multiplier for deformed shape or force diagram"),
                 ["include_image"]=Bool("Also return a raster PNG as an MCP image content block",false) }),
             a=>FrameView(c,a,Units()));
         Read("get_selection","Current desktop COM selection with native type IDs and names.",SchemaBuilder.Object(),
@@ -184,9 +187,13 @@ internal static partial class StructuralTools
         var chords=new List<Chord>();
         double totalLength=0,knownVolume=0,knownWeight=0;
         int incomplete=0;
-        foreach(var name in Names(c,"FrameObj"))
+        var frameNames=Names(c,"FrameObj");
+        int frameIdx=0;
+        foreach(var name in frameNames)
         {
             StaExecutor.Token.ThrowIfCancellationRequested();
+            if(++frameIdx==1 || frameIdx%200==0 || frameIdx==frameNames.Count)
+                McpServer.ReportProgress(frameIdx,Math.Max(1,frameNames.Count),$"Measuring frame {frameIdx}/{frameNames.Count}");
             var joints=Points(c,"frame",name);
             var key=EndpointKey(joints[0],joints[1]);
             string? same_endpoints_as=seen.GetValueOrDefault(key);

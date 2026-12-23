@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefineConstants>$(DefineConstants);ETABS</DefineConstants>
-    <Version>3.1.0</Version>
+    <Version>3.2.0</Version>
     <ETABS_DIR Condition="'$(ETABS_DIR)' == ''">C:\Program Files\Computers and Structures\ETABS 22</ETABS_DIR>
   </PropertyGroup>
   <ItemGroup>

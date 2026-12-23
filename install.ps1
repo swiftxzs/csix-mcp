@@ -15,6 +15,8 @@ param(
     [switch]$SkipPlugins,
     [Parameter(ParameterSetName = 'Clients')]
     [switch]$BridgeLongRun,
+    [Parameter(ParameterSetName = 'Clients')]
+    [switch]$Unified,
     [switch]$PruneOldVersions
 )
 
@@ -43,13 +45,14 @@ foreach ($p in $products) {
     if ($p -ne 'all' -and $p -notin $allProducts) { throw "Unknown product '$p'." }
 }
 if ('all' -in $products) { $products = $allProducts }
-if ($BridgeLongRun -and 'csibridge' -in $products) {
+$clientProducts = if ($Unified) { @('all') } else { $products }
+if ($BridgeLongRun -and ('csibridge' -in $products -or $Unified)) {
     Write-Warning 'Long-run mode treats 300s gateway and 600s client values as installer defaults, even if explicitly set. Review custom settings before applying.'
 }
 
 $profileSpecified = $PSBoundParameters.ContainsKey('Profile')
 function Get-GatewayArguments([string]$Target, [string[]]$Previous) {
-    $long = $BridgeLongRun -and $Target -eq 'csibridge'
+    $long = $BridgeLongRun -and ($Target -eq 'csibridge' -or $Target -eq 'all')
     $deadline = if ($long) { '1800' } else { '300' }
     if ($long -and $Previous.Count) {
         $values = @($Previous)
@@ -87,8 +90,8 @@ function Update-CodexConfig([string]$Text) {
     $nl = if ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
     # JSON double-quoted paths also escape Windows backslashes correctly in TOML.
     $command = 'command = ' + (ConvertTo-Json -InputObject $exe -Compress)
-    foreach ($p in $products) {
-        $long = $BridgeLongRun -and $p -eq 'csibridge'
+    foreach ($p in $clientProducts) {
+        $long = $BridgeLongRun -and ($p -eq 'csibridge' -or $p -eq 'all')
         $limit = if ($long) { 2100 } else { 600 }
         $arguments = 'args = ' + (ConvertTo-Json -InputObject @(Get-GatewayArguments $p) -Compress)
         # Stop at the next table, including nested server settings such as .env.
@@ -149,7 +152,7 @@ function Update-JsonConfig([string]$Text, [string]$ClientName) {
     }
     $servers = $cfg.mcpServers
     if ($servers -isnot [pscustomobject]) { throw 'Expected mcpServers to be a JSON object.' }
-    foreach ($p in $products) {
+    foreach ($p in $clientProducts) {
         $names = @("csi-$p","csix-$p" | Where-Object { $servers.PSObject.Properties[$_] })
         if ($names.Count -gt 1) { throw "Multiple entries for $p. Consolidate them before installing." }
         $name = if ($names.Count) { $names[0] } elseif ($ClientName -eq 'claude-code') { "csi-$p" } else { "csix-$p" }
@@ -160,7 +163,7 @@ function Update-JsonConfig([string]$Text, [string]$ClientName) {
         $entry | Add-Member -Force -NotePropertyName args -NotePropertyValue @(Get-GatewayArguments $p $entry.args)
         if ($ClientName -eq 'claude-code') { $entry | Add-Member -Force -NotePropertyName type -NotePropertyValue 'stdio' }
         if ($ClientName -eq 'antigravity') {
-            $long = $BridgeLongRun -and $p -eq 'csibridge'
+            $long = $BridgeLongRun -and ($p -eq 'csibridge' -or $p -eq 'all')
             if ($null -eq $entry.timeoutSeconds -or ($long -and $entry.timeoutSeconds -eq 600)) {
                 $limit = if ($long) { 2100 } else { 600 }
                 $entry | Add-Member -Force -NotePropertyName timeoutSeconds -NotePropertyValue $limit

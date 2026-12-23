@@ -373,6 +373,7 @@ internal static class BridgeBatches
                         var part = input.plan[i];
                         Directory.CreateDirectory(Path.GetDirectoryName(Model(i))!);
                         job.Step(i, "preparing", $"preparing batch {i + 1}");
+                        McpServer.ReportProgress(i + 1, input.plan.Length * 3.0, $"Preparing batch {i + 1}/{input.plan.Length}");
                         BridgeEvidence.Copy(snapshot, Model(i), input.files);
                         Open(c, i);
                         Log($"Preparing batch {i + 1}, {part.Keep.Count} combinations");
@@ -419,6 +420,7 @@ internal static class BridgeBatches
                     try
                     {
                         job.Step(i, "running", $"design batch {i + 1}", p);
+                        McpServer.ReportProgress(input.plan.Length + i + 1, input.plan.Length * 3.0, $"Running native design batch {i + 1}/{input.plan.Length} (PID {p.Id})");
                         Log($"Design {i + 1}/{input.plan.Length}, PID {p.Id}");
                         while (!p.HasExited)
                         {

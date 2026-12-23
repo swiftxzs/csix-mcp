@@ -87,15 +87,22 @@ internal static class ViewCapture
                     return bmp;
                 }
                 int w = r.Right - r.Left, h = r.Bottom - r.Top;
+                string method = "PrintWindow";
                 using var primary = CaptureWith(window, w, h, 2);
                 Bitmap image = primary;
                 Bitmap? fallback = null;
+                Bitmap? wgc = null;
                 try
                 {
                     if (Blank(image) || EmptyViews(image))
                     {
                         fallback = CaptureWith(window, w, h, 0);
-                        if (!Blank(fallback) && !EmptyViews(fallback)) image = fallback;
+                        if (!Blank(fallback) && !EmptyViews(fallback)) { image = fallback; method = "PrintWindow-legacy"; }
+                    }
+                    if (Blank(image) || EmptyViews(image))
+                    {
+                        wgc = WgcCapture.TryCapture(window);
+                        if (wgc != null && !Blank(wgc) && !EmptyViews(wgc)) { image = wgc; method = "WindowsGraphicsCapture"; }
                     }
                     if (Blank(image)) throw Unsupported("The window returned a blank image. Use render_frame_view.");
                     if (EmptyViews(image)) throw Unsupported("The model views came back empty, so no image was saved. Use render_frame_view with include_image=true.");
@@ -105,11 +112,12 @@ internal static class ViewCapture
                     string path = Path.Combine(folder, $"view_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.png");
                     output.Save(path, ImageFormat.Png);
                     var payload = new { path, width = output.Width, height = output.Height, scale, pid, title = target.MainWindowTitle,
+                        capture_method = method,
                         scope = "Whole application window at its current zoom and display settings.", provenance };
                     if (!includeImage) return payload;
                     return new McpRichResult(payload, [new McpImageContent(Convert.ToBase64String(File.ReadAllBytes(path)))]);
                 }
-                finally { fallback?.Dispose(); }
+                finally { wgc?.Dispose(); fallback?.Dispose(); }
             }
             finally { foreach (var p in processes) p.Dispose(); }
         })

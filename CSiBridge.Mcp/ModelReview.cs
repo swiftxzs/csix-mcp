@@ -82,11 +82,13 @@ internal static class ModelReview
         var after = await Identity(com);
         if (!JsonNode.DeepEquals(before, after))
             throw new CsiError("Model, units or analysis changed during the review", CsiErrorCode.MODEL_CHANGED);
+        string? previewSvg = await com.Sta.RunAsync(() => StructuralTools.TryRenderSvgForReview(com));
         var rows = Rows(com.ProductCfg.DisplayName, before, cases, steps);
+        var sheets = Sheets(com.ProductCfg.DisplayName, before, cases, steps);
         string dir = ReportFiles.Write(folder, "review", $"{com.ProductCfg.DisplayName} model review", rows, new
         {
             schema_version = 1, product = com.ProductCfg.Key, identity = before, cases, steps
-        }, escapePdf: true);
+        }, escapePdf: true, sheets: sheets, embeddedSvg: previewSvg);
         return new Dictionary<string, object?>
         {
             ["product"] = com.ProductCfg.Key, ["directory"] = dir,
@@ -201,5 +203,56 @@ internal static class ModelReview
             }
         }
         return rows;
+    }
+
+    internal static Dictionary<string, List<string[]>> Sheets(string product, JsonObject identity, string[] cases, List<Step> steps)
+    {
+        string Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<double>(out var d) ? d.ToString("G10", CultureInfo.InvariantCulture) : n?.ToString() ?? "-";
+        JsonNode? Data(string tool) => steps.FirstOrDefault(s => s.Tool == tool && s.Data != null)?.Data;
+        List<string[]> summary =
+        [
+            ["Model review", product],
+            ["Outcomes", .. steps.GroupBy(s => s.Outcome).OrderBy(g => g.Key).Select(g => $"{g.Key} = {g.Count()}")],
+            ["Listed checks only. Not a design verdict."]
+        ];
+        foreach (var key in new[] { "model_file", "product_build", "present_units", "model_revision", "analysis_revision", "model_locked", "transport" })
+            summary.Add([key.Replace('_', ' '), Text(identity[key])]);
+        summary.Add(["cases", cases.Length == 0 ? "none" : string.Join(", ", cases)]);
+        summary.Add(["Stage", "Check", "Subject", "Outcome", "Notes"]);
+        foreach (var s in steps) summary.Add([s.Stage, s.Tool, s.Subject, s.Outcome, string.Join("; ", s.Notes)]);
+        var sheets = new Dictionary<string, List<string[]>> { ["Summary"] = summary };
+
+        if (Data("material_takeoff") is { } takeoff)
+        {
+            var q = new List<string[]> { new[] { "Gross frame quantities by section", Text(takeoff["units"]) } };
+            string[] fields = ["material", "section", "count", "length", "known_volume", "known_weight", "missing_weight"];
+            q.Add(fields);
+            foreach (var g in takeoff["by_section"]!.AsArray()) q.Add([.. fields.Select(f => Text(g![f]))]);
+            q.Add(["Total length", Text(takeoff["totalLength"]), "Overlap excess", Text(takeoff["overlap_excess_length"]), "Net length", Text(takeoff["net_frame_length"])]);
+            sheets["Quantities"] = q;
+        }
+        if (Data("verify_analysis")?["rows"] is JsonArray { Count: > 0 } reactions)
+        {
+            var rSheet = new List<string[]> { new[] { "Base reactions", Text(identity["present_units"]) } };
+            var fields = reactions[0]!.AsObject().Select(p => p.Key).ToArray();
+            rSheet.Add(fields);
+            foreach (var r in reactions.Take(500)) rSheet.Add([.. fields.Select(f => Text(r![f]))]);
+            sheets["Reactions"] = rSheet;
+        }
+        if (Data("get_critical_results") is { } critical)
+        {
+            var eSheet = new List<string[]>
+            {
+                new[] { "Signed extremes", Text(critical["function"]), Text(critical["axis"]), Text(critical["units"]) },
+                new[] { "Field", "Extreme", "Value", "Object", "Case", "Station", "Step" }
+            };
+            foreach (var c in critical["controls"]!.AsArray())
+            {
+                var source = c!["Rows"]?[0];
+                eSheet.Add([Text(c["Field"]), Text(c["Extreme"]), Text(c["Value"]), Text(source?["Obj"]), Text(source?["LoadCase"]), Text(source?["ObjSta"]), Text(source?["StepNum"])]);
+            }
+            sheets["Extremes"] = eSheet;
+        }
+        return sheets;
     }
 }

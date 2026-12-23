@@ -245,9 +245,11 @@ internal static partial class StructuralTools
         int limit = Limit(args);
         if ((double?)args["tolerance"] is <= 0) throw new ArgumentException("Specify positive tolerance");
         var result = new Row { ["provenance"] = com.BuildProvenance() };
+        McpServer.ReportProgress(1, 3, $"Auditing {com.Product} ({tool})...");
         if (all || tool == "check_load_combinations") result["combinations"] = Combinations(com, limit);
         if (tool == "check_load_combinations") return result;
         var points = Names(com, "PointObj");
+        McpServer.ReportProgress(2, 3, $"Inspecting {points.Count} joints...");
         var frames = Names(com, "FrameObj");
         if (all || tool == "check_load_assignments") result["loads"] = Loads(com, points, frames, limit);
         if (tool == "check_load_assignments") return result;

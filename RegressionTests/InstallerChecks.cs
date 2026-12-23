@@ -198,6 +198,22 @@ internal static class InstallerChecks
             Check(((List<string>)entries["mcp_servers.csi-etabs"]["args"]!)[3] == "minimal", "Expected minimal profile");
 
             Install(["-Client", "claude,antigravity", "-Product", "sap2000"]);
+
+            // Unified single-server installation (-Unified)
+            var unifiedHome = Path.Combine(home, "unified-test");
+            Directory.CreateDirectory(unifiedHome);
+            var uEnv = new Dictionary<string, string>
+            {
+                ["USERPROFILE"] = unifiedHome,
+                ["APPDATA"] = Path.Combine(unifiedHome, "Roaming"),
+                ["LOCALAPPDATA"] = Path.Combine(unifiedHome, "Local")
+            };
+            var (uRc, uOut) = RunPs(shell, installer, ["-Client", "codex,claude-code", "-Product", "all", "-Profile", "compact", "-Unified", "-SkipPlugins"], uEnv);
+            Check(uRc == 0, $"Unified install failed: {uOut}");
+            var uCodex = ParseTomlTables(File.ReadAllText(Path.Combine(unifiedHome, ".codex", "config.toml"), Encoding.UTF8));
+            Check(uCodex.ContainsKey("mcp_servers.csi-all") && !uCodex.ContainsKey("mcp_servers.csi-etabs"), "Expected single csi-all server");
+            var uArgs = (List<string>)uCodex["mcp_servers.csi-all"]["args"]!;
+            Check(uArgs.Contains("all") && uArgs.Contains("compact"), "Expected --product all --profile compact");
             var desktop = Path.Combine(home, "Roaming", "Claude", "claude_desktop_config.json");
             var gemini = Path.Combine(home, ".gemini", "config", "mcp_config.json");
             Check(JsonNode.Parse(File.ReadAllText(desktop, Encoding.UTF8))!["mcpServers"]!.AsObject().ContainsKey("csix-sap2000"), "Desktop missing csix-sap2000");

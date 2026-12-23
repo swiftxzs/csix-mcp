@@ -100,3 +100,7 @@ jobs:
               throw "$product handshake or tool count failed"
             }
           }
+          $uOut = .\CSiBridge.Mcp\bin\Release\net10.0-windows\csix.exe --product all --selftest
+          if ($LASTEXITCODE -ne 0) { throw "unified selftest failed" }
+          $uRes = ($uOut -join "`n") | ConvertFrom-Json
+          if (!$uRes.headless_mcp_handshake_ok -or $uRes.mcp_tools_registered -lt 120) { throw "unified handshake failed" }

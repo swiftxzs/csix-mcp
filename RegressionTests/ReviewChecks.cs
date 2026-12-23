@@ -38,6 +38,35 @@ internal static class ReviewChecks
         byte[] png = StructuralTools.RenderPng(cross, "XZ", "m", ["A"], [area], [[0, 0, 0]]);
         Check(png.Length > 500 && png[0] == 0x89 && png[1] == 0x50 && png[2] == 0x4E && png[3] == 0x47, "Valid PNG raster render");
 
+        // Overlays: deformed, force diagram (M3), and utilization
+        var defOverlay = new StructuralTools.ViewOverlay("deformed", "DEAD",
+            DeformedChords: new() { ["A"] = C("A", 0, 0, 0, 3.1, 0, 2.9), ["B"] = C("B", 0, 0, 2.9, 3.1, 0, 0) },
+            MinValue: 0, MaxValue: 0.14, Scale: 10, Summary: "Deformed (DEAD)");
+        string defSvg = StructuralTools.Draw(cross, "XZ", "m", null, null, null, defOverlay);
+        Check(defSvg.Contains("stroke-dasharray") && defSvg.Contains("Deformed (DEAD)"), "Deformed SVG overlay");
+        Check(StructuralTools.RenderPng(cross, "XZ", "m", null, null, null, defOverlay).Length > 500, "Deformed PNG overlay");
+
+        var diagOverlay = new StructuralTools.ViewOverlay("M3", "DEAD",
+            Diagrams: new() { ["A"] = [new(0, 10), new(0.3, 15), new(0.6, -20), new(1, 5)] },
+            MinValue: -20, MaxValue: 15, Scale: 2.0, Summary: "M3 (DEAD)");
+        string diagSvg = StructuralTools.Draw(cross, "XZ", "m", null, null, null, diagOverlay);
+        Check(diagSvg.Contains("#1c7ed6") && diagSvg.Contains("#e03131") && diagSvg.Contains("M3 (DEAD)"), "M3 SVG diagram");
+        Check(StructuralTools.RenderPng(cross, "XZ", "m", null, null, null, diagOverlay).Length > 500, "M3 PNG diagram");
+
+        var utilOverlay = new StructuralTools.ViewOverlay("utilization", null,
+            Ratios: new() { ["A"] = 1.15, ["B"] = 0.55 }, MinValue: 0.55, MaxValue: 1.15, Summary: "Utilization");
+        string utilSvg = StructuralTools.Draw(cross, "XZ", "m", null, null, null, utilOverlay);
+        Check(utilSvg.Contains("#c92a2a") && utilSvg.Contains("#2b8a3e"), "Utilization color scale");
+        Check(StructuralTools.RenderPng(cross, "XZ", "m", null, null, null, utilOverlay).Length > 500, "Utilization PNG");
+
+        // 3D polygon area vector & projected loads for live equilibrium
+        var (vec, areaMag) = RevisionTools.PolygonAreaVector([[0, 0, 0], [4, 0, 0], [4, 3, 4], [0, 3, 4]]);
+        Check(Near(areaMag, 20) && Near(Math.Abs(vec[2]), 12) && Near(Math.Abs(vec[1]), 16), $"3D polygon area/projections {areaMag}");
+        double[] fAcc = [0, 0, 0];
+        Check(RevisionTools.AddDirectedForce(fAcc, 10, 5, 4, 0, 0, 4) && Near(fAcc[2], -20), "Gravity load");
+        Check(RevisionTools.AddDirectedForce(fAcc, 11, 2, 5, 0, 0, 3) && Near(fAcc[2], -26), "Projected gravity load");
+        Check(!RevisionTools.AddDirectedForce(fAcc, 1, 1, 1, 1, 1, 1), "Reject local direction");
+
         // Story screening checks (ASCE7-22 & EC8)
         Row[] storyList = [
             new() { ["StoryNames"] = "S1", ["StoryElevs"] = 3.0 },
@@ -74,6 +103,8 @@ internal static class ReviewChecks
         File.WriteAllText(et22, "<Settings/>");
         File.WriteAllText(et23, "<Settings/>");
         Check(ConfigurationDoctor.FindSettingsFile(ProductConfig.ETABS, fakeLocal) == et23, "Dynamic settings picks newest major version");
+        var allEt = ConfigurationDoctor.FindAllSettingsFiles(ProductConfig.ETABS, fakeLocal);
+        Check(allEt.Length == 2 && allEt[0].Major == 23 && allEt[1].Major == 22, "Multi-version settings discovery");
 
         // Direct review.json comparison
         string r1 = Path.Combine(folder, "rev1.json"), r2 = Path.Combine(folder, "rev2.json");
@@ -108,9 +139,20 @@ internal static class ReviewChecks
         Check(ModelReview.Issues(JsonNode.Parse("""{"a":{"issues":["x","x"]},"issues":[],"floors":[{"issues":["y"]}]}""")).SequenceEqual(["x", "y"]), "Nested issues");
         var rows = ModelReview.Rows("SAP2000", JsonNode.Parse("""{"model_file":"C:\\Größe\\橋.sdb","present_units":"kN_m_C"}""")!.AsObject(), ["DEAD"],
             [new("inspect", "x", "", "failed", ["<b>"], null)]);
-        string dir = ReportFiles.Write(folder, "review", "t", rows, new { rows }, true);
+        var multiSheets = new Dictionary<string, List<string[]>>
+        {
+            ["Summary"] = rows,
+            ["Metrics"] = [["Label", "Value", "Code"], ["Force", "13.86", "001"]]
+        };
+        string dir = ReportFiles.Write(folder, "review", "t", rows, new { rows }, true, multiSheets, svg);
         Check(File.ReadAllText(Path.Combine(dir, "review.pdf")).Contains(@"\\u6A4B") && File.ReadAllText(Path.Combine(dir, "review.html")).Contains("&lt;b&gt;") &&
-            File.ReadAllText(Path.Combine(dir, "review.html")).Contains("橋"), "Report text");
+            File.ReadAllText(Path.Combine(dir, "review.html")).Contains("橋") && File.ReadAllText(Path.Combine(dir, "review.html")).Contains("<svg"), "Report text and SVG");
+        using (var xz = System.IO.Compression.ZipFile.OpenRead(Path.Combine(dir, "review.xlsx")))
+        {
+            using var s2 = new StreamReader(xz.GetEntry("xl/worksheets/sheet2.xml")!.Open());
+            string xml2 = s2.ReadToEnd();
+            Check(xml2.Contains("<c t='n'><v>13.86</v></c>") && xml2.Contains("<t>001</t>"), "Excel numeric cell and leading-zero preservation");
+        }
         Console.WriteLine("Review, overlap and capture checks passed.");
     }
 
@@ -130,6 +172,15 @@ internal static class ReviewChecks
                 return (server.Tools.Count, list.Length);
             }
             var full = await Size(null);
+            if (product.IsEtabs)
+            {
+                var etServer = new McpServer("et", "1");
+                var etDocs = new CsiDocs(com.InstallDir, product);
+                CsiBridgeTools.RegisterAll(etServer, com, etDocs);
+                RvtStyleTools.RegisterAll(etServer, com, etDocs, new TargetSafety(folder), new ToolBaker());
+                Check(etServer.TryGetTool("save_checkpoint", out var cp) && cp.Description.Contains(".edb") && !cp.Description.Contains("CSiBridge"),
+                    "Product-aware checkpoint description for ETABS");
+            }
             foreach (var (name, allowed) in CSiBridge.Mcp.Program.ProfileTools)
             {
                 var part = await Size(allowed);
@@ -225,5 +276,317 @@ internal static class ReviewChecks
             if (com.IsConnected) await com.Sta.RunAsync(() => com.Disconnect(true));
         }
         temp.Delete(true);
+    }
+
+    internal static async Task LiveV32(string target)
+    {
+        if (target == "sap2000") { await LiveV32Sap2000(); return; }
+        if (target == "etabs") { await LiveV32Etabs(); return; }
+        if (target == "csibridge-plugin") { await LiveV32PluginConcurrency(); return; }
+        throw new ArgumentException("Use sap2000, etabs, or csibridge-plugin");
+    }
+
+    static async Task LiveV32Sap2000()
+    {
+        var product = ProductConfig.SAP2000;
+        var settingsPath = ConfigurationDoctor.FindSettingsFile(product);
+        using var com = new CsiBridgeCom(product);
+        if (!com.IsAvailable) throw new Exception(com.InitError);
+        var temp = Directory.CreateTempSubdirectory("csix-v32-sap-");
+        var server = new McpServer("v32-sap", "1", new() { ProductDisplayName = "SAP2000" });
+        var docs = new CsiDocs(com.InstallDir, product);
+        CsiBridgeTools.RegisterAll(server, com, docs);
+        RvtStyleTools.RegisterAll(server, com, docs, new TargetSafety(temp.FullName), new ToolBaker());
+        async Task<JsonNode> Call(string name, object? input = null)
+        {
+            var raw = await server.InvokeToolInternalAsync(name, JsonSerializer.SerializeToNode(input ?? new { })!.AsObject());
+            return JsonSerializer.SerializeToNode(raw is McpRichResult rich ? rich.Data : raw)!;
+        }
+        async Task<McpRichResult> CallRich(string name, object? input = null) =>
+            (McpRichResult)(await server.InvokeToolInternalAsync(name, JsonSerializer.SerializeToNode(input ?? new { })!.AsObject()))!;
+
+        var reviewDirs = new List<string>();
+        try
+        {
+            string model = Path.Combine(temp.FullName, "eq_frame_slab.sdb");
+            string dead = "", topJ1 = "";
+            await com.Sta.RunAsync(() =>
+            {
+                com.Connect("start", null, Path.Combine(com.InstallDir, product.ProcessName + ".exe"), false);
+                com.Checked("InitializeNewModel", new object?[] { 6 }); // kN_m_C
+                com.Checked("File.NewBlank");
+                com.Checked("PropMaterial.SetMaterial", new object?[] { "STEEL", 1 });
+                com.Checked("PropMaterial.SetWeightAndMass", new object?[] { "STEEL", 1, 77d });
+                com.Checked("PropMaterial.SetMaterial", new object?[] { "CONC", 2 });
+                com.Checked("PropMaterial.SetWeightAndMass", new object?[] { "CONC", 1, 24d });
+                com.Checked("PropFrame.SetRectangle", new object?[] { "B1", "STEEL", 0.3, 0.2 });
+                com.Checked("PropArea.SetShell_1", new object?[] { "SLAB", 1, false, "CONC", 0d, 0.2, 0.2 });
+
+                // 4m x 3m bay, 3m high
+                var c1 = (string)com.Checked("FrameObj.AddByCoord", new object?[] { 0d, 0d, 0d, 0d, 0d, 3d, null, "B1" }).Outputs["Name"]!;
+                var c2 = (string)com.Checked("FrameObj.AddByCoord", new object?[] { 4d, 0d, 0d, 4d, 0d, 3d, null, "B1" }).Outputs["Name"]!;
+                var c3 = (string)com.Checked("FrameObj.AddByCoord", new object?[] { 4d, 3d, 0d, 4d, 3d, 3d, null, "B1" }).Outputs["Name"]!;
+                var c4 = (string)com.Checked("FrameObj.AddByCoord", new object?[] { 0d, 3d, 0d, 0d, 3d, 3d, null, "B1" }).Outputs["Name"]!;
+                var b1 = (string)com.Checked("FrameObj.AddByCoord", new object?[] { 0d, 0d, 3d, 4d, 0d, 3d, null, "B1" }).Outputs["Name"]!;
+                var b2 = (string)com.Checked("FrameObj.AddByCoord", new object?[] { 4d, 0d, 3d, 4d, 3d, 3d, null, "B1" }).Outputs["Name"]!;
+                var b3 = (string)com.Checked("FrameObj.AddByCoord", new object?[] { 4d, 3d, 3d, 0d, 3d, 3d, null, "B1" }).Outputs["Name"]!;
+                var b4 = (string)com.Checked("FrameObj.AddByCoord", new object?[] { 0d, 3d, 3d, 0d, 0d, 3d, null, "B1" }).Outputs["Name"]!;
+                foreach (var col in new[] { c1, c2, c3, c4 })
+                {
+                    string basePt = (string)com.Checked("FrameObj.GetPoints", new object?[] { col }).Outputs["Point1"]!;
+                    com.Checked("PointObj.SetRestraint", new object?[] { basePt, new[] { true, true, true, true, true, true } });
+                }
+                topJ1 = (string)com.Checked("FrameObj.GetPoints", new object?[] { c1 }).Outputs["Point2"]!;
+                var slab = (string)com.Checked("AreaObj.AddByCoord", new object?[] { 4, new[] { 0d, 4d, 4d, 0d }, new[] { 0d, 0d, 3d, 3d }, new[] { 3d, 3d, 3d, 3d }, null, "SLAB" }).Outputs["Name"]!;
+
+                dead = Engineering.Names(com, "LoadCases.GetNameList").First(n => n.Equals("DEAD", StringComparison.OrdinalIgnoreCase));
+                // Add all 4 live load types to DEAD: joint force (FX=15), frame distributed (gravity 10 kN/m on 4m = -40 kN), frame point (gravity 12 kN), area uniform (gravity 5 kN/m2 on 12 m2 = -60 kN)
+                com.Checked("PointObj.SetLoadForce", new object?[] { topJ1, dead, new[] { 15d, 0d, 0d, 0d, 0d, 0d } });
+                com.Checked("FrameObj.SetLoadDistributed", new object?[] { b1, dead, 1, 10, 0d, 1d, 10d, 10d });
+                com.Checked("FrameObj.SetLoadPoint", new object?[] { b2, dead, 1, 10, 0.5, 12d });
+                com.Checked("AreaObj.SetLoadUniform", new object?[] { slab, dead, 5d, 10 });
+                com.Checked("File.Save", new Row { ["FileName"] = model });
+                return true;
+            });
+
+            await Call("run_analysis", new { cases = new[] { dead }, confirm_execution = true });
+
+            // 1. Live equilibrium across joint + frame dist + frame point + area uniform + frame & area self-weight
+            var eq = await Call("check_equilibrium", new { @case = dead, from_model = true, force_tolerance = 0.05 });
+            Console.WriteLine("SAP2000 live equilibrium: " + eq.ToJsonString());
+            Check((string?)eq["assessment"] == "balanced" && (string?)eq["inventory_status"] == "supported_sources_complete",
+                $"Expected balanced live equilibrium, got {eq}");
+
+            // 2. render_frame_view with areas, supports, PNG MCP image, and deformed / M3 / V2 overlays
+            var richBase = await CallRich("render_frame_view", new { plane = "XZ", include_areas = true, include_supports = true, include_image = true });
+            var baseData = JsonSerializer.SerializeToNode(richBase.Data)!;
+            Check(richBase.Images.Count == 1 && Convert.FromBase64String(richBase.Images[0].Base64Data).Length > 1000 &&
+                (int)baseData["areas_drawn"]! == 1 && (int)baseData["supports_drawn"]! == 4, "SAP2000 render areas/supports/PNG");
+
+            foreach (var ov in new[] { "deformed", "M3", "V2" })
+            {
+                var richOv = await CallRich("render_frame_view", new { plane = "XZ", overlay = ov, @case = dead, include_supports = true, include_image = true });
+                var ovData = JsonSerializer.SerializeToNode(richOv.Data)!;
+                Console.WriteLine($"SAP2000 overlay {ov}: {ovData["overlay"]}");
+                Check(richOv.Images.Count == 1 && ovData["overlay"]?["Summary"] != null, $"Overlay {ov} failed");
+            }
+
+            // 3. Two review_model runs + rich HTML/XLSX checks + direct review.json diff
+            var rev1 = await Call("review_model", new { cases = new[] { dead } });
+            reviewDirs.Add((string)rev1["directory"]!);
+            string html1 = File.ReadAllText(Path.Combine((string)rev1["directory"]!, "review.html"));
+            Check(html1.Contains("<svg") && html1.Contains("badge"), "Rich HTML with embedded SVG");
+            using (var xz = System.IO.Compression.ZipFile.OpenRead(Path.Combine((string)rev1["directory"]!, "review.xlsx")))
+                Check(xz.GetEntry("xl/worksheets/sheet2.xml") != null && xz.GetEntry("xl/worksheets/sheet3.xml") != null, "Multi-sheet review.xlsx");
+
+            await Call("set_model_locked", new { locked = false, confirm_destructive = true });
+            await com.Sta.RunAsync(() =>
+            {
+                com.Checked("PointObj.SetLoadForce", new object?[] { topJ1, dead, new[] { 25d, 0d, 0d, 0d, 0d, 0d }, true });
+                return com.Checked("File.Save", new Row { ["FileName"] = model });
+            });
+            await Call("run_analysis", new { cases = new[] { dead }, confirm_execution = true });
+            var rev2 = await Call("review_model", new { cases = new[] { dead } });
+            reviewDirs.Add((string)rev2["directory"]!);
+            var diff = await Call("compare_analysis_results", new
+            {
+                before_review_path = Path.Combine((string)rev1["directory"]!, "review.json"),
+                after_review_path = Path.Combine((string)rev2["directory"]!, "review.json"),
+                absolute = 0.01
+            });
+            Console.WriteLine("SAP2000 review diff: " + diff.ToJsonString());
+            Check(diff["numeric_changes"]!.AsArray().Any(c => ((string?)c!["metric"] ?? "").Contains("FX") && Math.Abs((double)c["delta"]! + 10.0) < 0.05),
+                "Review diff must detect -10 kN FX reaction delta");
+
+            // 4. Hidden disconnect & RegistrationGuard live check
+            var disc = await com.Sta.RunAsync(() => com.Disconnect(true));
+            Console.WriteLine("SAP2000 hidden disconnect: " + JsonSerializer.Serialize(disc));
+            if (settingsPath != null && File.Exists(settingsPath))
+            {
+                var st = ConfigurationDoctor.CheckPlugin(settingsPath, product);
+                Check(st.registered && st.visible, $"SAP2000 plugin lost after hidden close: {st}");
+                Console.WriteLine($"SAP2000 RegistrationGuard verified: registered={st.registered}, visible={st.visible}, version={st.version}");
+            }
+        }
+        finally
+        {
+            if (com.IsConnected) await com.Sta.RunAsync(() => com.Disconnect(true));
+            foreach (var d in reviewDirs) try { Directory.Delete(d, true); } catch { }
+            try { temp.Delete(true); } catch { }
+        }
+    }
+
+    static async Task LiveV32Etabs()
+    {
+        var product = ProductConfig.ETABS;
+        var settingsPath = ConfigurationDoctor.FindSettingsFile(product);
+        using var com = new CsiBridgeCom(product);
+        if (!com.IsAvailable) throw new Exception(com.InitError);
+        var temp = Directory.CreateTempSubdirectory("csix-v32-etabs-");
+        var server = new McpServer("v32-etabs", "1", new() { ProductDisplayName = "ETABS" });
+        var docs = new CsiDocs(com.InstallDir, product);
+        CsiBridgeTools.RegisterAll(server, com, docs);
+        RvtStyleTools.RegisterAll(server, com, docs, new TargetSafety(temp.FullName), new ToolBaker());
+        async Task<JsonNode> Call(string name, object? input = null)
+        {
+            var raw = await server.InvokeToolInternalAsync(name, JsonSerializer.SerializeToNode(input ?? new { })!.AsObject());
+            return JsonSerializer.SerializeToNode(raw is McpRichResult rich ? rich.Data : raw)!;
+        }
+        async Task<McpRichResult> CallRich(string name, object? input = null) =>
+            (McpRichResult)(await server.InvokeToolInternalAsync(name, JsonSerializer.SerializeToNode(input ?? new { })!.AsObject()))!;
+
+        try
+        {
+            string model = Path.Combine(temp.FullName, "etabs_v32.edb");
+            await com.Sta.RunAsync(() =>
+            {
+                com.Connect("start", null, Path.Combine(com.InstallDir, product.ProcessName + ".exe"), true); // Visible for WGC capture!
+                com.Checked("InitializeNewModel", new object?[] { 6 });
+                com.Checked("File.NewGridOnly", new object?[] { 2, 3.0, 3.0, 2, 2, 4.0, 4.0 });
+                com.Checked("PropMaterial.SetMaterial", new object?[] { "S", 1 });
+                com.Checked("PropMaterial.SetWeightAndMass", new object?[] { "S", 1, 77d });
+                com.Checked("PropFrame.SetRectangle", new object?[] { "C1", "S", 0.3, 0.3 });
+                // 2-story 3D frame (2x2 columns + beams)
+                var cols = new List<string>();
+                foreach (double x in new[] { 0d, 4d })
+                foreach (double y in new[] { 0d, 4d })
+                {
+                    cols.Add((string)com.Checked("FrameObj.AddByCoord", new object?[] { x, y, 0d, x, y, 3d, null, "C1" }).Outputs["Name"]!);
+                    com.Checked("FrameObj.AddByCoord", new object?[] { x, y, 3d, x, y, 6d, null, "C1" });
+                }
+                foreach (double z in new[] { 3d, 6d })
+                {
+                    com.Checked("FrameObj.AddByCoord", new object?[] { 0d, 0d, z, 4d, 0d, z, null, "C1" });
+                    com.Checked("FrameObj.AddByCoord", new object?[] { 4d, 0d, z, 4d, 4d, z, null, "C1" });
+                    com.Checked("FrameObj.AddByCoord", new object?[] { 4d, 4d, z, 0d, 4d, z, null, "C1" });
+                    com.Checked("FrameObj.AddByCoord", new object?[] { 0d, 4d, z, 0d, 0d, z, null, "C1" });
+                }
+                foreach (var c in cols)
+                {
+                    string foot = (string)com.Checked("FrameObj.GetPoints", new object?[] { c }).Outputs["Point1"]!;
+                    com.Checked("PointObj.SetRestraint", new object?[] { foot, new[] { true, true, true, true, true, true } });
+                }
+                com.Checked("LoadPatterns.Add", new object?[] { "WIND", 6, 0d, true });
+                // Apply asymmetric lateral load on top corner to trigger torsion + drift
+                var topPt = Engineering.Names(com, "PointObj.GetNameList").First(p =>
+                {
+                    var o = com.Checked("PointObj.GetCoordCartesian", new object?[] { p }).Outputs;
+                    return Math.Abs(Convert.ToDouble(o["Z"]) - 6.0) < 0.01 && Math.Abs(Convert.ToDouble(o["X"])) < 0.01 && Math.Abs(Convert.ToDouble(o["Y"])) < 0.01;
+                });
+                com.Checked("PointObj.SetLoadForce", new object?[] { topPt, "WIND", new[] { 100d, 0d, 0d, 0d, 0d, 0d } });
+                com.Checked("File.Save", new Row { ["FileName"] = model });
+                com.Checked("View.RefreshView");
+                return true;
+            });
+
+            // Wait briefly for ETABS viewport to finish painting, then test WGC capture!
+            await Task.Delay(1500);
+            try
+            {
+                var shot = await CallRich("capture_model_view", new { max_width = 1200, include_image = true });
+                var sData = JsonSerializer.SerializeToNode(shot.Data)!;
+                Console.WriteLine($"ETABS capture_model_view SUCCEEDED via {sData["capture_method"]} ({sData["width"]}x{sData["height"]}), image block={shot.Images.Count}");
+                Check(shot.Images.Count == 1 && File.Exists((string)sData["path"]!), "ETABS capture PNG & image block");
+                try { File.Delete((string)sData["path"]!); } catch { }
+            }
+            catch (CsiError e) when (e.Code == CsiErrorCode.API_UNSUPPORTED)
+            {
+                Console.WriteLine($"ETABS capture_model_view reported unsupported: {e.Message}");
+            }
+
+            await Call("run_analysis", new { cases = new[] { "WIND" }, confirm_execution = true });
+            var storyAudit = await Call("audit_story_results", new { @case = "WIND", direction = "X", standard = "ASCE7-22", allowable_drift = 0.0005 });
+            Console.WriteLine("ETABS screening: " + storyAudit["screening"]?.ToJsonString());
+            Check(storyAudit["screening"]?["checks_performed"]?.AsArray().Count >= 3, "ETABS ASCE7-22 screening performed");
+
+            var eq = await Call("check_equilibrium", new { @case = "WIND", from_model = true, force_tolerance = 0.05 });
+            Console.WriteLine("ETABS live equilibrium: " + eq.ToJsonString());
+            Check((string?)eq["assessment"] == "balanced", $"ETABS WIND equilibrium failed: {eq}");
+
+            var richView = await CallRich("render_frame_view", new { plane = "XZ", overlay = "deformed", @case = "WIND", include_supports = true, include_image = true });
+            Console.WriteLine("ETABS deformed view: " + JsonSerializer.SerializeToNode(richView.Data)!["overlay"]);
+            Check(richView.Images.Count == 1, "ETABS deformed PNG image block");
+
+            var disc = await com.Sta.RunAsync(() => com.Disconnect(true));
+            Console.WriteLine("ETABS disconnect: " + JsonSerializer.Serialize(disc));
+            if (settingsPath != null && File.Exists(settingsPath))
+            {
+                var st = ConfigurationDoctor.CheckPlugin(settingsPath, product);
+                Check(st.registered && st.visible, $"ETABS plugin lost after close: {st}");
+                Console.WriteLine($"ETABS RegistrationGuard verified: registered={st.registered}, visible={st.visible}, version={st.version}");
+            }
+        }
+        finally
+        {
+            if (com.IsConnected) await com.Sta.RunAsync(() => com.Disconnect(true));
+            try { temp.Delete(true); } catch { }
+        }
+    }
+
+    static async Task LiveV32PluginConcurrency()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "install.ps1"))) dir = dir.Parent;
+        var repo = dir!.FullName;
+        var pluginTestsProj = Path.Combine(repo, "PluginTests", "PluginTests.csproj");
+        var build = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("dotnet", $"build \"{pluginTestsProj}\" -c Release --nologo -v minimal")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
+        build.WaitForExit(60000);
+        if (build.ExitCode != 0) throw new Exception("PluginTests build failed: " + build.StandardOutput.ReadToEnd() + build.StandardError.ReadToEnd());
+
+        using var probe = new CsiBridgeCom(ProductConfig.CSiBridge);
+        if (!probe.IsAvailable) throw new Exception(probe.InitError);
+        var hostExe = Path.Combine(repo, "PluginTests", "bin", "Release", "net8.0-windows", "PluginTests.exe");
+        using var host = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(hostExe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            ArgumentList = { probe.InstallDir }
+        })!;
+        try
+        {
+            Console.WriteLine($"Waiting for PluginTests PID {host.Id}...");
+            var readyLine = await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(90));
+            Console.WriteLine($"PluginTests stdout: '{readyLine}'");
+            Check(readyLine == "PLUGIN_READY", $"Plugin host failed to start: {readyLine}");
+
+            // Connect TWO gateways concurrently over the SAME named pipe!
+            using var c1 = new CsiBridgeCom(ProductConfig.CSiBridge);
+            using var c2 = new CsiBridgeCom(ProductConfig.CSiBridge);
+            Console.WriteLine("Attaching client 1...");
+            var s1 = await c1.Sta.RunAsync(() => c1.Connect("attach", host.Id), TimeSpan.FromSeconds(25));
+            Console.WriteLine($"Plugin client 1: transport={s1["transport"]}, plugin_version={s1.GetValueOrDefault("plugin_version")}");
+            Console.WriteLine("Attaching client 2...");
+            var s2 = await c2.Sta.RunAsync(() => c2.Connect("attach", host.Id), TimeSpan.FromSeconds(25));
+            Console.WriteLine($"Plugin client 2: transport={s2["transport"]}, plugin_version={s2.GetValueOrDefault("plugin_version")}");
+            Check((string?)s1["transport"] == "in-process-pipe" && (string?)s2["transport"] == "in-process-pipe", "Both clients must connect via in-process-pipe simultaneously");
+            Check(!string.IsNullOrWhiteSpace(s1.GetValueOrDefault("plugin_version")?.ToString()), "Plugin version reported in status");
+
+            // Run concurrent calls across both clients simultaneously
+            var t1 = c1.Sta.RunAsync(() => c1.GetPresentUnitsName(), TimeSpan.FromSeconds(15));
+            var t2 = c2.Sta.RunAsync(() => c2.GetPresentUnitsName(), TimeSpan.FromSeconds(15));
+            var results = await Task.WhenAll(t1, t2);
+            Check(results[0] == "kN_m_C" && results[1] == "kN_m_C", "Concurrent pipe calls returned expected units");
+
+            // Check configuration_doctor sees active_plugins with PID and version
+            var doc = JsonSerializer.SerializeToNode(ConfigurationDoctor.Inspect(300))!;
+            var livePlugins = doc["active_plugins"]!.AsArray();
+            Console.WriteLine("Doctor active_plugins: " + livePlugins.ToJsonString());
+            Check(livePlugins.Any(p => (int?)p!["pid"] == host.Id && (string?)p["product"] == "csibridge" && (string?)p["version"] != "unknown"),
+                "Doctor must detect active plugin PID and version");
+
+            await c1.Sta.RunAsync(() => c1.Disconnect(false), TimeSpan.FromSeconds(10));
+            await c2.Sta.RunAsync(() => c2.Disconnect(false), TimeSpan.FromSeconds(10));
+            await host.StandardInput.WriteLineAsync("stop");
+            host.WaitForExit(30000);
+            Check(host.HasExited && host.ExitCode == 0, $"Plugin host exited cleanly (code {host.ExitCode})");
+        }
+        finally
+        {
+            if (!host.HasExited) try { host.Kill(true); } catch { }
+        }
     }
 }

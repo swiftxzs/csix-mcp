@@ -193,18 +193,26 @@ internal static class Program
 
         if (toolTimeoutSec < 0) throw new ArgumentException("Invalid deadline");
         readOnly |= profile is "minimal" or "results" || maxRisk <= 1;
-        var productCfg = ProductConfig.Resolve(productName);
-        if (productCfg.IsBridge && profile == "analysis")
+        bool unified = productName.Equals("all", StringComparison.OrdinalIgnoreCase) ||
+            productName.Equals("auto", StringComparison.OrdinalIgnoreCase);
+        var productCfg = unified
+            ? ProductConfig.All.FirstOrDefault(p =>
+            {
+                try { using var probe = new CsiBridgeCom(p); return probe.IsAvailable; }
+                catch { return false; }
+            }) ?? ProductConfig.CSiBridge
+            : ProductConfig.Resolve(productName);
+        if ((productCfg.IsBridge || unified) && profile == "analysis")
             profSet = new HashSet<string>(profSet!, StringComparer.OrdinalIgnoreCase) { "save_model" };
-        Console.Error.WriteLine($"\n{productCfg.DisplayName} MCP / CLI Gateway (C# / .NET 10)");
-        Console.Error.WriteLine($"Product : {productCfg.DisplayName} | Mode : {(readOnly ? "READ-ONLY" : "FULL")} | Profile : {profile} | Timeout : {toolTimeoutSec}s\n");
+        Console.Error.WriteLine($"\n{(unified ? "CSI Unified" : productCfg.DisplayName)} MCP / CLI Gateway (C# / .NET 10)");
+        Console.Error.WriteLine($"Product : {(unified ? $"all (initial: {productCfg.DisplayName})" : productCfg.DisplayName)} | Mode : {(readOnly ? "READ-ONLY" : "FULL")} | Profile : {profile} | Timeout : {toolTimeoutSec}s\n");
 
-        using var toast = new ActivityToast(enabled: !noToast && !selftest && !benchmark, productCfg.DisplayName);
-        using var com = new CsiBridgeCom(productCfg);
+        using var toast = new ActivityToast(enabled: !noToast && !selftest && !benchmark, unified ? "CSI" : productCfg.DisplayName);
+        using var com = new CsiBridgeCom(productCfg, unifiedMode: unified);
         var docs = new CsiDocs(com.InstallDir, productCfg);
         var safety = new TargetSafety();
         var baker = new ToolBaker();
-        var server = new McpServer($"csix-{productCfg.Key}", Program.AppVersion, new McpServerOptions
+        var server = new McpServer(unified ? "csix-all" : $"csix-{productCfg.Key}", Program.AppVersion, new McpServerOptions
         {
             ReadOnlyMode = readOnly,
             MaxRisk = readOnly ? Math.Min(maxRisk, 1) : maxRisk,
@@ -212,7 +220,7 @@ internal static class Program
             AllowedToolNames = profSet,
             MaxResponseChars = maxResponseChars,
             ToolTimeoutSeconds = toolTimeoutSec,
-            ProductDisplayName = productCfg.DisplayName
+            ProductDisplayName = unified ? "CSI" : productCfg.DisplayName
         }, toast);
 
         CsiBridgeTools.RegisterAll(server, com, docs);
@@ -317,7 +325,7 @@ internal static class Program
         var promptsResp = await server.HandleLineAsync(
             """{"jsonrpc":"2.0","id":3,"method":"prompts/list","params":{}}""");
 
-        bool handshakeOk = initResp is not null && initResp.Contains($"csix-{com.ProductCfg.Key}") &&
+        bool handshakeOk = initResp is not null && initResp.Contains(com.UnifiedMode ? "csix-all" : $"csix-{com.ProductCfg.Key}") &&
                            toolsResp is not null && toolsResp.Contains("\"annotations\"") &&
                            promptsResp is not null && promptsResp.Contains("\"prompts\"");
 
@@ -377,7 +385,7 @@ internal static class Program
               csix cli <tool> ['{"k":"v"}']           Invoke any tool directly from the shell (zero MCP token overhead)
 
             Options:
-              --product <name>             csibridge (default), sap2000, or etabs
+              --product <name>             csibridge (default), sap2000, etabs, or all (unified single server)
               --read-only                  Expose only read-only query, audit, results & docs tools
               --profile <name>             minimal, compact, modeling, analysis, results, advanced or full (default)
               --max-risk <0..5>            Host permission ceiling (default 5)
