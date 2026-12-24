@@ -176,4 +176,4 @@ From the extracted folder, run the [three self-tests](../README.md#get-started).
 .\csix\csix.exe --product etabs --profile results cli list
 ```
 
-`cli list` prints names, toolsets, access flags and descriptions. A model command such as `cli stories` can attach to a running application. For a sequence requiring the same connection, use a persistent MCP session. See the [CLI command examples](https://github.com/swiftxzs/csix-mcp/blob/main/CSiBridge.Mcp/SKILL.md).
+`cli list` prints names, toolsets, access flags and descriptions. A model command such as `cli stories` can attach to a running application. For a sequence requiring the same connection, use a persistent MCP session. See the [CLI command examples](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/blob/main/CSiBridge.Mcp/SKILL.md).

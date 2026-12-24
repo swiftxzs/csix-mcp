@@ -19,7 +19,7 @@ public sealed class UpdateCheckResult
 /// </summary>
 public sealed class UpdateChecker
 {
-    private const string RepoApiUrl = "https://api.github.com/repos/swiftxzs/csix-mcp/releases/latest";
+    private const string RepoApiUrl = "https://api.github.com/repos/swiftxzs/etabs-sap2000-csibridge-mcp/releases/latest";
     private readonly string _currentVersion;
     private readonly string _cachePath;
     private readonly string _legacyCachePath;
@@ -64,7 +64,7 @@ public sealed class UpdateChecker
             var body = await resp.Content.ReadAsStringAsync();
             var node = JsonNode.Parse(body) as JsonObject;
             var tag = node?["tag_name"]?.GetValue<string>()?.TrimStart('v', 'V');
-            var url = node?["html_url"]?.GetValue<string>() ?? "https://github.com/swiftxzs/csix-mcp/releases/latest";
+            var url = node?["html_url"]?.GetValue<string>() ?? "https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/latest";
             if (string.IsNullOrWhiteSpace(tag))
                 return Unavailable();
 

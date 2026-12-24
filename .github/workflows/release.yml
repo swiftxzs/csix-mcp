@@ -78,6 +78,6 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: 'csix-*.zip'
-          predicate-type: https://github.com/swiftxzs/csix-mcp/release-verification/v1
+          predicate-type: https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/release-verification/v1
           predicate-path: checks.json
           create-storage-record: false

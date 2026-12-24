@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Workflow examples](engineering.md) · [Offline checks](verification.md)
 
-Baseline [4d726e9](https://github.com/swiftxzs/csix-mcp/tree/4d726e947198a1b90e793586b67aa5d0a8feb882) matches the remote v2.2.2 tag. This review follows the December 2026 CSiBridge MCP optimization guide. It covers CSiBridge, SAP2000 and ETABS. The v2.3.0 audit was offline. See the [v2.3.1 live checks](verification.md#live-checks-for-this-release) for follow-up results.
+Baseline [4d726e9](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/tree/4d726e947198a1b90e793586b67aa5d0a8feb882) matches the remote v2.2.2 tag. This review follows the December 2026 CSiBridge MCP optimization guide. It covers CSiBridge, SAP2000 and ETABS. The v2.3.0 audit was offline. See the [v2.3.1 live checks](verification.md#live-checks-for-this-release) for follow-up results.
 
 ## Findings by proposed issue
 

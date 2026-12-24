@@ -5,7 +5,7 @@
 Use the .NET 10 SDK on Windows x64. The gateway and headless regression checks can run without a CSI installation. The regression suite uses a fake model, isolated discovery files and local test pipes to check product selection, legacy CSiBridge compatibility and response handling.
 
 ```powershell
-git clone https://github.com/swiftxzs/csix-mcp.git
+git clone https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp.git
 cd csix-mcp
 
 dotnet build CSiBridge.Mcp\CSiBridge.Mcp.csproj -c Release
@@ -203,7 +203,7 @@ The check verifies the fixed targets and source hashes independently of measured
 Compare the ZIP against the accompanying SHA-256 file. After the release verification workflow succeeds, use GitHub CLI to check its signed statement.
 
 ```powershell
-gh attestation verify csix-v2.4.4-win-x64.zip --repo swiftxzs/csix-mcp --predicate-type https://github.com/swiftxzs/csix-mcp/release-verification/v1
+gh attestation verify csix-v2.4.4-win-x64.zip --repo swiftxzs/etabs-sap2000-csibridge-mcp --predicate-type https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/release-verification/v1
 ```
 
 The statement covers the archive digest, ZIP integrity, the four DLL versions and commit, and installer and plugin registration checks in isolated profiles. The [audit](guide-audit.md) lists the remaining limits.

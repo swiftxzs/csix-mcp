@@ -17,13 +17,13 @@
 | v2.6.3 | [Request diagnostics and per-batch envelopes](verification-data/README.md#v263-box-partition-review) | Combined reporting withheld |
 | v2.6.4 | [SAP2000 diagnostics](verification.md#v264-sap2000-diagnostics) | Implemented with partial live coverage |
 | v2.6.5 scope | ETABS story and diaphragm diagnostics | Included in v2.7.0 |
-| v2.7.0 | [Frame projections, quantity coverage and verification exports](verification.md#v270-inspection-and-reports) | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v2.7.0) |
+| v2.7.0 | [Frame projections, quantity coverage and verification exports](verification.md#v270-inspection-and-reports) | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v2.7.0) |
 | v2.7.x scope | Window capture, highlighting, overlap quantities, report formats and bridge scope | Included in v3.0.0 |
 | v2.8.x scope | Streaming exports, result reuse and benchmarks | Included in v3.0.0 |
-| v3.0.0 | [Cross-product review with explicit capability limits](verification.md#v300-cross-product-review) | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v3.0.0) |
-| v3.0.1 | Plugin registration checks and recovery after a normal CSI exit | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v3.0.1) |
-| v3.1.0 | Compact profile, MCP images/progress/cancel, scaled views, screening, review diffs and dynamic CSI discovery | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v3.1.0) |
-| v3.2.0 | Frame overlays, ETABS WGC capture, full live equilibrium, multi-sheet numeric reports, unified mode and multi-client plugin pipe | [Release](https://github.com/swiftxzs/csix-mcp/releases/tag/v3.2.0) |
+| v3.0.0 | [Cross-product review with explicit capability limits](verification.md#v300-cross-product-review) | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v3.0.0) |
+| v3.0.1 | Plugin registration checks and recovery after a normal CSI exit | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v3.0.1) |
+| v3.1.0 | Compact profile, MCP images/progress/cancel, scaled views, screening, review diffs and dynamic CSI discovery | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v3.1.0) |
+| v3.2.0 | Frame overlays, ETABS WGC capture, full live equilibrium, multi-sheet numeric reports, unified mode and multi-client plugin pipe | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v3.2.0) |
 | v3.2.1 | 6-DOF live equilibrium + local frame loads, unified-mode docs/doctor consistency and live HUD progress | Patch |
 
 ## What already works
