@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using static CSiBridge.Mcp.SchemaBuilder;
 
@@ -617,12 +616,6 @@ internal static class RevisionTools
         applied[1] += intensity * m * u[1];
         applied[2] += intensity * m * u[2];
         return true;
-    }
-
-    internal static (double[] Vector, double Area) PolygonAreaVector(double[][] pts)
-    {
-        var (v, a, _) = PolygonAreaAndCentroid(pts);
-        return (v, a);
     }
 
     internal static (double[] Vector, double Area, double[] Centroid) PolygonAreaAndCentroid(double[][] pts)

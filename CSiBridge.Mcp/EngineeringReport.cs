@@ -9,8 +9,6 @@ namespace CSiBridge.Mcp;
 
 internal static class EngineeringReport
 {
-    internal static void Register(McpServer server,string product) => Register(server, () => product);
-
     internal static void Register(McpServer server,Func<string> productProvider) => server.AddTool(new McpToolDef
     {
         Name="export_engineering_report", Toolset="reports", ReadOnly=true,

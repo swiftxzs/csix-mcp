@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using static CSiBridge.Mcp.SchemaBuilder;
@@ -27,8 +26,6 @@ internal sealed class WorkflowSuggestions
     {
         lock(counts) return counts.Where(x=>x.Value>=2).ToDictionary();
     }
-
-    internal void Register(McpServer server, ToolBaker baker, string product) => Register(server, baker, () => product);
 
     internal void Register(McpServer server, ToolBaker baker, Func<string> productProvider)
     {
