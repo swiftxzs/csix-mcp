@@ -1,82 +1,182 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="392" viewBox="0 62 1200 392" role="img" aria-labelledby="title desc">
-  <title id="title">csix-mcp · Structural analysis from MCP and the command line</title>
-  <desc id="desc">A moving load crosses a cable-stayed bridge, a frame sways in its first mode, and a floor is highlighted in a building. These are schematic illustrations.</desc>
-  <style>
-    text {font-family: "Segoe UI", Arial, sans-serif; fill:#f0f8ff}
-    .mono {font: 17px Consolas, monospace; fill:#9ec6d7}
-    .product {font-size:30px; font-weight:600}
-    .structure {stroke:#86dfef; stroke-width:2; fill:none; stroke-linejoin:round}
-    .fine {stroke:#5697ac; stroke-width:1.4; fill:none}
-    .bright {stroke:#e0fbff; stroke-width:3; fill:none}
-    .hot {fill:#ffbf62; stroke:#ffbf62}
-    @media (prefers-reduced-motion:no-preference) {
-      #truck {animation: cross 8s linear -4s infinite}
-      #mode {animation: sway 4s ease-in-out infinite;transform-origin:600px 324px}
-      #floor {animation: scan 8s steps(4,end) infinite}
-    }
-    @keyframes cross {0%{transform:translateX(-147px);opacity:0} 8%,92%{opacity:1} 100%{transform:translateX(147px);opacity:0}}
-    @keyframes sway {0%,100%{transform:skewX(-3deg)} 50%{transform:skewX(11deg)}}
-    @keyframes scan {0%,100%{transform:translateY(64px)}50%{transform:translateY(-64px)}}
-  </style>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+  <title id="title">csix · Structural engineering MCP server for CSiBridge, SAP2000, and ETABS</title>
+  <desc id="desc">Architectural blueprint showing a moving axle load with bending moment envelope on a cable-stayed bridge in CSiBridge, smooth first-mode harmonic frame sway in SAP2000, and an axonometric story-level audit plane sweeping an ETABS tower.</desc>
   <defs>
-    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M0 24V0H24" stroke="#214157" fill="none"/></pattern>
-    <g id="tower">
-      <path class="fine" d="M-70 272L0 164 70 272M-56 272L0 171 56 272M-42 272L0 178 42 272M-28 272L0 185 28 272M-14 272L0 192 14 272"/>
-      <path d="M-9 323L-2 154H2L9 323Z" fill="#245069" stroke="#b4eff6" stroke-width="2"/>
-      <path class="bright" d="M-16 324H16"/>
+    <radialGradient id="draftLight" cx="50%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#153c59" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#071522" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="draftGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#11293d" stroke-width="0.9"/>
+    </pattern>
+    <clipPath id="bridgeClip">
+      <rect x="34" y="44" width="356" height="260"/>
+    </clipPath>
+    <g id="pylon">
+      <path d="M -72 222 L 0 112 L 72 222 M -56 222 L 0 120 L 56 222 M -40 222 L 0 128 L 40 222 M -24 222 L 0 136 L 24 222"
+            fill="none" stroke="#4789a3" stroke-width="1.25"/>
+      <path d="M -9 272 L -2.5 102 H 2.5 L 9 272 Z" fill="#173b52" stroke="#93e7f5" stroke-width="1.8"/>
+      <line x1="-18" y1="272" x2="18" y2="272" stroke="#d5f9ff" stroke-width="2.4"/>
     </g>
-    <g id="joint" fill="#092037" stroke="#ffbf62" stroke-width="2"><circle r="4"/></g>
-    <g id="bay">
-      <path class="fine" d="M0 0L80 -50M0 -50L80 0M160 0L240 -50M160 -50L240 0"/>
-      <path class="structure" d="M0 0V-50H240V0M80 -50V0M160 -50V0"/>
+    <g id="frameBay">
+      <path d="M 0 0 L 82 -50 M 0 -50 L 82 0 M 164 0 L 246 -50 M 164 -50 L 246 0" fill="none" stroke="#2d5f78" stroke-width="1.15"/>
+      <path d="M 0 0 V -50 H 246 V 0 M 82 -50 V 0 M 164 -50 V 0" fill="none" stroke="#539ab5" stroke-width="1.6"/>
     </g>
-    <g id="slab">
-      <path d="M-102 0L-18 -32 102 0 18 32Z" fill="#13394f" fill-opacity=".65" stroke="#70c8df" stroke-width="1.6"/>
-      <path class="fine" d="M-62 11L22 -21M-22 21L62 -11M-60 -16L60 16"/>
+    <g id="storySlab">
+      <path d="M -100 0 L -18 -30 L 100 0 L 18 30 Z" fill="#103247" fill-opacity="0.72" stroke="#62bed6" stroke-width="1.4"/>
+      <path d="M -60 10 L 22 -20 M -20 20 L 62 -10 M -58 -15 L 58 15" fill="none" stroke="#2e6782" stroke-width="1.05"/>
     </g>
-    <path id="columns" d="M-102 0V-160M-62 11V-149M-22 21V-139M18 32V-128M60 16V-144M102 0V-160"/>
+    <path id="towerCols" d="M -100 0 V -150 M -60 10 V -140 M -20 20 V -130 M 18 30 V -120 M 59 15 V -135 M 100 0 V -150"/>
   </defs>
-  <rect y="62" width="1200" height="392" rx="18" fill="#091c2c"/>
-  <rect y="96" width="1200" height="265" fill="url(#grid)"/>
-  <path stroke="#335469" d="M0 361H1200M400 90V426M800 90V426"/>
-  <g class="mono" style="letter-spacing:2px">
-    <text x="28" y="99" style="fill:#ffbf62">01 / BRIDGE</text>
-    <text x="428" y="99" style="fill:#ffbf62">02 / FRAME</text>
-    <text x="828" y="99" style="fill:#ffbf62">03 / TOWER</text>
-  </g>
-  <!-- Moving load -->
-  <use xlink:href="#tower" x="124"/><use xlink:href="#tower" x="276"/>
-  <path class="structure" d="M38 272H362L356 280H44Z" fill="#24516b"/>
-  <path class="fine" d="M60 281V322M340 281V322M38 324H362M60 317H340"/>
-  <g id="truck" class="hot">
-    <path d="M180 249H204V264H180ZM207 253H215L221 260V264H207Z"/>
-    <circle cx="186" cy="268" r="3"/><circle cx="200" cy="268" r="3"/><circle cx="214" cy="268" r="3"/>
-    <path d="M200 212V241M194 234L200 241 206 234" fill="none" stroke-width="2.8"/>
-  </g>
-  <!-- Undeformed and displaced frame -->
-  <g transform="translate(480 324)">
-    <use xlink:href="#bay"/><use xlink:href="#bay" y="-50"/><use xlink:href="#bay" y="-100"/>
-    <path class="bright" d="M-10 0H10M70 0H90M150 0H170M230 0H250"/>
-  </g>
-  <g id="mode">
-    <path d="M480 324V274L484 224 492 174H732L724 224 720 274V324M560 324V274L564 224 572 174M640 324V274L644 224 652 174M484 224H724M480 274H720" stroke="#ffbf62" stroke-width="2.6" fill="none"/>
-    <use xlink:href="#joint" x="492" y="174"/><use xlink:href="#joint" x="572" y="174"/><use xlink:href="#joint" x="652" y="174"/><use xlink:href="#joint" x="732" y="174"/>
-    <use xlink:href="#joint" x="484" y="224"/><use xlink:href="#joint" x="724" y="224"/>
-  </g>
-  <!-- Story selection -->
-  <g transform="translate(1000 298)">
-    <use xlink:href="#columns" class="fine" transform="scale(-1 -1) translate(0 160)"/>
-    <use xlink:href="#slab"/><use xlink:href="#slab" y="-32"/><use xlink:href="#slab" y="-64"/>
-    <use xlink:href="#slab" y="-96"/><use xlink:href="#slab" y="-128"/><use xlink:href="#slab" y="-160"/>
-    <use xlink:href="#columns" class="structure"/>
-    <g id="floor" stroke="#ffbf62" stroke-width="2.8">
-      <path d="M-102 -96L-18 -128 102 -96 18 -64Z" fill="#ffbf62" fill-opacity=".36"/>
-      <path d="M102 -96H139"/><circle cx="139" cy="-96" r="3" fill="#ffbf62"/>
+
+  <style>
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      fill: #eef8ff;
+    }
+    .mono {
+      font-family: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .product { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; fill: #f0f9ff; }
+    .spec { font-size: 12.5px; fill: #8fbcd0; }
+    .tag { font-size: 11px; fill: #ffb84d; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      #moveLoad {
+        animation: bridgeCross 7.6s cubic-bezier(0.37, 0, 0.63, 1) -3.4s infinite;
+      }
+      #momentCurve {
+        transform-origin: 212px 232px;
+        animation: momentFlex 7.6s ease-in-out -3.4s infinite;
+      }
+      #modalFrame {
+        transform-origin: 600px 272px;
+        animation: harmonicSway 4.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+      }
+      #auditFloor {
+        animation: storySweep 7.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+      }
+    }
+
+    @keyframes bridgeCross {
+      0% { transform: translateX(-146px); opacity: 0; }
+      9% { opacity: 1; }
+      91% { opacity: 1; }
+      100% { transform: translateX(146px); opacity: 0; }
+    }
+    @keyframes momentFlex {
+      0%, 100% { transform: scaleY(0.55); opacity: 0.45; }
+      50% { transform: scaleY(1.15); opacity: 0.95; }
+    }
+    @keyframes harmonicSway {
+      0%, 100% { transform: skewX(-4.5deg); }
+      50% { transform: skewX(9.5deg); }
+    }
+    @keyframes storySweep {
+      0%, 14% { transform: translateY(60px); }
+      26%, 40% { transform: translateY(0px); }
+      52%, 66% { transform: translateY(-60px); }
+      78%, 90% { transform: translateY(0px); }
+      100% { transform: translateY(60px); }
+    }
+  </style>
+
+  <!-- Blueprint Sheet -->
+  <rect width="1200" height="400" rx="18" fill="#071522"/>
+  <rect width="1200" height="400" rx="18" fill="url(#draftGrid)"/>
+  <rect width="1200" height="400" rx="18" fill="url(#draftLight)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="398.5" rx="17.25" fill="none" stroke="#22455d" stroke-width="1.5"/>
+
+  <!-- Subtle architectural drafting margin & column rules -->
+  <line x1="28" y1="312" x2="1172" y2="312" stroke="#244860" stroke-width="1.2"/>
+  <line x1="414" y1="28" x2="414" y2="372" stroke="#1b3a50" stroke-width="1.1"/>
+  <line x1="786" y1="28" x2="786" y2="372" stroke="#1b3a50" stroke-width="1.1"/>
+
+  <!-- Left Elevation: CSiBridge Cable-Stayed Moving Load + M3 Envelope -->
+  <g clip-path="url(#bridgeClip)">
+    <use xlink:href="#pylon" x="134"/>
+    <use xlink:href="#pylon" x="290"/>
+    <!-- Deck girder -->
+    <path d="M 46 222 H 378 L 372 231 H 52 Z" fill="#1c4760" stroke="#85e1f2" stroke-width="1.8" stroke-linejoin="round"/>
+    <line x1="68" y1="232" x2="68" y2="272" stroke="#4789a3" stroke-width="1.3"/>
+    <line x1="356" y1="232" x2="356" y2="272" stroke="#4789a3" stroke-width="1.3"/>
+    <line x1="44" y1="272" x2="380" y2="272" stroke="#4789a3" stroke-width="1.2"/>
+
+    <!-- Live M3 bending moment envelope below main span -->
+    <path id="momentCurve" d="M 134 232 Q 212 268 290 232" fill="#ffb84d" fill-opacity="0.16" stroke="#ffb84d" stroke-width="1.8" stroke-dasharray="4 3"/>
+
+    <!-- Moving axle load (MOVE1) -->
+    <g id="moveLoad">
+      <path d="M 192 200 H 218 V 215 H 192 Z M 221 204 H 230 L 236 211 V 215 H 221 Z" fill="#ffb84d"/>
+      <circle cx="198" cy="218.5" r="2.8" fill="#ffb84d"/>
+      <circle cx="213" cy="218.5" r="2.8" fill="#ffb84d"/>
+      <circle cx="229" cy="218.5" r="2.8" fill="#ffb84d"/>
+      <!-- Force vector arrow -->
+      <line x1="212" y1="164" x2="212" y2="192" stroke="#ffb84d" stroke-width="2.4" stroke-linecap="round"/>
+      <polyline points="206,186 212,193 218,186" fill="none" stroke="#ffb84d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="212" y="156" text-anchor="middle" class="mono tag">MOVE1</text>
     </g>
   </g>
-  <g text-anchor="middle">
-    <text x="200" y="401" class="product">CSiBridge</text><text x="200" y="430" class="mono">Moving loads</text>
-    <text x="600" y="401" class="product">SAP2000</text><text x="600" y="430" class="mono">Modal response</text>
-    <text x="1000" y="401" class="product">ETABS</text><text x="1000" y="430" class="mono">Story levels</text>
+  <text x="212" y="292" text-anchor="middle" class="mono tag" style="fill:#8fbcd0">M3 envelope · Cut forces</text>
+
+  <!-- Center Frame: SAP2000 3-Story Modal Response -->
+  <text x="600" y="294" text-anchor="middle" class="mono tag" style="fill:#8fbcd0">Mode 1 · 6-DOF equilibrium</text>
+  <!-- Undeformed reference frame -->
+  <g transform="translate(477, 272)">
+    <use xlink:href="#frameBay"/>
+    <use xlink:href="#frameBay" y="-50"/>
+    <use xlink:href="#frameBay" y="-100"/>
+    <!-- Support base plates -->
+    <path d="M -10 0 H 10 M 72 0 H 92 M 154 0 H 174 M 236 0 H 256" stroke="#d5f9ff" stroke-width="2.6"/>
+  </g>
+  <!-- Displaced harmonic mode shape -->
+  <g id="modalFrame">
+    <path d="M 477 272 V 222 L 482 172 L 490 122 H 736 L 728 172 L 723 222 V 272
+             M 559 272 V 222 L 564 172 L 572 122
+             M 641 272 V 222 L 646 172 L 654 122
+             M 482 172 H 728 M 477 222 H 723"
+          fill="none" stroke="#ffb84d" stroke-width="2.4" stroke-linejoin="round"/>
+    <g fill="#071522" stroke="#ffb84d" stroke-width="2">
+      <circle cx="490" cy="122" r="4"/>
+      <circle cx="572" cy="122" r="4"/>
+      <circle cx="654" cy="122" r="4"/>
+      <circle cx="736" cy="122" r="4"/>
+      <circle cx="482" cy="172" r="3.5"/>
+      <circle cx="728" cy="172" r="3.5"/>
+    </g>
+  </g>
+
+  <!-- Right Tower: ETABS Isometric Story Audit -->
+  <text x="980" y="294" text-anchor="middle" class="mono tag" style="fill:#8fbcd0">ASCE 7-22 · Drift &amp; shear</text>
+  <g transform="translate(972, 250)">
+    <use xlink:href="#towerCols" fill="none" stroke="#2d637d" stroke-width="1.2" transform="scale(-1 -1) translate(0 150)"/>
+    <use xlink:href="#storySlab"/>
+    <use xlink:href="#storySlab" y="-30"/>
+    <use xlink:href="#storySlab" y="-60"/>
+    <use xlink:href="#storySlab" y="-90"/>
+    <use xlink:href="#storySlab" y="-120"/>
+    <use xlink:href="#storySlab" y="-150"/>
+    <use xlink:href="#towerCols" fill="none" stroke="#7fe0f2" stroke-width="1.75"/>
+
+    <!-- Smoothly gliding highlighted audit story -->
+    <g id="auditFloor">
+      <path d="M -100 -90 L -18 -120 L 100 -90 L 18 -60 Z" fill="#ffb84d" fill-opacity="0.32" stroke="#ffb84d" stroke-width="2.4" stroke-linejoin="round"/>
+      <line x1="100" y1="-90" x2="146" y2="-90" stroke="#ffb84d" stroke-width="1.8"/>
+      <circle cx="146" cy="-90" r="3.2" fill="#ffb84d"/>
+      <text x="154" y="-86" class="mono tag">DRIFT</text>
+    </g>
+  </g>
+
+  <!-- Drafting Title Footer Bar -->
+  <g transform="translate(0, 344)">
+    <text x="220" y="0" text-anchor="middle" class="product">CSiBridge</text>
+    <text x="220" y="22" text-anchor="middle" class="mono spec">Moving loads · Staged construction</text>
+
+    <text x="600" y="0" text-anchor="middle" class="product">SAP2000</text>
+    <text x="600" y="22" text-anchor="middle" class="mono spec">Modal response · Pushover · Frames</text>
+
+    <text x="980" y="0" text-anchor="middle" class="product">ETABS</text>
+    <text x="980" y="22" text-anchor="middle" class="mono spec">Story audits · Diaphragms · WGC</text>
   </g>
 </svg>
