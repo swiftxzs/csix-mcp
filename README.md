@@ -29,7 +29,9 @@
   <a href="#documentation">Docs</a>
 </p>
 
-![Illustrations of a moving load on a cable-stayed bridge, a swaying frame and a selected building story](docs/images/csix-showcase.svg)
+<p align="center">
+  <img src="docs/images/csix-demo.gif" alt="Animated engineering blueprint of csix: moving load and M3 bending moment envelope in CSiBridge, first-mode harmonic sway in SAP2000, and story-level drift audit in ETABS" />
+</p>
 
 **csix** (`etabs-sap2000-csibridge-mcp`) is an open-source, local **Model Context Protocol (MCP) server and command-line gateway** for **Computers and Structures, Inc. (CSI)** structural engineering software on Windows: **ETABS**, **SAP2000**, and **CSiBridge**. Built in C# (.NET 10) with optional in-process .NET 8 CSI plugins, it lets AI assistants safely query, build, edit, analyze, verify, and report on real structural models while your licensed CSI desktop software performs every calculation.
 
@@ -274,7 +276,8 @@ Composite steel I-girder bridges require `generate_nllc: true` in `generate_defa
 | Follow worked structural engineering workflows | [Engineering guide](docs/engineering.md) |
 | Use PowerShell CLI instead of MCP chat | [CLI examples (`SKILL.md`)](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/blob/main/CSiBridge.Mcp/SKILL.md) |
 | Build from source, run tests, or inspect verification evidence | [Verification guide](docs/verification.md) · [Verification data](docs/verification-data/README.md) · [GitHub Actions](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/actions) |
-| Review the development roadmap & remaining scope | [Development roadmap](docs/development-roadmap.md) |
+| Review the development roadmap &amp; remaining scope | [Development roadmap](docs/development-roadmap.md) |
+| Read the product brief &amp; design system tokens | [PRODUCT.md](PRODUCT.md) · [DESIGN.md](DESIGN.md) |
 
 **Found a bug or want a feature?** [Open an issue](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/issues/new/choose) with your `csix` version, CSI product & build, MCP client, and steps to reproduce (strip private model paths and project data from logs). Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
