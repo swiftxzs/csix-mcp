@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/swiftxzs/etabs-sap2000-csibridge-mcp?color=007d8c" /></a>
+  <a href="https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/swiftxzs/etabs-sap2000-csibridge-mcp/total?color=0f766e" /></a>
   <a href="https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/actions/workflows/build.yml"><img alt="Build and verification" src="https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/actions/workflows/build.yml/badge.svg" /></a>
   <a href="#technical-specifications"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1674ca" /></a>
   <a href="#architecture"><img alt=".NET 10" src="https://img.shields.io/badge/.NET-10-6744b2" /></a>
