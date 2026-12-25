@@ -72,36 +72,6 @@ internal static class Program
                 "check_load_combinations", "get_solver_diagnostics", "get_design_summary"]);
     }
 
-    private static readonly string[] SelftestPaths =
-    [
-        "FrameObj.AddByCoord",
-        "DatabaseTables.GetTableForDisplayArray",
-        "DatabaseTables.ApplyEditedTables",
-        "Analyze.GetCaseStatus",
-        "Results.BaseReact",
-        "Results.ModalPeriod",
-        "Results.BridgeSuperCutForces",
-        "Results.BridgeSuperCutLongitStress",
-        "Results.BridgeSuperCutPrincStressWeb",
-        "DesignConcrete.StartDesign",
-        "DesignSteel.StartDesign",
-        "DesignConcreteShell.StartDesign",
-        "BridgeDesign.GetCodeSuper",
-        "BridgeObj.GetNameList",
-        "BridgeModeler_1.NewBridgeModel",
-        "BridgeModeler_1.DefaultBridgeLoadCasesAndRequests",
-        "BridgeModeler_1.BridgeObject.GetNameList",
-        "BridgeModeler_1.BridgeObject.Update",
-        "BridgeModeler_1.LayoutLine.GetNameList",
-        "BridgeModeler_1.Lane.GetNameList",
-        "BridgeModeler_1.DeckSection.GetNameList",
-        "BridgeAdvancedSuper.CountSuperCut",
-        "BridgeAdvancedSubstr.GetRequestedBents",
-        "LoadCases.Moving.SetLoads",
-        "LoadPatterns.AutoWindBridge.GetAASHTO2020",
-        "File.Save"
-    ];
-
     private static async Task<int> Main(string[] args)
     {
         try

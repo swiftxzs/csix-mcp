@@ -45,8 +45,6 @@ internal static class Benchmark
         }
     }
 
-    internal static void Register(McpServer server, string product) => Register(server, () => product);
-
     internal static void Register(McpServer server, Func<string> productProvider) => server.AddTool(new McpToolDef
     {
         Name = "benchmark_tools", Toolset = "inspection", ReadOnly = true,
