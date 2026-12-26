@@ -123,8 +123,8 @@ internal static class Verification
             foreach (var (key, raw) in row)
             {
                 if (key is not ("FX" or "FY" or "FZ" or "MX" or "MY" or "ParamMy" or "MZ")) continue;
-                if (raw is not (double or int or long) || !double.IsFinite(Convert.ToDouble(raw)) ||
-                    !values.TryAdd(MomentKey(key), Convert.ToDouble(raw)))
+                if (raw is not (double or int or long) || !double.IsFinite(Convert.ToDouble(raw, System.Globalization.CultureInfo.InvariantCulture)) ||
+                    !values.TryAdd(MomentKey(key), Convert.ToDouble(raw, System.Globalization.CultureInfo.InvariantCulture)))
                     throw new CsiError("Invalid or ambiguous reaction component", CsiErrorCode.VERIFICATION_FAILED);
             }
             if (!values.ContainsKey("FX") && !values.ContainsKey("FY") && !values.ContainsKey("FZ"))

@@ -108,6 +108,8 @@ internal static class SapDiagnostics
         string set="Results.Setup.SetOption"+option;
         int Get() => (int)c.Checked("Results.Setup.GetOption"+option).Outputs["Value"]!;
         int saved=Get();
+        Exception? restoreFailure=null;
+        bool completed=false;
         try
         {
             if(saved!=2) c.Checked(set,new object[]{2});
@@ -133,15 +135,24 @@ internal static class SapDiagnostics
                 report["steps"]=pairs.Skip(offset).Take(limit).ToArray();
                 if(limit<pairs.Length-offset) report["next_cursor"]=offset+limit;
             }
-            return report;
+            completed=true;
         }
         finally
         {
-            if(saved!=2) StaExecutor.Cleanup(()=>{
-                c.Checked(set,new object[]{saved});
-                if(Get()!=saved) throw new InvalidDataException("Failed to restore "+option+" output option");
-            });
+            if(saved!=2)
+            {
+                try
+                {
+                    StaExecutor.Cleanup(()=>{
+                        c.Checked(set,new object[]{saved});
+                        if(Get()!=saved) restoreFailure=new InvalidDataException("Failed to restore "+option+" output option");
+                    });
+                }
+                catch(Exception ex) { restoreFailure=ex; }
+            }
         }
+        if(completed && restoreFailure!=null) throw restoreFailure;
+        return report;
     }
 
     static object Member(CsiBridgeCom c,JsonObject a)

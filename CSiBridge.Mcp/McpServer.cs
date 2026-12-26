@@ -335,6 +335,9 @@ public sealed class McpServer
     private object HandleInitialize(JsonObject @params)
     {
         var protocolVersion = @params["protocolVersion"]?.GetValue<string>() ?? "2024-11-05";
+        var modeNote = _options.ReadOnlyMode
+            ? "This server is running in --read-only mode; mutations are disabled."
+            : "Always inspect the active model path and units first (connect -> get_model_profile or status), prefer read-only audit/review tools before editing, and obtain explicit confirmation for execution/destructive actions (confirm_execution / confirm_destructive).";
         return new
         {
             protocolVersion,
@@ -347,7 +350,8 @@ public sealed class McpServer
             {
                 name = _name,
                 version = _version
-            }
+            },
+            instructions = $"csix {_version} ({ProductLabel}) local CSI OAPI gateway. {modeNote} Report exact units, load cases/combinations, and CSI provenance; do not infer code compliance without explicit engineering checks."
         };
     }
 

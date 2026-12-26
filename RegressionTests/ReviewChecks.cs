@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CSiBridge.Mcp;
@@ -86,6 +87,50 @@ internal static class ReviewChecks
         Check(uniClients.Count == 2 && uniClients.All(c => (string?)c!["product"] == "all"), "Doctor recognizes unified csi-all clients");
         Check(!uniDoc["errors"]!.AsArray().Any(e => ((string?)e ?? "").Contains("Codex csibridge:") || ((string?)e ?? "").Contains("Claude Code etabs:")),
             "Doctor should not require per-product entries when csi-all is present");
+
+        // Doctor recognizes optional Claude Desktop, Cursor, and VS Code entries
+        var extHome = Path.Combine(folder, "ext-clients-home");
+        Directory.CreateDirectory(Path.Combine(extHome, ".codex"));
+        Directory.CreateDirectory(Path.Combine(extHome, ".cursor"));
+        Directory.CreateDirectory(Path.Combine(extHome, "Roaming", "Claude"));
+        Directory.CreateDirectory(Path.Combine(extHome, "Roaming", "Code", "User"));
+        File.WriteAllText(Path.Combine(extHome, ".codex", "config.toml"),
+            $"[mcp_servers.csi-all]\ncommand = \"{fakeExe.Replace("\\", "\\\\")}\"\nargs = [\"--product\",\"all\",\"--profile\",\"compact\",\"--tool-timeout-sec\",\"300\"]\ntool_timeout_sec = 600\n");
+        File.WriteAllText(Path.Combine(extHome, ".claude.json"),
+            JsonSerializer.Serialize(new { mcpServers = new Dictionary<string, object> { ["csi-all"] = new { type = "stdio", command = fakeExe, args = new[] { "--product", "all", "--profile", "compact", "--tool-timeout-sec", "300" } } } }));
+        File.WriteAllText(Path.Combine(extHome, "Roaming", "Claude", "claude_desktop_config.json"),
+            JsonSerializer.Serialize(new { mcpServers = new Dictionary<string, object> { ["csix-all"] = new { command = fakeExe, args = new[] { "--product", "all", "--profile", "compact", "--tool-timeout-sec", "300" } } } }));
+        File.WriteAllText(Path.Combine(extHome, ".cursor", "mcp.json"),
+            JsonSerializer.Serialize(new { mcpServers = new Dictionary<string, object> { ["csix-all"] = new { command = fakeExe, args = new[] { "--product", "all", "--profile", "compact", "--tool-timeout-sec", "300" } } } }));
+        File.WriteAllText(Path.Combine(extHome, "Roaming", "Code", "User", "mcp.json"),
+            JsonSerializer.Serialize(new { servers = new Dictionary<string, object> { ["csix-all"] = new { type = "stdio", command = fakeExe, args = new[] { "--product", "all", "--profile", "compact", "--tool-timeout-sec", "300" } } } }));
+        var extDoc = JsonSerializer.SerializeToNode(ConfigurationDoctor.Inspect(300, extHome, Path.Combine(extHome, "Local"), Path.Combine(extHome, "Roaming")))!;
+        var extNames = extDoc["clients"]!.AsArray().Select(c => (string?)c!["client"]).ToHashSet();
+        Check(extNames.SetEquals(["Codex", "Claude Code", "Claude Desktop", "Cursor", "VS Code"]),
+            $"Doctor should recognize Claude Desktop, Cursor, and VS Code, got: {string.Join(", ", extNames)}");
+
+        // Invariant-culture numeric conversion under a comma-decimal locale (id-ID)
+        var savedCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("id-ID");
+            Check(Near((double)CsiBridgeCom.ConvertArg("1.5", typeof(double))!, 1.5), "ConvertArg double under comma locale");
+            Check((string)CsiBridgeCom.ConvertArg(1.5, typeof(string))! == "1.5", "ConvertArg string under comma locale");
+        }
+        finally { CultureInfo.CurrentCulture = savedCulture; }
+
+        // Dynamic ModelReview progress stage totals
+        Check(ModelReview.PlannedStageCount(isBridge: false, isEtabs: true, caseCount: 0, bridgeCount: 0) == 4, "ETABS 0-case stages");
+        Check(ModelReview.PlannedStageCount(isBridge: false, isEtabs: true, caseCount: 3, bridgeCount: 0) == 12, "ETABS 3-case stages");
+        Check(ModelReview.PlannedStageCount(isBridge: true, isEtabs: false, caseCount: 2, bridgeCount: 15) == 16, "CSiBridge capped 10-bridge stages");
+        Check(ModelReview.PlannedStageCount(isBridge: false, isEtabs: false, caseCount: 1, bridgeCount: 0) == 7, "SAP2000 1-case stages");
+
+        // MCP initialize includes non-empty product-aware instructions
+        var initServer = new McpServer("csi-etabs-mcp", "3.2.2", new McpServerOptions { ReadOnlyMode = true, ProductDisplayName = "ETABS" });
+        var initReply = initServer.HandleLineAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}""").GetAwaiter().GetResult()!;
+        var initInstr = (string?)JsonNode.Parse(initReply)!["result"]!["instructions"];
+        Check(!string.IsNullOrWhiteSpace(initInstr) && initInstr.Contains("ETABS") && initInstr.Contains("--read-only"),
+            $"Unexpected initialize instructions: {initInstr}");
 
         // CsiDocs dynamic product routing
         var docsA = new CsiDocs("C:\\nonexistent\\a", ProductConfig.CSiBridge, folder);

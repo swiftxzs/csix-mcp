@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using static CSiBridge.Mcp.SchemaBuilder;
 
@@ -546,7 +547,7 @@ public static class CsiBridgeTools
                 Handler = _ => com.Sta.RunAsync<object?>(() =>
                 {
                     var outDict = com.Checked("Story.GetStories_2").Outputs;
-                    int n = Convert.ToInt32(outDict.GetValueOrDefault("NumberStories") ?? 0);
+                    int n = Convert.ToInt32(outDict.GetValueOrDefault("NumberStories") ?? 0, CultureInfo.InvariantCulture);
                     return new Dictionary<string, object?>
                     {
                         ["base_elevation"] = outDict.GetValueOrDefault("BaseElevation"),
@@ -971,7 +972,7 @@ public static class CsiBridgeTools
                         ["records"] = merged.Count,
                         ["ret"] = log.Ret
                     };
-                    if (new[] { "NumFatalErrors", "NumErrorMsgs" }.Any(k => Convert.ToInt32(log.Outputs.GetValueOrDefault(k)) > 0))
+                    if (new[] { "NumFatalErrors", "NumErrorMsgs" }.Any(k => Convert.ToInt32(log.Outputs.GetValueOrDefault(k), CultureInfo.InvariantCulture) > 0))
                         throw new CsiError("CSI reported table import errors. Inspect the model and import log.", CsiErrorCode.VERIFICATION_FAILED);
                     foreach (var kv in log.Outputs) result[kv.Key] = kv.Value;
                     return result;
@@ -1052,8 +1053,8 @@ public static class CsiBridgeTools
                 var rows = CsiBridgeCom.RowsFromColumns(data, CsiBridgeCom.CountKey(data));
                 var summaries = rows.GroupBy(r => (string)r["LoadCase"]!).Select(group =>
                 {
-                    var modes = group.OrderBy(r => Convert.ToDouble(r["StepNum"])).ToArray();
-                    var period = Convert.ToDouble(modes[0]["Period"]);
+                    var modes = group.OrderBy(r => Convert.ToDouble(r["StepNum"], CultureInfo.InvariantCulture)).ToArray();
+                    var period = Convert.ToDouble(modes[0]["Period"], CultureInfo.InvariantCulture);
                     var last = new Dictionary<string, object?>(modes[^1], StringComparer.OrdinalIgnoreCase);
                     return new
                     {
@@ -1110,7 +1111,7 @@ public static class CsiBridgeTools
                         {
                             if (r[col] is double or float or int or long)
                             {
-                                double v = Convert.ToDouble(r[col]);
+                                double v = Convert.ToDouble(r[col], CultureInfo.InvariantCulture);
                                 if (double.IsNaN(v) || double.IsInfinity(v)) continue;
                                 numericCount++;
                                 if (v < minV) { minV = v; minRow = r; }
@@ -1176,7 +1177,7 @@ public static class CsiBridgeTools
                 if (kind == "locations")
                 {
                     var countOut = com.Checked("BridgeAdvancedSuper.CountSuperCut", new Dictionary<string, object?> { ["Name"] = bridge }).Outputs;
-                    int count = Convert.ToInt32(countOut.Values.FirstOrDefault() ?? 0);
+                    int count = Convert.ToInt32(countOut.Values.FirstOrDefault() ?? 0, CultureInfo.InvariantCulture);
                     var cuts = new List<Dictionary<string, object?>>();
                     for (int i = 1; i <= count; i++)
                     {

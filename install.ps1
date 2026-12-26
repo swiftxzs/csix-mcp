@@ -34,10 +34,12 @@ $paths = @{
     'claude-code' = Join-Path $env:USERPROFILE '.claude.json'
     claude = Join-Path $env:APPDATA 'Claude\claude_desktop_config.json'
     antigravity = Join-Path $env:USERPROFILE '.gemini\config\mcp_config.json'
+    cursor = Join-Path $env:USERPROFILE '.cursor\mcp.json'
+    vscode = Join-Path $env:APPDATA 'Code\User\mcp.json'
 }
 $clients = if ($PluginsOnly) { @() } else { @($Client -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique) }
 foreach ($c in $clients) {
-    if (!$paths.ContainsKey($c)) { throw "Unknown client '$c'. Use codex, claude-code, claude or antigravity." }
+    if (!$paths.ContainsKey($c)) { throw "Unknown client '$c'. Use codex, claude-code, claude, antigravity, cursor or vscode." }
 }
 $allProducts = 'csibridge','sap2000','etabs'
 $products = @($Product -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique)
@@ -147,11 +149,12 @@ function Update-JsonConfig([string]$Text, [string]$ClientName) {
     $options = @{}
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $options.DateKind = 'String' }
     $cfg = ConvertFrom-Json -InputObject $Text @options
-    if (!$cfg.PSObject.Properties['mcpServers']) {
-        $cfg | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
+    $rootKey = if ($ClientName -eq 'vscode') { 'servers' } else { 'mcpServers' }
+    if (!$cfg.PSObject.Properties[$rootKey]) {
+        $cfg | Add-Member -NotePropertyName $rootKey -NotePropertyValue ([pscustomobject]@{})
     }
-    $servers = $cfg.mcpServers
-    if ($servers -isnot [pscustomobject]) { throw 'Expected mcpServers to be a JSON object.' }
+    $servers = $cfg.$rootKey
+    if ($servers -isnot [pscustomobject]) { throw "Expected $rootKey to be a JSON object." }
     foreach ($p in $clientProducts) {
         $names = @("csi-$p","csix-$p" | Where-Object { $servers.PSObject.Properties[$_] })
         if ($names.Count -gt 1) { throw "Multiple entries for $p. Consolidate them before installing." }
@@ -161,7 +164,7 @@ function Update-JsonConfig([string]$Text, [string]$ClientName) {
         if ($entry -isnot [pscustomobject] -or $entry.url) { throw "Expected a local stdio server for $name." }
         $entry | Add-Member -Force -NotePropertyName command -NotePropertyValue $exe
         $entry | Add-Member -Force -NotePropertyName args -NotePropertyValue @(Get-GatewayArguments $p $entry.args)
-        if ($ClientName -eq 'claude-code') { $entry | Add-Member -Force -NotePropertyName type -NotePropertyValue 'stdio' }
+        if ($ClientName -in 'claude-code','vscode') { $entry | Add-Member -Force -NotePropertyName type -NotePropertyValue 'stdio' }
         if ($ClientName -eq 'antigravity') {
             $long = $BridgeLongRun -and ($p -eq 'csibridge' -or $p -eq 'all')
             if ($null -eq $entry.timeoutSeconds -or ($long -and $entry.timeoutSeconds -eq 600)) {

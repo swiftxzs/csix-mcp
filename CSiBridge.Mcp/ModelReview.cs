@@ -32,9 +32,12 @@ internal static class ModelReview
         if (a["references"] is JsonArray { Count: > 0 } && (cases.Length == 0 || a["units"] == null))
             throw new ArgumentException("Specify cases and units with references");
         var before = await Identity(com);
+        var bridges = com.ProductCfg.IsBridge
+            ? await com.Sta.RunAsync(() => Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetNameList"))
+            : [];
         var steps = new List<Step>();
         int completed = 0;
-        const double totalStages = 7;
+        double totalStages = PlannedStageCount(com.ProductCfg.IsBridge, com.ProductCfg.IsEtabs, cases.Length, bridges.Count);
         async Task Add(string stage, string tool, JsonObject args, Func<JsonNode, IEnumerable<string>> notes, string subject = "")
         {
             StaExecutor.Token.ThrowIfCancellationRequested();
@@ -77,7 +80,7 @@ internal static class ModelReview
         }
         await Add("verify", "get_solver_diagnostics", new(), d => d["tables"]!.AsArray().SelectMany(t => Flag(t!["flagged_count"], "flagged rows in " + t["table"]))
             .Concat((bool?)d["partial"] == true ? ["Analysis messages are missing or incomplete"] : []));
-        await Product(com, cases, Add, Skip);
+        await Product(com, cases, bridges, Add, Skip);
 
         var after = await Identity(com);
         if (!JsonNode.DeepEquals(before, after))
@@ -100,14 +103,16 @@ internal static class ModelReview
         };
     }
 
+    internal static int PlannedStageCount(bool isBridge, bool isEtabs, int caseCount, int bridgeCount) =>
+        4 + (caseCount > 0 ? 2 : 0) + (isBridge ? Math.Min(bridgeCount, 10) : isEtabs ? caseCount * 2 : 1);
+
     delegate Task AddStep(string stage, string tool, JsonObject args, Func<JsonNode, IEnumerable<string>> notes, string subject = "");
 
     // Product tools keep their own engineering meaning. Nothing is mapped between products.
-    static async Task Product(CsiBridgeCom com, string[] cases, AddStep add, Action<string, string, string> skip)
+    static async Task Product(CsiBridgeCom com, string[] cases, List<string> bridges, AddStep add, Action<string, string, string> skip)
     {
         if (com.ProductCfg.IsBridge)
         {
-            var bridges = await com.Sta.RunAsync(() => Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetNameList"));
             if (bridges.Count == 0) skip("product", "audit_bridge_demands", "No bridge objects");
             foreach (var name in bridges.Take(10)) await add("product", "audit_bridge_demands", new() { ["name"] = name }, Issues, name);
             if (bridges.Count > 10) skip("product", "audit_bridge_demands", $"{bridges.Count - 10} further bridge objects not checked");
