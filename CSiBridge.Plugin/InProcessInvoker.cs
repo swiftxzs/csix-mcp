@@ -168,7 +168,7 @@ internal static class InProcessInvoker
         if (val is double d) return JsonValue.Create(d);
         if (val is float f) return JsonValue.Create((double)f);
         if (val is short sh) return JsonValue.Create((int)sh);
-        if (val is Enum e) return JsonValue.Create(Convert.ToInt32(e));
+        if (val is Enum e) return JsonValue.Create(Convert.ToInt32(e, System.Globalization.CultureInfo.InvariantCulture));
         if (val is Array arr)
         {
             var ja = new JsonArray();

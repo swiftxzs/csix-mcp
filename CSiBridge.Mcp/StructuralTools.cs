@@ -81,8 +81,8 @@ internal static partial class StructuralTools
         return new[] { "X", "Y", "Z" }.Select(k => Coordinate(p[k])).ToArray();
     }
     // JSON transport decodes integer-valued doubles (including zero) as int or long.
-    internal static double Coordinate(object? value) => value is double or int or long && double.IsFinite(Convert.ToDouble(value))
-        ? Convert.ToDouble(value) : throw new InvalidDataException("Invalid joint coordinate");
+    internal static double Coordinate(object? value) => value is double or int or long && double.IsFinite(Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture))
+        ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) : throw new InvalidDataException("Invalid joint coordinate");
 
     static string[] Points(CsiBridgeCom com, string kind, string name)
     {

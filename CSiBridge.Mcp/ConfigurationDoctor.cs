@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Tomlyn;
@@ -8,6 +9,8 @@ namespace CSiBridge.Mcp;
 
 internal static class ConfigurationDoctor
 {
+    static readonly string[] AllClients = ["Codex", "Claude Code", "Claude Desktop", "Antigravity", "Cursor", "VS Code"];
+
     static string? VersionOf(string? path) => File.Exists(path)
         ? FileVersionInfo.GetVersionInfo(path).ProductVersion?.Split('+')[0] : null;
 
@@ -17,10 +20,11 @@ internal static class ConfigurationDoctor
 
     static string Limit(double? seconds) => seconds switch { null => "unknown", 0 => "disabled", _ => "limited" };
 
-    internal static object Inspect(int activeGateway, string? userProfile = null, string? localAppData = null)
+    internal static object Inspect(int activeGateway, string? userProfile = null, string? localAppData = null, string? appData = null)
     {
         var home = userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var local = localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var roaming = appData ?? (userProfile != null ? Path.Combine(userProfile, "Roaming") : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
         var clients = new List<object>();
         var plugins = new List<object>();
         var activePlugins = new List<object>();
@@ -32,8 +36,8 @@ internal static class ConfigurationDoctor
         {
             try
             {
-                bool anti = client == "Antigravity";
-                var name = (anti ? "csix-" : "csi-") + key;
+                bool csixPrimary = client is "Antigravity" or "Claude Desktop" or "Cursor" or "VS Code";
+                var name = (csixPrimary ? "csix-" : "csi-") + key;
                 double? clientLimit = null;
                 string? command;
                 string[] args;
@@ -42,7 +46,7 @@ internal static class ConfigurationDoctor
                 {
                     var path = Path.Combine(home, ".codex", "config.toml");
                     if (optional && !File.Exists(path)) return false;
-                    var config = Toml.ToModel(File.ReadAllText(path));
+                    var config = TomlSerializer.Deserialize<TomlTable>(File.ReadAllText(path)) ?? new TomlTable();
                     if (!config.TryGetValue("mcp_servers", out var srvObj) || srvObj is not TomlTable servers)
                     {
                         if (optional) return false;
@@ -56,7 +60,7 @@ internal static class ConfigurationDoctor
                     }
                     var entry = (TomlTable)servers[servers.ContainsKey(name) ? name : legacy];
                     if (entry.TryGetValue("tool_timeout_sec", out var limit) && limit is long or double)
-                        clientLimit = Convert.ToDouble(limit);
+                        clientLimit = Convert.ToDouble(limit, CultureInfo.InvariantCulture);
                     command = (string)entry["command"];
                     args = ((TomlArray)entry["args"]).Cast<string>().ToArray();
                     enabled = !entry.TryGetValue("enabled", out var on) || on is true;
@@ -64,19 +68,27 @@ internal static class ConfigurationDoctor
                 }
                 else
                 {
-                    var path = anti ? Path.Combine(home, ".gemini", "config", "mcp_config.json") : Path.Combine(home, ".claude.json");
-                    if ((anti || optional) && !File.Exists(path)) return false;
-                    var servers = JsonNode.Parse(File.ReadAllText(path))?["mcpServers"];
+                    var path = client switch
+                    {
+                        "Antigravity" => Path.Combine(home, ".gemini", "config", "mcp_config.json"),
+                        "Claude Desktop" => Path.Combine(roaming, "Claude", "claude_desktop_config.json"),
+                        "Cursor" => Path.Combine(home, ".cursor", "mcp.json"),
+                        "VS Code" => Path.Combine(roaming, "Code", "User", "mcp.json"),
+                        _ => Path.Combine(home, ".claude.json")
+                    };
+                    var rootKey = client == "VS Code" ? "servers" : "mcpServers";
+                    if ((csixPrimary || optional) && !File.Exists(path)) return false;
+                    var servers = JsonNode.Parse(File.ReadAllText(path))?[rootKey];
                     if (servers == null)
                     {
                         if (optional) return false;
                         throw new InvalidDataException();
                     }
-                    var alias = (anti ? "csi-" : "csix-") + key;
+                    var alias = (csixPrimary ? "csi-" : "csix-") + key;
                     var entry = servers[name] ?? servers[alias];
-                    if ((anti || optional) && entry == null) return false;
+                    if ((csixPrimary || optional) && entry == null) return false;
                     if (entry == null) throw new InvalidDataException();
-                    if (anti) clientLimit = (double?)entry["timeoutSeconds"];
+                    if (client == "Antigravity") clientLimit = (double?)entry["timeoutSeconds"];
                     command = (string?)entry["command"];
                     args = entry["args"]!.AsArray().Select(n => (string)n!).ToArray();
                     enabled = (bool?)entry["disabled"] != true;
@@ -89,7 +101,7 @@ internal static class ConfigurationDoctor
                 bool prodOk = key == "all" ? prodOpt is "all" or "auto" : prodOpt == key;
                 bool ok = enabled && version == Program.AppVersion && prodOk &&
                     string.Equals(Path.GetFileName(command), "csix.exe", StringComparison.OrdinalIgnoreCase);
-                var gateway = args.Contains("--tool-timeout-sec") ? int.Parse(Option("--tool-timeout-sec")!) : 300;
+                var gateway = args.Contains("--tool-timeout-sec") ? int.Parse(Option("--tool-timeout-sec")!, CultureInfo.InvariantCulture) : 300;
                 if (gateway < 0 || clientLimit < 0 || clientLimit is double value && !double.IsFinite(value))
                     throw new InvalidDataException();
                 if (Warning(gateway, clientLimit) is string warning) warnings.Add($"{client} {key}: {warning}");
@@ -108,16 +120,16 @@ internal static class ConfigurationDoctor
         }
 
         var unifiedClients = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var client in new[] { "Codex", "Claude Code", "Antigravity" })
+        foreach (var client in AllClients)
             if (TryInspectClientEntry(client, "all", optional: true))
                 unifiedClients.Add(client);
 
         foreach (var app in ProductConfig.All)
         {
-            foreach (var client in new[] { "Codex", "Claude Code", "Antigravity" })
+            foreach (var client in AllClients)
             {
                 if (unifiedClients.Contains(client)) continue;
-                TryInspectClientEntry(client, app.Key, optional: client == "Antigravity");
+                TryInspectClientEntry(client, app.Key, optional: client is not ("Codex" or "Claude Code"));
             }
             try
             {
@@ -178,8 +190,8 @@ internal static class ConfigurationDoctor
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             var matches = Directory.EnumerateDirectories(root, app.DisplayName + " *")
                 .Select(d => (Dir: d, Match: pattern.Match(Path.GetFileName(d))))
-                .Where(x => x.Match.Success && int.TryParse(x.Match.Groups[1].Value, out _))
-                .Select(x => (Major: int.Parse(x.Match.Groups[1].Value),
+                .Where(x => x.Match.Success && int.TryParse(x.Match.Groups[1].Value, CultureInfo.InvariantCulture, out _))
+                .Select(x => (Major: int.Parse(x.Match.Groups[1].Value, CultureInfo.InvariantCulture),
                     Path: Path.Combine(x.Dir, $"{app.DisplayName}v{x.Match.Groups[1].Value}.settings")))
                 .Where(x => File.Exists(x.Path))
                 .OrderByDescending(x => x.Major)

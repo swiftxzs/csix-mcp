@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using static CSiBridge.Mcp.SchemaBuilder;
 
@@ -181,7 +182,7 @@ internal static class RevisionTools
         var loadInfo = com.Checked("LoadCases.StaticLinear.GetLoads", new object?[] { loadCase }).Outputs;
         var loadTypes = (loadInfo.GetValueOrDefault("LoadType") as List<object?>)?.Select(x => x?.ToString() ?? "").ToArray() ?? [];
         var loadNames = (loadInfo.GetValueOrDefault("LoadName") as List<object?>)?.Select(x => x?.ToString() ?? "").ToArray() ?? [];
-        var scaleFactors = (loadInfo.GetValueOrDefault("SF") as List<object?>)?.Select(x => Convert.ToDouble(x)).ToArray() ?? [];
+        var scaleFactors = (loadInfo.GetValueOrDefault("SF") as List<object?>)?.Select(x => Convert.ToDouble(x, CultureInfo.InvariantCulture)).ToArray() ?? [];
         if (loadNames.Length == 0)
             throw new CsiError($"Case '{loadCase}' has no linear static load assignments.", CsiErrorCode.API_UNSUPPORTED);
 
@@ -193,13 +194,13 @@ internal static class RevisionTools
         if (reactRows.Count > 1) throw new CsiError($"Expected a single linear static base reaction row for '{loadCase}', got {reactRows.Count}", CsiErrorCode.API_UNSUPPORTED);
         double ReactField(string key, string? alias = null) =>
             Convert.ToDouble(reactRows[0].GetValueOrDefault(key) ?? (alias != null ? reactRows[0].GetValueOrDefault(alias) : null)
-                ?? throw new InvalidDataException($"Missing base reaction field {key}"));
+                ?? throw new InvalidDataException($"Missing base reaction field {key}"), CultureInfo.InvariantCulture);
         double[] reaction = [ReactField("FX"), ReactField("FY"), ReactField("FZ")];
         double[] reactionMoment = [ReactField("MX"), ReactField("MY", "ParamMy"), ReactField("MZ")];
         double[] origin = [
-            Convert.ToDouble(baseOut.GetValueOrDefault("gx") ?? baseOut.GetValueOrDefault("GX") ?? 0d),
-            Convert.ToDouble(baseOut.GetValueOrDefault("gy") ?? baseOut.GetValueOrDefault("GY") ?? 0d),
-            Convert.ToDouble(baseOut.GetValueOrDefault("gz") ?? baseOut.GetValueOrDefault("GZ") ?? 0d)
+            Convert.ToDouble(baseOut.GetValueOrDefault("gx") ?? baseOut.GetValueOrDefault("GX") ?? 0d, CultureInfo.InvariantCulture),
+            Convert.ToDouble(baseOut.GetValueOrDefault("gy") ?? baseOut.GetValueOrDefault("GY") ?? 0d, CultureInfo.InvariantCulture),
+            Convert.ToDouble(baseOut.GetValueOrDefault("gz") ?? baseOut.GetValueOrDefault("GZ") ?? 0d, CultureInfo.InvariantCulture)
         ];
 
         static void AddCross(double[] acc, double[] r, double[] f)
@@ -236,7 +237,7 @@ internal static class RevisionTools
             try
             {
                 var sw = com.Invoke("LoadPatterns.GetSelfWTMultiplier", new Dictionary<string, object?> { ["Name"] = pat }).Outputs;
-                double mult = Convert.ToDouble(sw.GetValueOrDefault("SelfWTMultiplier") ?? 0);
+                double mult = Convert.ToDouble(sw.GetValueOrDefault("SelfWTMultiplier") ?? 0, CultureInfo.InvariantCulture);
                 if (Math.Abs(mult) > 0) { hasSelfWeight = true; selfWtScale += sf * mult; }
             }
             catch { unverified.Add($"Could not read self-weight multiplier for pattern '{pat}'"); }
@@ -272,14 +273,14 @@ internal static class RevisionTools
                         continue;
                     }
                     double[] jf = [
-                        sf * Convert.ToDouble(r.GetValueOrDefault("F1") ?? 0),
-                        sf * Convert.ToDouble(r.GetValueOrDefault("F2") ?? 0),
-                        sf * Convert.ToDouble(r.GetValueOrDefault("F3") ?? 0)
+                        sf * Convert.ToDouble(r.GetValueOrDefault("F1") ?? 0, CultureInfo.InvariantCulture),
+                        sf * Convert.ToDouble(r.GetValueOrDefault("F2") ?? 0, CultureInfo.InvariantCulture),
+                        sf * Convert.ToDouble(r.GetValueOrDefault("F3") ?? 0, CultureInfo.InvariantCulture)
                     ];
                     AddForceAt(applied, appliedMoment, GetPos(pt), jf);
-                    appliedMoment[0] += sf * Convert.ToDouble(r.GetValueOrDefault("M1") ?? 0);
-                    appliedMoment[1] += sf * Convert.ToDouble(r.GetValueOrDefault("M2") ?? 0);
-                    appliedMoment[2] += sf * Convert.ToDouble(r.GetValueOrDefault("M3") ?? 0);
+                    appliedMoment[0] += sf * Convert.ToDouble(r.GetValueOrDefault("M1") ?? 0, CultureInfo.InvariantCulture);
+                    appliedMoment[1] += sf * Convert.ToDouble(r.GetValueOrDefault("M2") ?? 0, CultureInfo.InvariantCulture);
+                    appliedMoment[2] += sf * Convert.ToDouble(r.GetValueOrDefault("M3") ?? 0, CultureInfo.InvariantCulture);
                     jointLoadsCount++;
                 }
             }
@@ -318,7 +319,7 @@ internal static class RevisionTools
                 {
                     var o = com.Checked("FrameObj.GetTransformationMatrix", new object?[] { fr, null, true }).Outputs;
                     if (o.GetValueOrDefault("Value") is List<object?> vals && vals.Count == 9)
-                        localAxes = ResolveLocalFrameAxes(vals.Select(v => Convert.ToDouble(v)).ToArray(), [dx / len, dy / len, dz / len]);
+                        localAxes = ResolveLocalFrameAxes(vals.Select(v => Convert.ToDouble(v, CultureInfo.InvariantCulture)).ToArray(), [dx / len, dy / len, dz / len]);
                 }
                 catch { }
                 return localAxes;
@@ -330,9 +331,9 @@ internal static class RevisionTools
                 {
                     var pat = r.GetValueOrDefault("LoadPat")?.ToString() ?? "";
                     if (!patternFactors.TryGetValue(pat, out double sf)) continue;
-                    int myType = Convert.ToInt32(r.GetValueOrDefault("MyType") ?? 1);
+                    int myType = Convert.ToInt32(r.GetValueOrDefault("MyType") ?? 1, CultureInfo.InvariantCulture);
                     var csys = r.GetValueOrDefault("CSys")?.ToString() ?? "Global";
-                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0);
+                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0, CultureInfo.InvariantCulture);
                     bool isLocal = dir is 1 or 2 or 3 || string.Equals(csys, "Local", StringComparison.OrdinalIgnoreCase);
                     if (!isLocal && !string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
                     {
@@ -340,10 +341,10 @@ internal static class RevisionTools
                         continue;
                     }
                     EnsureGeom();
-                    double rd1 = Convert.ToDouble(r.GetValueOrDefault("RD1") ?? 0);
-                    double rd2 = Convert.ToDouble(r.GetValueOrDefault("RD2") ?? 1);
-                    double val1 = Convert.ToDouble(r.GetValueOrDefault("Val1") ?? 0);
-                    double val2 = Convert.ToDouble(r.GetValueOrDefault("Val2") ?? 0);
+                    double rd1 = Convert.ToDouble(r.GetValueOrDefault("RD1") ?? 0, CultureInfo.InvariantCulture);
+                    double rd2 = Convert.ToDouble(r.GetValueOrDefault("RD2") ?? 1, CultureInfo.InvariantCulture);
+                    double val1 = Convert.ToDouble(r.GetValueOrDefault("Val1") ?? 0, CultureInfo.InvariantCulture);
+                    double val2 = Convert.ToDouble(r.GetValueOrDefault("Val2") ?? 0, CultureInfo.InvariantCulture);
                     double frac = Math.Abs(rd2 - rd1);
                     double[][]? axes = isLocal ? EnsureLocalAxes() : null;
                     if (!ResolveDirection(dir, axes, len * frac,
@@ -384,9 +385,9 @@ internal static class RevisionTools
                 {
                     var pat = r.GetValueOrDefault("LoadPat")?.ToString() ?? "";
                     if (!patternFactors.TryGetValue(pat, out double sf)) continue;
-                    int myType = Convert.ToInt32(r.GetValueOrDefault("MyType") ?? 1);
+                    int myType = Convert.ToInt32(r.GetValueOrDefault("MyType") ?? 1, CultureInfo.InvariantCulture);
                     var csys = r.GetValueOrDefault("CSys")?.ToString() ?? "Global";
-                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0);
+                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0, CultureInfo.InvariantCulture);
                     bool isLocal = dir is 1 or 2 or 3 || string.Equals(csys, "Local", StringComparison.OrdinalIgnoreCase);
                     if (!isLocal && !string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
                     {
@@ -394,8 +395,8 @@ internal static class RevisionTools
                         continue;
                     }
                     EnsureGeom();
-                    double relDist = Convert.ToDouble(r.GetValueOrDefault("RelDist") ?? 0);
-                    double val = sf * Convert.ToDouble(r.GetValueOrDefault("Val") ?? 0);
+                    double relDist = Convert.ToDouble(r.GetValueOrDefault("RelDist") ?? 0, CultureInfo.InvariantCulture);
+                    double val = sf * Convert.ToDouble(r.GetValueOrDefault("Val") ?? 0, CultureInfo.InvariantCulture);
                     double[][]? axes = isLocal ? EnsureLocalAxes() : null;
                     if (!ResolveDirection(dir, axes, 1, 1, 1, 1, out var unitDir, out _))
                     {
@@ -454,14 +455,14 @@ internal static class RevisionTools
                     var pat = r.GetValueOrDefault("LoadPat")?.ToString() ?? "";
                     if (!patternFactors.TryGetValue(pat, out double sf)) continue;
                     var csys = r.GetValueOrDefault("CSys")?.ToString() ?? "Global";
-                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0);
+                    int dir = Convert.ToInt32(r.GetValueOrDefault("Dir") ?? 0, CultureInfo.InvariantCulture);
                     if (!string.Equals(csys, "Global", StringComparison.OrdinalIgnoreCase))
                     {
                         unverified.Add($"Non-global uniform load on area {ar} ({csys})");
                         continue;
                     }
                     EnsureAreaGeom();
-                    double val = sf * Convert.ToDouble(r.GetValueOrDefault("Value") ?? 0);
+                    double val = sf * Convert.ToDouble(r.GetValueOrDefault("Value") ?? 0, CultureInfo.InvariantCulture);
                     if (!ResolveDirection(dir, null, areaMag,
                         Math.Abs(areaVec![0]), Math.Abs(areaVec[1]), Math.Abs(areaVec[2]), out var unitDir, out double measure))
                     {
@@ -655,7 +656,7 @@ internal static class RevisionTools
             {
                 var o = com.Checked(method, new object?[] { propName }).Outputs;
                 mat = o.GetValueOrDefault("MatProp")?.ToString();
-                if (o.GetValueOrDefault("Thickness") is object t) thk = Convert.ToDouble(t);
+                if (o.GetValueOrDefault("Thickness") is object t) thk = Convert.ToDouble(t, CultureInfo.InvariantCulture);
                 if (!string.IsNullOrWhiteSpace(mat) && thk > 0) break;
             }
             catch { }

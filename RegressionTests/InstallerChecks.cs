@@ -86,7 +86,7 @@ internal static class InstallerChecks
                 else fields[key] = value is TomlArray array ? array.Cast<string>().ToList() : value;
             }
         }
-        Visit(Toml.ToModel(text), "");
+        Visit(TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable(), "");
         return result;
     }
 
@@ -197,7 +197,7 @@ internal static class InstallerChecks
                 Check(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(updated[name]), JsonSerializer.SerializeToNode(entries[name])), "Unselected server changed");
             Check(((List<string>)entries["mcp_servers.csi-etabs"]["args"]!)[3] == "minimal", "Expected minimal profile");
 
-            Install(["-Client", "claude,antigravity", "-Product", "sap2000"]);
+            Install(["-Client", "claude,antigravity,cursor,vscode", "-Product", "sap2000"]);
 
             // Unified single-server installation (-Unified)
             var unifiedHome = Path.Combine(home, "unified-test");
@@ -208,16 +208,25 @@ internal static class InstallerChecks
                 ["APPDATA"] = Path.Combine(unifiedHome, "Roaming"),
                 ["LOCALAPPDATA"] = Path.Combine(unifiedHome, "Local")
             };
-            var (uRc, uOut) = RunPs(shell, installer, ["-Client", "codex,claude-code", "-Product", "all", "-Profile", "compact", "-Unified", "-SkipPlugins"], uEnv);
+            var (uRc, uOut) = RunPs(shell, installer, ["-Client", "codex,claude-code,cursor,vscode", "-Product", "all", "-Profile", "compact", "-Unified", "-SkipPlugins"], uEnv);
             Check(uRc == 0, $"Unified install failed: {uOut}");
             var uCodex = ParseTomlTables(File.ReadAllText(Path.Combine(unifiedHome, ".codex", "config.toml"), Encoding.UTF8));
             Check(uCodex.ContainsKey("mcp_servers.csi-all") && !uCodex.ContainsKey("mcp_servers.csi-etabs"), "Expected single csi-all server");
             var uArgs = (List<string>)uCodex["mcp_servers.csi-all"]["args"]!;
             Check(uArgs.Contains("all") && uArgs.Contains("compact"), "Expected --product all --profile compact");
+            var uCursor = JsonNode.Parse(File.ReadAllText(Path.Combine(unifiedHome, ".cursor", "mcp.json"), Encoding.UTF8))!["mcpServers"]!.AsObject();
+            Check(uCursor.ContainsKey("csix-all") && !uCursor.ContainsKey("csix-etabs"), "Expected single Cursor csix-all server");
+            var uVscode = JsonNode.Parse(File.ReadAllText(Path.Combine(unifiedHome, "Roaming", "Code", "User", "mcp.json"), Encoding.UTF8))!["servers"]!.AsObject();
+            Check(uVscode.ContainsKey("csix-all") && (string?)uVscode["csix-all"]!["type"] == "stdio", "Expected VS Code servers.csix-all stdio entry");
             var desktop = Path.Combine(home, "Roaming", "Claude", "claude_desktop_config.json");
             var gemini = Path.Combine(home, ".gemini", "config", "mcp_config.json");
+            var cursor = Path.Combine(home, ".cursor", "mcp.json");
+            var vscode = Path.Combine(home, "Roaming", "Code", "User", "mcp.json");
             Check(JsonNode.Parse(File.ReadAllText(desktop, Encoding.UTF8))!["mcpServers"]!.AsObject().ContainsKey("csix-sap2000"), "Desktop missing csix-sap2000");
             Check((int?)JsonNode.Parse(File.ReadAllText(gemini, Encoding.UTF8))!["mcpServers"]!["csix-sap2000"]!["timeoutSeconds"] == 600, "Gemini missing timeoutSeconds");
+            Check(JsonNode.Parse(File.ReadAllText(cursor, Encoding.UTF8))!["mcpServers"]!.AsObject().ContainsKey("csix-sap2000"), "Cursor missing csix-sap2000");
+            var vsEntry = JsonNode.Parse(File.ReadAllText(vscode, Encoding.UTF8))!["servers"]!["csix-sap2000"]!.AsObject();
+            Check((string?)vsEntry["type"] == "stdio" && File.Exists((string?)vsEntry["command"]), "VS Code missing stdio csix-sap2000");
 
             var longArgs = new[] { "-Client", "codex,claude-code,antigravity", "-BridgeLongRun", "-SkipPlugins" };
             void CheckLong(string gateway, int clientLimit)

@@ -5,7 +5,7 @@
 <h1 align="center">csix — MCP Server &amp; CLI for ETABS, SAP2000, and CSiBridge</h1>
 
 <p align="center">
-  <strong>Connect Claude Code, Claude Desktop, Codex, Cursor, and AI agents directly to CSI structural models via the official CSI OAPI.</strong><br/>
+  <strong>Connect Claude Code, Claude Desktop, Codex, Cursor, VS Code, and AI agents directly to CSI structural models via the official CSI OAPI.</strong><br/>
   Inspect geometry, audit models, run analysis, check 6-DOF equilibrium, render force &amp; deformed diagrams, and export verified engineering reports on Windows.
 </p>
 
@@ -125,7 +125,7 @@ Do not start CSI applications or open models.
 #### 1. Prerequisites
 
 - **Windows x64** with [Microsoft .NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) (*Desktop Runtime*; the SDK is only needed if building from source).
-- An **MCP client** such as **Claude Code**, **Codex**, **Claude Desktop**, **Antigravity**, or **Cursor** (or use the standalone PowerShell CLI without any chat client).
+- An **MCP client** such as **Claude Code**, **Codex**, **Claude Desktop**, **Antigravity**, **Cursor**, or **VS Code** (or use the standalone PowerShell CLI without any chat client).
 - A **licensed local installation** of **ETABS**, **SAP2000**, and/or **CSiBridge** (you only need the product(s) you use).
 
 #### 2. Download, extract, and self-test
@@ -157,7 +157,7 @@ Save your work and close the clients and CSI apps you want to configure. Preview
 ```
 
 Useful installer flags:
-- `-Client` accepts `codex`, `claude-code`, `claude` (Claude Desktop), and `antigravity` (comma-separated).
+- `-Client` accepts `codex`, `claude-code`, `claude` (Claude Desktop), `antigravity`, `cursor`, and `vscode` (comma-separated).
 - `-SkipPlugins` leaves CSI settings untouched (COM still works).
 - `-PluginsOnly` / `-UnhidePlugins` repairs or unhides CSI **Tools → csix MCP** entries across all installed CSI major versions.
 - `-PruneOldVersions` safely removes unused older sibling `v*` install folders.
@@ -172,6 +172,14 @@ Restart your client, start a new chat, and run a safe read-only check before mak
 > Attach to the open ETABS model. Show its file path, units, and story list. Do not edit, save, or run analysis.
 
 ## Latest release highlights
+
+### v3.2.2 — Locale hardening, Tomlyn 2.x, Cursor/VS Code setup & MCP instructions
+
+[Compare v3.2.1…v3.2.2](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/compare/v3.2.1...v3.2.2)
+
+- **Decimal-comma locale safety (`CA1305`) & reliability fixes:** All numeric conversions (`CsiBridgeCom.ConvertArg`, results/modal/equilibrium/doctor parsers) now use `CultureInfo.InvariantCulture`; fixed `SapDiagnostics` cleanup exception masking (`CA2219`); fixed `review_model` progress denominator for multi-case ETABS and multi-bridge CSiBridge reviews.
+- **Expanded MCP client support:** `install.ps1` and `configuration_doctor` now support **Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`%APPDATA%\Code\User\mcp.json`), and `configuration_doctor` now also audits **Claude Desktop** (`claude_desktop_config.json`) when configured.
+- **Ecosystem & protocol polish:** Upgraded `Tomlyn` (`0.19.0` → `2.11.6`), added product- and mode-aware `instructions` to the MCP `initialize` response, and refreshed `CSiBridge.Mcp/SKILL.md` for v3.2 workflows.
 
 ### v3.2.1 — 6-DOF live equilibrium, unified-mode polish & HUD progress
 

@@ -79,7 +79,7 @@ internal static partial class StructuralTools
         if (c.TransportMode!="out-of-proc-com") throw new NotSupportedException("Selection requires desktop COM");
         var response=c.Checked("SelectObj.GetSelected").Outputs;
         var rows=CsiBridgeCom.RowsFromColumns(response,"NumberItems");
-        return rows.Select(r=>new Selected(Convert.ToInt32(r["ObjectType"]),(string)r["ObjectName"]!)).ToHashSet();
+        return rows.Select(r=>new Selected(Convert.ToInt32(r["ObjectType"],System.Globalization.CultureInfo.InvariantCulture),(string)r["ObjectName"]!)).ToHashSet();
     }
 
     static object SelectFrames(CsiBridgeCom c,JsonObject a)

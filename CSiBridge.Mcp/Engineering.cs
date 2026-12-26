@@ -89,7 +89,7 @@ internal sealed class Engineering(McpServer server, CsiBridgeCom com, TargetSafe
         {
             var method = com.FindMethod("File.NewGridOnly").Method;
             var values = CsiBridgeCom.Bind("File.NewGridOnly", method, grid);
-            if (!com.ProductCfg.IsEtabs || values.Any(v => !double.IsFinite(Convert.ToDouble(v)) || Convert.ToDouble(v) <= 0))
+            if (!com.ProductCfg.IsEtabs || values.Any(v => !double.IsFinite(Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture)) || Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture) <= 0))
                 throw new ArgumentException("Grid dimensions must be positive for ETABS");
         }
         if (tool.Name == "new_bridge_model" &&

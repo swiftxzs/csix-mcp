@@ -157,7 +157,7 @@ internal static class BridgeBatches
     {
         var info = c.Checked("BridgeDesign.GetRequestsSuper", new object[] { name }).Outputs;
         Require(info["RequestName"] is List<object?> names && names.Count == types.Count && types.Keys.ToHashSet().SetEquals(names.Select(x => x?.ToString() ?? "")) &&
-            info["RequestStatus"] is List<object?> statuses && statuses.Count == types.Count && statuses.All(x => Convert.ToInt32(x) == 4),
+            info["RequestStatus"] is List<object?> statuses && statuses.Count == types.Count && statuses.All(x => Convert.ToInt32(x, System.Globalization.CultureInfo.InvariantCulture) == 4),
             "Not all requests completed.");
         // Rows of other bridges in the same model stay outside this job.
         List<Row> Own(string key) => BridgeDemands.Table(c, key).Where(r => CI.Equals(Field(r, "BridgeObj"), name)).ToList();

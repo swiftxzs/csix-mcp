@@ -1,6 +1,6 @@
 # csix-mcp development roadmap
 
-**Current baseline** - v3.2.1 adds 6-DOF live force+moment equilibrium with local-axis frame loads, unified-mode `CsiDocs`/`configuration_doctor` consistency, and live `ActivityToast` progress updates on top of v3.2.0. See [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
+**Current baseline** - v3.2.2 hardens invariant-culture numeric conversion (`CA1305`), fixes `SapDiagnostics` cleanup exception masking (`CA2219`) and `review_model` progress totals, upgrades `Tomlyn` to 2.11.6, adds Cursor & VS Code installer/doctor support plus Claude Desktop doctor checks, returns MCP `initialize` `instructions`, and updates `SKILL.md`. See [published verification and bridge diagnostics](verification-data/README.md). The v2.5.0 package predates the per-batch exporter.
 
 **Verification policy** - Use half the last printed unit of a published CSI reference where available. Label other comparisons provisional and keep unverified combined bridge reports disabled. Published numerical checks and uninterrupted bridge design comparisons are independent. See [development evidence and reproduction steps](verification-data/README.md).
 
@@ -24,7 +24,8 @@
 | v3.0.1 | Plugin registration checks and recovery after a normal CSI exit | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v3.0.1) |
 | v3.1.0 | Compact profile, MCP images/progress/cancel, scaled views, screening, review diffs and dynamic CSI discovery | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v3.1.0) |
 | v3.2.0 | Frame overlays, ETABS WGC capture, full live equilibrium, multi-sheet numeric reports, unified mode and multi-client plugin pipe | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v3.2.0) |
-| v3.2.1 | 6-DOF live equilibrium + local frame loads, unified-mode docs/doctor consistency and live HUD progress | Patch |
+| v3.2.1 | 6-DOF live equilibrium + local frame loads, unified-mode docs/doctor consistency and live HUD progress | [Release](https://github.com/swiftxzs/etabs-sap2000-csibridge-mcp/releases/tag/v3.2.1) |
+| v3.2.2 | Invariant-culture safety, `SapDiagnostics`/`review_model` fixes, Tomlyn 2.x, Cursor/VS Code/Claude Desktop support and MCP `instructions` | Patch |
 
 ## What already works
 

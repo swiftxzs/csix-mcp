@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Globalization;
 using System.IO.Pipes;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -341,7 +342,7 @@ public sealed class CsiBridgeCom : IDisposable
     public string? GetPresentUnitsName()
     {
         if (!IsConnected) return null;
-        var code = Convert.ToInt32(Invoke("GetPresentUnits").Ret ?? 0);
+        var code = Convert.ToInt32(Invoke("GetPresentUnits").Ret ?? 0, CultureInfo.InvariantCulture);
         return UnitsByCode.GetValueOrDefault(code);
     }
 
@@ -484,7 +485,7 @@ public sealed class CsiBridgeCom : IDisposable
         return t.IsValueType ? Activator.CreateInstance(t) : null;
     }
 
-    private static object? ConvertArg(object? val, Type targetType)
+    internal static object? ConvertArg(object? val, Type targetType)
     {
         if (targetType.IsByRef)
             targetType = targetType.GetElementType()!;
@@ -502,7 +503,7 @@ public sealed class CsiBridgeCom : IDisposable
         {
             if (val is string s)
                 return Enum.Parse(targetType, s, ignoreCase: true);
-            return Enum.ToObject(targetType, Convert.ToInt32(val));
+            return Enum.ToObject(targetType, Convert.ToInt32(val, CultureInfo.InvariantCulture));
         }
 
         if (targetType.IsArray && val is IEnumerable seq && val is not string)
@@ -517,14 +518,14 @@ public sealed class CsiBridgeCom : IDisposable
             return arr;
         }
 
-        if (targetType == typeof(string)) return Convert.ToString(val) ?? "";
-        if (targetType == typeof(double)) return Convert.ToDouble(val);
-        if (targetType == typeof(int)) return Convert.ToInt32(val);
-        if (targetType == typeof(long)) return Convert.ToInt64(val);
-        if (targetType == typeof(short)) return Convert.ToInt16(val);
-        if (targetType == typeof(bool)) return Convert.ToBoolean(val);
+        if (targetType == typeof(string)) return Convert.ToString(val, CultureInfo.InvariantCulture) ?? "";
+        if (targetType == typeof(double)) return Convert.ToDouble(val, CultureInfo.InvariantCulture);
+        if (targetType == typeof(int)) return Convert.ToInt32(val, CultureInfo.InvariantCulture);
+        if (targetType == typeof(long)) return Convert.ToInt64(val, CultureInfo.InvariantCulture);
+        if (targetType == typeof(short)) return Convert.ToInt16(val, CultureInfo.InvariantCulture);
+        if (targetType == typeof(bool)) return Convert.ToBoolean(val, CultureInfo.InvariantCulture);
 
-        return Convert.ChangeType(val, targetType);
+        return Convert.ChangeType(val, targetType, CultureInfo.InvariantCulture);
     }
 
     private static object? ConvertJsonNode(JsonNode node, Type targetType)
@@ -579,7 +580,7 @@ public sealed class CsiBridgeCom : IDisposable
     {
         if (value is null || value is DBNull) return null;
         if (value is string or bool or int or long or double or float or short) return value;
-        if (value is Enum e) return Convert.ToInt32(e);
+        if (value is Enum e) return Convert.ToInt32(e, CultureInfo.InvariantCulture);
         if (value is Array arr)
         {
             var list = new List<object?>(arr.Length);
@@ -958,7 +959,7 @@ public sealed class CsiBridgeCom : IDisposable
                 OapiType.GetMethod("Hide")?.Invoke(obj, null);
         }
 
-        var ret = Convert.ToInt32(retObj);
+        var ret = Convert.ToInt32(retObj, CultureInfo.InvariantCulture);
         if (ret != 0)
             throw new CsiError($"ApplicationStart returned {ret} (license or startup problem?)");
 
@@ -1069,8 +1070,8 @@ public sealed class CsiBridgeCom : IDisposable
 
         var verOut = Invoke("GetVersion").Outputs;
         var fileRet = ModelFile();
-        var presUnits = Convert.ToInt32(Invoke("GetPresentUnits").Ret ?? 0);
-        var dbUnits = Convert.ToInt32(Invoke("GetDatabaseUnits").Ret ?? 0);
+        var presUnits = Convert.ToInt32(Invoke("GetPresentUnits").Ret ?? 0, CultureInfo.InvariantCulture);
+        var dbUnits = Convert.ToInt32(Invoke("GetDatabaseUnits").Ret ?? 0, CultureInfo.InvariantCulture);
         var locked = Convert.ToBoolean(Invoke("GetModelIsLocked").Ret ?? false);
 
         info["started_here"] = _startedHere;

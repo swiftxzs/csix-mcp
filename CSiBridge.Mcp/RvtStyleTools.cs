@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using static CSiBridge.Mcp.SchemaBuilder;
 
@@ -308,7 +309,7 @@ public static class RvtStyleTools
                 var statusOut = com.Checked("Analyze.GetCaseStatus").Outputs;
                 Verification.Cases(statusOut);
                 var cNames = (CsiBridgeCom.Pick(statusOut, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
-                var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
+                var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0, CultureInfo.InvariantCulture)).ToList() ?? [];
                 var pending = com.ProductCfg.IsBridge ? Engineering.Names(com, "BridgeModeler_1.BridgeObject.GetBridgeObjectsWithPendingChanges") : [];
 
                 string? SafeCode(string path)
@@ -485,7 +486,7 @@ public static class RvtStyleTools
                 var statusOut = com.Checked("Analyze.GetCaseStatus").Outputs;
                 Verification.Cases(statusOut);
                 var cNames = (CsiBridgeCom.Pick(statusOut, "name") as List<object?>)?.Select(x => x?.ToString() ?? "").ToList() ?? [];
-                var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0)).ToList() ?? [];
+                var cCodes = (CsiBridgeCom.Pick(statusOut, "status") as List<object?>)?.Select(x => Convert.ToInt32(x ?? 0, CultureInfo.InvariantCulture)).ToList() ?? [];
                 var notRun = new List<string>();
                 var failed = new List<string>();
                 for (int i = 0; i < Math.Min(cNames.Count, cCodes.Count); i++)
@@ -501,7 +502,7 @@ public static class RvtStyleTools
 
                 int SafeCount(string path)
                 {
-                    try { return Convert.ToInt32(com.Invoke(path).Ret ?? 0); }
+                    try { return Convert.ToInt32(com.Invoke(path).Ret ?? 0, CultureInfo.InvariantCulture); }
                     catch { return -1; }
                 }
 

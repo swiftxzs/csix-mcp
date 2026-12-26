@@ -15,7 +15,7 @@ Save your work and close the clients and CSI applications you want to update. Op
 
 | Option | Meaning |
 | --- | --- |
-| `-Client` | Choose `codex`, `claude-code`, `claude` (Claude Desktop) or `antigravity`. Separate multiple choices with commas. |
+| `-Client` | Choose `codex`, `claude-code`, `claude` (Claude Desktop), `antigravity`, `cursor`, or `vscode`. Separate multiple choices with commas. |
 | `-Product` | Choose `csibridge` (default), `sap2000`, `etabs`, a comma-separated list or `all`. |
 | `-Profile` | Defaults to `minimal`. See the [profile table](#choose-a-profile). |
 | `-ReadOnly` | Remove tools marked as write-capable. Include this switch each time you reinstall if you want to keep that restriction. |
@@ -56,7 +56,7 @@ Restart the client and run `configuration_doctor`. Compare the active gateway de
 
 ## Plugin registration
 
-Run these commands from an extracted release. The doctor reads the current Windows user’s Codex and Claude Code registrations for all three products and any configured Antigravity entries. It reports the configured profiles, matching versions, visible plugin entries and running gateway PIDs. It cannot confirm project overrides, native menu loading or an existing chat’s connection. A client you do not use can appear as missing.
+Run these commands from an extracted release. The doctor reads the current Windows user’s Codex and Claude Code registrations for all three products plus any configured Claude Desktop, Antigravity, Cursor, or VS Code entries. It reports the configured profiles, matching versions, visible plugin entries and running gateway PIDs. It cannot confirm project overrides, native menu loading or an existing chat’s connection. A client you do not use can appear as missing.
 
 ```powershell
 .\csix\csix.exe --product sap2000 cli configuration_doctor
@@ -134,21 +134,22 @@ The installer writes user-level settings to `%USERPROFILE%\.claude.json`. For a 
 }
 ```
 
-## Claude Desktop and Antigravity
+## Claude Desktop, Antigravity, Cursor, and VS Code
 
-Use the same JSON entries in the client configuration file.
+Claude Desktop, Antigravity, and Cursor use the same `mcpServers` JSON layout as Claude Code. VS Code uses `"servers"` with `"type": "stdio"`.
 
-| Client | Windows path |
-| --- | --- |
-| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` |
-| Antigravity | `%USERPROFILE%\.gemini\config\mcp_config.json` |
+| Client | Windows path | Top-level JSON key |
+| --- | --- | --- |
+| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` | `mcpServers` |
+| Antigravity | `%USERPROFILE%\.gemini\config\mcp_config.json` | `mcpServers` |
+| Cursor | `%USERPROFILE%\.cursor\mcp.json` | `mcpServers` |
+| VS Code | `%APPDATA%\Code\User\mcp.json` | `servers` |
 
-For these two clients, you can also preview the installer from the extracted folder. Remove `-WhatIf` to apply the changes. The installer names the entries `csix-<product>`, so use either the installer or the manual examples.
+You can preview and configure any of these with the installer (remove `-WhatIf` to apply). The installer names entries `csix-<product>` (or `csix-all` with `-Unified`):
 
 ```powershell
-foreach ($product in 'csibridge','sap2000','etabs') {
-    .\install.ps1 -Client antigravity,claude -Product $product -Profile full -WhatIf
-}
+.\install.ps1 -Client cursor,vscode -Product all -Profile compact -Unified -WhatIf
+.\install.ps1 -Client antigravity,claude -Product all -Profile full -WhatIf
 ```
 
 ## Choose a profile
